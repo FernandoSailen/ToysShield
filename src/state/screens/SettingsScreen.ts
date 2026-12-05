@@ -125,6 +125,11 @@ export function mountSettingsControls(
           <span>Faíscas de fogo no choque de espadas</span>
           <input type="checkbox" id="toggle-sparks" ${snap.visuals.clashSparks ? 'checked' : ''} />
         </label>
+
+        <label class="toggle-row">
+          <span>UI do sistema (informações nos cantos e status das mãos)</span>
+          <input type="checkbox" id="toggle-system-ui" ${snap.visuals.systemUi ? 'checked' : ''} />
+        </label>
       </div>
     `;
 
@@ -183,6 +188,12 @@ export function mountSettingsControls(
       .querySelector<HTMLInputElement>('#toggle-sparks')!
       .addEventListener('change', (e) => {
         settings.setVisualEffect('clashSparks', (e.target as HTMLInputElement).checked);
+      });
+
+    container
+      .querySelector<HTMLInputElement>('#toggle-system-ui')!
+      .addEventListener('change', (e) => {
+        settings.setVisualEffect('systemUi', (e.target as HTMLInputElement).checked);
       });
   };
 

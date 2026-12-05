@@ -407,7 +407,63 @@ body {
   padding: 20px;
 }
 
-/* ==================== HUD INFERIOR: STAMINA E DUAS MÃOS ==================== */
+/* ==================== STAMINA VERTICAL (CANTO ESQUERDO, SEM TEXTO) ==================== */
+.stamina-vertical-dock {
+  position: fixed;
+  left: 20px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.stamina-vertical-shell {
+  width: 24px;
+  height: min(240px, 44vh);
+  background: rgba(239, 229, 207, 0.94);
+  border: 3px solid var(--stone-border);
+  border-radius: 999px;
+  padding: 4px;
+  box-shadow: 0 8px 22px rgba(15, 24, 14, 0.34), inset 0 1px 0 rgba(255, 252, 244, 0.8);
+}
+
+.stamina-vertical-track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(36, 31, 25, 0.28);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+}
+
+.stamina-vertical-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(0deg, #2d8645 0%, #7fd158 65%, #d6f079 100%);
+  box-shadow: 0 0 10px rgba(127, 209, 88, 0.45);
+  transition: height 0.05s linear, background 0.15s ease;
+}
+
+.stamina-vertical-fill.low {
+  background: linear-gradient(0deg, #b85c14 0%, #eba134 100%);
+  box-shadow: 0 0 12px rgba(235, 161, 52, 0.55);
+}
+
+.stamina-vertical-fill.exhausted {
+  background: linear-gradient(0deg, #8a201a 0%, #db483e 100%);
+  box-shadow: 0 0 14px rgba(219, 72, 62, 0.65);
+  animation: stamina-exhausted-pulse 0.65s ease-in-out infinite;
+}
+
+@keyframes stamina-exhausted-pulse {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+
+/* ==================== UI DO SISTEMA (OCULTÁVEL NAS CONFIGURAÇÕES) ==================== */
 .hud-bottom-dock {
   position: fixed;
   left: 50%;
@@ -421,50 +477,8 @@ body {
   width: min(560px, 94vw);
 }
 
-.stamina-shell {
-  width: min(320px, 86vw);
-  background: rgba(239, 229, 207, 0.92);
-  border: 2.5px solid var(--stone-border);
-  border-radius: 999px;
-  padding: 4px;
-  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.22);
-}
-
-.stamina-track {
-  position: relative;
-  height: 14px;
-  border-radius: 999px;
-  background: rgba(45, 39, 32, 0.22);
-  overflow: hidden;
-}
-
-.stamina-fill {
-  height: 100%;
-  width: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #3a8b4d 0%, #72b85b 100%);
-  transition: width 0.05s linear, background 0.15s ease;
-}
-
-.stamina-fill.low {
-  background: linear-gradient(90deg, #b96e1c 0%, #e09c32 100%);
-}
-
-.stamina-fill.exhausted {
-  background: linear-gradient(90deg, #8e2c26 0%, #c64b42 100%);
-}
-
-.stamina-text {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #191612;
-  text-shadow: 0 1px 0 rgba(255, 250, 238, 0.65);
+.system-ui-hidden {
+  display: none !important;
 }
 
 .hands-hud-row {
@@ -499,4 +513,248 @@ body {
 .hand-chip.frenetic {
   border-color: var(--accent-amber);
   background: rgba(255, 236, 214, 0.96);
+}
+
+/* ==================== INVENTÁRIO (BOLSA DE MANTIMENTOS + MÃO PRETA) ==================== */
+.inv-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(22, 34, 20, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  padding: 18px;
+  z-index: 20;
+}
+
+.inv-board {
+  position: relative;
+  width: min(940px, 95vw);
+  height: min(590px, 88vh);
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  border: 5px solid var(--stone-border);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 22px 54px rgba(15, 24, 14, 0.52);
+  background: #8f8a81;
+  cursor: none;
+}
+
+.inv-board * {
+  cursor: none !important;
+}
+
+.inv-stone-col {
+  background:
+    repeating-linear-gradient(
+      172deg,
+      rgba(55, 51, 46, 0.14) 0px,
+      rgba(55, 51, 46, 0.14) 2px,
+      transparent 2px,
+      transparent 44px
+    ),
+    linear-gradient(180deg, #98938a 0%, #7d7870 100%);
+  border-right: 4px solid var(--stone-border);
+  padding: 16px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.inv-hand-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.inv-metal-plate {
+  padding: 6px 12px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.15;
+}
+
+.inv-hand-slot {
+  flex: 1;
+  background: linear-gradient(180deg, #f3ead6 0%, #e7dac0 100%);
+  border: 4px solid #6b492f;
+  outline: 2.5px solid var(--stone-border);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  transition: box-shadow 0.12s ease, background-color 0.12s ease;
+}
+
+.inv-hand-slot.drop-hover,
+.inv-quick-slot.drop-hover {
+  box-shadow: inset 0 0 0 4px #2f7d44, 0 0 18px rgba(47, 125, 68, 0.45);
+  background: #e4f5e7;
+}
+
+.inv-slot-empty {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(85, 77, 66, 0.55);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.inv-slot-item {
+  width: 78%;
+  height: 78%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.1s ease;
+}
+
+.inv-slot-item:hover {
+  transform: scale(1.06);
+}
+
+.inv-parchment-area {
+  background: linear-gradient(180deg, #f3e9d3 0%, #e6d8ba 100%);
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.inv-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.inv-title-tag {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  padding: 4px 18px;
+  border: 3px solid var(--stone-border);
+  border-radius: 8px;
+  background: #efe3c8;
+  box-shadow: 0 3px 0 rgba(77, 71, 64, 0.35);
+}
+
+.inv-live-hint {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.inv-close-btn {
+  padding: 7px 14px;
+  font-size: 13px;
+}
+
+.inv-bag-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: 10px;
+}
+
+.inv-bag-container {
+  position: relative;
+  width: min(500px, 76%);
+  aspect-ratio: 600 / 410;
+  border-radius: 28px;
+  transition: filter 0.14s ease;
+}
+
+.inv-bag-container.drop-hover {
+  filter: drop-shadow(0 0 14px rgba(47, 125, 68, 0.7));
+}
+
+.inv-bag-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.inv-bag-items-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.inv-bag-item {
+  position: absolute;
+  width: 78px;
+  height: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 4px rgba(20, 12, 6, 0.35));
+  transition: filter 0.1s ease;
+}
+
+.inv-bag-item:hover {
+  filter: drop-shadow(0 0 10px rgba(255, 244, 200, 0.85));
+}
+
+.inv-item-svg {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.dragging-source {
+  opacity: 0.25;
+}
+
+.inv-quick-grid {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, 68px);
+  grid-template-rows: repeat(2, 68px);
+  gap: 8px;
+}
+
+.inv-quick-slot {
+  background: rgba(246, 237, 217, 0.72);
+  border: 2.5px solid var(--stone-border);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: box-shadow 0.12s ease, background-color 0.12s ease;
+}
+
+.inv-drag-ghost {
+  position: absolute;
+  width: 82px;
+  height: 86px;
+  transform: translate(-50%, -50%) scale(1.08);
+  pointer-events: none;
+  z-index: 30;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.38));
+}
+
+.inv-stick-arm-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 40;
 }

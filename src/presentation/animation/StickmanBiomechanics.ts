@@ -26,6 +26,7 @@ import type {
   HandMotionMode,
   HandSide,
 } from '../../core/entities/Hand.ts';
+import type { PotionColor } from '../../core/entities/Item.ts';
 import {
   clamp,
   DEG,
@@ -138,32 +139,13 @@ export type StickmanDrawItem =
       kind: 'equippedItem';
       side: HandSide;
       item: EquippedItemKind;
+      potionColor?: PotionColor;
       handX: number;
       handY: number;
       angle: number;
       scale: number;
       motionMode: HandMotionMode;
       activeBlend: number;
-    }
-  | {
-      /** Espada projetada em 3D real (modelo Ataque-Guarda-Mouse) */
-      kind: 'sword3d';
-      pommel: ProjPt;
-      guardC: ProjPt;
-      guardL: ProjPt;
-      guardR: ProjPt;
-      bladeL: ProjPt;
-      bladeR: ProjPt;
-      tip: ProjPt;
-      active: boolean;
-      motionMode: HandMotionMode;
-    }
-  | {
-      /** Escudo Heater projetado em 3D real (modelo Ataque-Guarda-Mouse) */
-      kind: 'shield3d';
-      poly: ProjPt[];
-      boss: ProjPt;
-      active: boolean;
     };
 
 export interface RenderableStickmanPose {
@@ -616,6 +598,7 @@ function projectSkeletonToPose(
             kind: 'equippedItem',
             side: controlledHand.side,
             item: controlledHand.equippedItem,
+            potionColor: controlledHand.equippedPotionColor,
             handX: ph[0],
             handY: ph[1],
             angle: itemAngle,
@@ -1838,16 +1821,6 @@ export interface CombatGuardPoseParams {
 }
 
 const H_GUARD = 86.5;
-const HEATER_2D: ReadonlyArray<Vec2> = [
-  [-12, 13],
-  [0, 15],
-  [12, 13],
-  [11, -1],
-  [6, -11],
-  [0, -16],
-  [-6, -11],
-  [-11, -1],
-];
 
 const vAdd = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const vSub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -2145,12 +2118,70 @@ export function computeCombatGuardPose(
     },
   );
 
-  for (const A of arms) {
+  // arms[0] = Mão Direita, arms[1] = Mão Esquerda
+  // Regra de ouro do combate:
+  // - Escudo mantém a postura firme 3D da Base de Guarda (proteção direcional);
+  // - Espada (ou mão não-escudo) quando controlada pelo mouse ganha LIBERDADE
+  //   TOTAL 360° em todos os ângulos da tela (incluindo erguer acima da cabeça,
+  //   cortes verticais, estocadas lineares em qualquer direção e giros livres!).
+  for (let armIdx = 0; armIdx < arms.length; armIdx++) {
+    const A = arms[armIdx];
+    const side: HandSide = armIdx === 0 ? 'RIGHT' : 'LEFT';
+    const controlledHand =
+      handsOverride && (armIdx === 0 ? handsOverride.rightHand : handsOverride.leftHand);
+    const isShield = controlledHand?.equippedItem === 'SHIELD';
+
     const ps = proj(A.sh);
-    const pe = proj(A.el);
-    const ph = proj(A.hand);
-    const d1 = (ps[3] + pe[3]) * 0.5;
-    const d2 = (pe[3] + ph[3]) * 0.5;
+    let pe: ProjPt = proj(A.el);
+    let ph: ProjPt = proj(A.hand);
+    let depthBoost = 0;
+
+    // Ângulo base do item segundo a Base de Guarda 3D
+    let itemAngle: number;
+    if (isShield) {
+      const dirRefP = proj(vAdd(A.hand, vMul(shNorm, 30)));
+      itemAngle = Math.atan2(dirRefP[1] - ph[1], dirRefP[0] - ph[0]);
+    } else {
+      const tipRefP = proj(vAdd(A.hand, vMul(swDir, 45)));
+      itemAngle = Math.atan2(tipRefP[1] - ph[1], tipRefP[0] - ph[0]);
+    }
+
+    // Liberdade total 360° de tela via IK 2D para a Espada (e qualquer mão não-Escudo)
+    if (controlledHand && !isShield && controlledHand.controlBlend > 0.005) {
+      const blend = controlledHand.controlBlend;
+      const sc = ps[2];
+      const mouseHandX = ps[0] + controlledHand.currentX * sc;
+      const mouseHandY = ps[1] + controlledHand.currentY * sc;
+
+      const blendedHand: Vec2 = [
+        lerp(ph[0], mouseHandX, blend),
+        lerp(ph[1], mouseHandY, blend),
+      ];
+
+      const bendSide: 1 | -1 = armIdx === 0 ? 1 : -1;
+      const solved = solveArmIK2D(
+        [ps[0], ps[1]],
+        blendedHand,
+        C.UA * sc,
+        C.FA * sc,
+        bendSide,
+      );
+
+      pe = [
+        lerp(pe[0], solved.elbow[0], blend),
+        lerp(pe[1], solved.elbow[1], blend),
+        sc,
+        ps[3] - 12 * blend,
+      ];
+      ph = [solved.hand[0], solved.hand[1], sc, ps[3] - 24 * blend];
+      depthBoost = 28 * blend;
+
+      itemAngle =
+        itemAngle + shortestAngleDelta(itemAngle, controlledHand.itemAngle) * blend;
+    }
+
+    const d1 = (ps[3] + pe[3]) * 0.5 - depthBoost * 0.6;
+    const d2 = (pe[3] + ph[3]) * 0.5 - depthBoost;
     zItems.push(
       {
         depth: d1,
@@ -2177,6 +2208,46 @@ export function computeCombatGuardPose(
         },
       },
     );
+
+    const itemKind: EquippedItemKind = controlledHand
+      ? controlledHand.equippedItem
+      : armIdx === 0
+        ? 'SWORD'
+        : 'SHIELD';
+
+    if (itemKind !== 'EMPTY') {
+      const handIsOn = armIdx === 0 ? swordOn : shieldOn;
+
+      if (controlledHand && itemKind === 'SWORD' && controlledHand.controlBlend > 0.35) {
+        const swordLen = 58 * ph[2];
+        controlledHand.pushTrailTip(
+          ph[0] + Math.cos(itemAngle) * swordLen,
+          ph[1] + Math.sin(itemAngle) * swordLen,
+        );
+      }
+
+      zItems.push({
+        depth: ph[3] - depthBoost - 4,
+        item: {
+          kind: 'equippedItem',
+          side,
+          item: itemKind,
+          potionColor: controlledHand?.equippedPotionColor,
+          handX: ph[0],
+          handY: ph[1],
+          angle: itemAngle,
+          scale: ph[2],
+          motionMode:
+            controlledHand?.motionMode ??
+            (handIsOn ? (isShield ? 'GUARD_ACTIVE' : 'CONTROLLED') : 'RELAXED'),
+          activeBlend: isShield
+            ? handIsOn
+              ? activeAmt
+              : 0
+            : controlledHand?.controlBlend ?? 0,
+        },
+      });
+    }
   }
 
   for (const L of legs) {
@@ -2213,64 +2284,6 @@ export function computeCombatGuardPose(
         },
       },
     );
-  }
-
-  // Espada 3D (apenas se Mão Direita estiver equipando SWORD)
-  const rightHand = handsOverride?.rightHand;
-  if (!rightHand || rightHand.equippedItem === 'SWORD') {
-    let cgAxis = vCross(swDir, [0, 1, 0]);
-    cgAxis = vLen(cgAxis) < 0.1 ? [1, 0, 0] : vNorm(cgAxis);
-    const pommel = vAdd(armR.end, vMul(swDir, -12));
-    const guardC = vAdd(armR.end, vMul(swDir, 6));
-    const guardL = vAdd(guardC, vMul(cgAxis, -9));
-    const guardR = vAdd(guardC, vMul(cgAxis, 9));
-    const tip = vAdd(guardC, vMul(swDir, 45));
-    const bladeL = vAdd(guardC, vMul(cgAxis, -3.6));
-    const bladeR = vAdd(guardC, vMul(cgAxis, 3.6));
-    const midSw = vAdd(guardC, vMul(swDir, 20));
-
-    const tipP = proj(tip);
-    if (rightHand && swordOn && activeAmt > 0.35) {
-      rightHand.pushTrailTip(tipP[0], tipP[1]);
-    }
-
-    zItems.push({
-      depth: proj(midSw)[3] - 2.0,
-      item: {
-        kind: 'sword3d',
-        pommel: proj(pommel),
-        guardC: proj(guardC),
-        guardL: proj(guardL),
-        guardR: proj(guardR),
-        bladeL: proj(bladeL),
-        bladeR: proj(bladeR),
-        tip: tipP,
-        active: swordOn && activeAmt > 0.25,
-        motionMode: rightHand?.motionMode ?? 'RELAXED',
-      },
-    });
-  }
-
-  // Escudo Heater 3D (apenas se Mão Esquerda estiver equipando SHIELD)
-  const leftHand = handsOverride?.leftHand;
-  if (!leftHand || leftHand.equippedItem === 'SHIELD') {
-    const shCenter = vAdd(armL.end, vMul(shNorm, 5));
-    let tSh = vCross([0, 1, 0], shNorm);
-    tSh = vLen(tSh) < 0.1 ? [1, 0, 0] : vNorm(tSh);
-    const uSh = vNorm(vCross(shNorm, tSh));
-    const poly = HEATER_2D.map(([ux, uy]) =>
-      proj(vAdd(shCenter, vAdd(vMul(tSh, ux), vMul(uSh, uy)))),
-    );
-    const boss = proj(vAdd(shCenter, vMul(shNorm, 2)));
-    zItems.push({
-      depth: proj(shCenter)[3] - 3.0,
-      item: {
-        kind: 'shield3d',
-        poly,
-        boss,
-        active: shieldOn && activeAmt > 0.25,
-      },
-    });
   }
 
   zItems.sort((a, b) => b.depth - a.depth);

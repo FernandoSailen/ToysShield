@@ -18,8 +18,10 @@
  * ============================================================================
  */
 
+import { POTION_HEX } from '../../core/entities/Item.ts';
 import { clamp } from '../../core/math/MathUtils.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
+import type { DroppedItem } from '../../core/world/DroppedItem.ts';
 import type { WindField, WindGust } from '../../core/world/WindField.ts';
 import type {
   WorldFlower,
@@ -152,6 +154,127 @@ export class WorldRenderer {
       const gusts = windField.getActiveGusts();
       for (let i = 0; i < gusts.length; i++) {
         this.drawWindGustVisuals(ctx, gusts[i], minVisX, maxVisX, fullMinVisY, maxVisY);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Desenha todos os itens dropados no chão (tecla Q) com sombra, altura de
+   * quique e etiqueta discreta "[F] Pegar ..." quando o jogador está perto.
+   */
+  public renderDroppedItems(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    camera: Camera2D,
+    droppedItems: readonly DroppedItem[],
+    nearestPickup: DroppedItem | null,
+  ): void {
+    if (droppedItems.length === 0) return;
+
+    ctx.save();
+    ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
+
+    for (const drop of droppedItems) {
+      const { x, y } = drop.position;
+      const bob = drop.z <= 0.1 ? Math.sin(this.elapsedTime * 3.2 + drop.age) * 1.5 : 0;
+      const drawY = y - drop.z - 6 + bob;
+
+      // Sombra no chão (encolhe enquanto quica no ar)
+      const shadowScale = clamp(1 - drop.z / 70, 0.45, 1);
+      ctx.fillStyle = `rgba(20, 32, 18, ${(0.28 * shadowScale).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 2, 11 * shadowScale, 4 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(x, drawY);
+      ctx.rotate((drop.rotationDeg * Math.PI) / 180);
+
+      if (drop.item.kind === 'SWORD') {
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.6;
+        ctx.fillStyle = '#6f4529';
+        ctx.fillRect(-10, -1.8, 7, 3.6);
+        ctx.strokeRect(-10, -1.8, 7, 3.6);
+
+        ctx.beginPath();
+        ctx.moveTo(-2, -2.5);
+        ctx.lineTo(13, -1.8);
+        ctx.lineTo(17, 0);
+        ctx.lineTo(13, 1.8);
+        ctx.lineTo(-2, 2.5);
+        ctx.closePath();
+        ctx.fillStyle = '#bfc6ce';
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#9aa0a6';
+        ctx.fillRect(-3.5, -6, 2.6, 12);
+        ctx.strokeRect(-3.5, -6, 2.6, 12);
+      } else if (drop.item.kind === 'SHIELD') {
+        ctx.beginPath();
+        ctx.moveTo(-7, -8);
+        ctx.lineTo(0, -10);
+        ctx.lineTo(7, -8);
+        ctx.lineTo(6, 4);
+        ctx.quadraticCurveTo(0, 10, 0, 10);
+        ctx.quadraticCurveTo(-6, 6, -6, 4);
+        ctx.closePath();
+        ctx.fillStyle = '#7e5335';
+        ctx.fill();
+        ctx.strokeStyle = '#a5aab0';
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else {
+        const pal = POTION_HEX[drop.item.potionColor ?? 'green'];
+        ctx.beginPath();
+        ctx.arc(0, 3, 6.2, 0, Math.PI * 2);
+        ctx.fillStyle = pal.fill;
+        ctx.fill();
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.fillStyle = '#c58f5c';
+        ctx.fillRect(-2.6, -7, 5.2, 4);
+        ctx.strokeRect(-2.6, -7, 5.2, 4);
+
+        ctx.beginPath();
+        ctx.arc(2.2, 2, 1.6, 0, Math.PI * 2);
+        ctx.fillStyle = pal.highlight;
+        ctx.fill();
+      }
+
+      ctx.restore();
+
+      // Etiqueta de coleta quando o jogador está perto
+      if (nearestPickup === drop) {
+        const label = `[F] Pegar ${drop.item.name}`;
+        ctx.font = '600 11px Segoe UI, system-ui, sans-serif';
+        const textW = ctx.measureText(label).width;
+        const padX = 8;
+        const boxW = textW + padX * 2;
+        const boxX = x - boxW * 0.5;
+        const boxY = drawY - 30;
+
+        ctx.fillStyle = 'rgba(239, 229, 207, 0.94)';
+        ctx.strokeStyle = '#4d4740';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, 20, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#1d1a16';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, x, boxY + 10);
       }
     }
 

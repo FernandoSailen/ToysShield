@@ -1,0 +1,123 @@
+/**
+ * ============================================================================
+ * ARQUIVO: src/presentation/audio/SoundEffects.ts
+ * CAMADA: presentation/audio (Síntese Procedural de Efeitos Sonoros)
+ * RESPONSABILIDADE: Sintetizar sons leves de combate (choque metálico de espadas,
+ *                   bloqueio seco de escudo e acerto no corpo) via Web Audio API
+ *                   sem arquivos externos, obedecendo ao vivo ao slider
+ *                   settings.sfxVolume das Configurações.
+ *
+ * VERTICALIDADE DE DEPENDÊNCIAS:
+ * - Depende de: src/core/combat/CombatPhysics.ts,
+ *               src/core/settings/GameSettings.ts
+ * - Usado por: PlayingScreen.ts
+ * ============================================================================
+ */
+
+import type { CombatEvent } from '../../core/combat/CombatPhysics.ts';
+import type { GameSettings } from '../../core/settings/GameSettings.ts';
+
+export class SoundEffects {
+  private readonly settings: GameSettings;
+  private audioCtx: AudioContext | null = null;
+
+  constructor(settings: GameSettings) {
+    this.settings = settings;
+  }
+
+  public playForEvent(event: CombatEvent): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    if (event.kind === 'SWORD_CLASH') {
+      this.playMetalClang(ctx, volume * (0.45 + 0.55 * event.intensity));
+    } else if (event.kind === 'SHIELD_BLOCK') {
+      this.playShieldThud(ctx, volume * (0.5 + 0.5 * event.intensity));
+    } else if (event.kind === 'BODY_HIT') {
+      this.playBodyHit(ctx, volume * (0.5 + 0.5 * event.intensity));
+    }
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return null;
+
+    if (!this.audioCtx) {
+      this.audioCtx = new Ctor();
+    }
+    if (this.audioCtx.state === 'suspended') {
+      void this.audioCtx.resume();
+    }
+    return this.audioCtx;
+  }
+
+  /**
+   * Clang metálico agudo (dois osciladores inarmônicos com decay rápido).
+   */
+  private playMetalClang(ctx: AudioContext, gainPeak: number): void {
+    const now = ctx.currentTime;
+    const freqs = [1480 + Math.random() * 240, 2340 + Math.random() * 320];
+
+    for (const freq of freqs) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.72, now + 0.16);
+
+      gain.gain.setValueAtTime(gainPeak * 0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.19);
+    }
+  }
+
+  /**
+   * Pancada firme de escudo de madeira + aro metálico.
+   */
+  private playShieldThud(ctx: AudioContext, gainPeak: number): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(72, now + 0.11);
+
+    gain.gain.setValueAtTime(gainPeak * 0.34, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  /**
+   * Impacto seco no corpo.
+   */
+  private playBodyHit(ctx: AudioContext, gainPeak: number): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(155, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.09);
+
+    gain.gain.setValueAtTime(gainPeak * 0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+}

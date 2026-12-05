@@ -1,16 +1,17 @@
 /**
  * ============================================================================
  * ARQUIVO: src/presentation/renderer/StickmanRenderer.ts
- * CAMADA: presentation/renderer (Renderizador do Personagem, Braços IK e Armas)
- * RESPONSABILIDADE: Ler o estado puro do Player e do DualHandController,
- *                   escolher o motor biomecânico exato (Idle, Guarda 3D Parado,
- *                   Caminhada 360°, Corrida 360°, Frenagem 3D ou Parada Suave)
- *                   e desenhar sombra, poeira, membros, Espada 3D, Escudo
- *                   Heater 3D e fragmentos em ordenação Z real no Canvas 2D.
+ * CAMADA: presentation/renderer (Renderizador do Personagem, Braços IK e Itens)
+ * RESPONSABILIDADE: Ler o estado puro do Player e do DualHandController e
+ *                   desenhar sombra, poeira, membros com profundidade 3D,
+ *                   fragmentos e os itens equipados (Espada, Escudo portátil e
+ *                   Poções coloridas) com visual 100% unificado em todos os
+ *                   estados (Idle, Guarda Parado, Andar, Correr e Frenada).
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/combat/DualHandController.ts,
  *               src/core/entities/Hand.ts,
+ *               src/core/entities/Item.ts,
  *               src/core/entities/Player.ts,
  *               src/presentation/animation/StickmanBiomechanics.ts,
  *               src/presentation/renderer/Camera2D.ts
@@ -24,6 +25,7 @@ import type {
   Hand,
   HandMotionMode,
 } from '../../core/entities/Hand.ts';
+import { POTION_HEX, type PotionColor } from '../../core/entities/Item.ts';
 import {
   LOCOMOTION_CONSTANTS,
   type Player,
@@ -111,7 +113,7 @@ export class StickmanRenderer {
     this.drawHandTrail(ctx, dualHands.leftHand);
     this.drawHandTrail(ctx, dualHands.rightHand);
 
-    // 5. Corpo articulado + armas 2D/3D + fragmentos ordenados em Z real
+    // 5. Corpo articulado + itens equipados + fragmentos ordenados em Z real
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -139,9 +141,10 @@ export class StickmanRenderer {
         ctx.stroke();
         ctx.restore();
       } else if (item.kind === 'equippedItem') {
-        this.drawEquippedItem2D(
+        this.drawEquippedItem(
           ctx,
           item.item,
+          item.potionColor,
           item.handX,
           item.handY,
           item.angle,
@@ -149,81 +152,6 @@ export class StickmanRenderer {
           item.motionMode,
           item.activeBlend,
         );
-      } else if (item.kind === 'sword3d') {
-        // Espada 3D fiel ao Guarda e Ataque.html
-        const { pommel, guardC, guardL, guardR, bladeL, bladeR, tip, active, motionMode } = item;
-        ctx.save();
-        ctx.globalAlpha = active ? 1 : 0.85;
-
-        // Empunhadura marrom
-        ctx.strokeStyle = '#7e4a23';
-        ctx.lineWidth = Math.max(2.6, 5.2 * guardC[2]);
-        ctx.beginPath();
-        ctx.moveTo(pommel[0], pommel[1]);
-        ctx.lineTo(guardC[0], guardC[1]);
-        ctx.stroke();
-
-        // Lâmina prateada em perspectiva 3D
-        ctx.beginPath();
-        ctx.moveTo(bladeL[0], bladeL[1]);
-        ctx.lineTo(tip[0], tip[1]);
-        ctx.lineTo(bladeR[0], bladeR[1]);
-        ctx.closePath();
-        ctx.fillStyle = motionMode === 'THRUST' ? '#eef5fb' : '#dfe5ee';
-        ctx.fill();
-        ctx.strokeStyle = '#4c5460';
-        ctx.lineWidth = 2.0;
-        ctx.stroke();
-
-        // Vinco central iluminado
-        ctx.beginPath();
-        ctx.moveTo(guardC[0], guardC[1]);
-        ctx.lineTo(tip[0], tip[1]);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-
-        // Guarda transversal metálica
-        ctx.strokeStyle = '#aeb6c4';
-        ctx.lineWidth = Math.max(2.6, 4.8 * guardC[2]);
-        ctx.beginPath();
-        ctx.moveTo(guardL[0], guardL[1]);
-        ctx.lineTo(guardR[0], guardR[1]);
-        ctx.stroke();
-
-        ctx.restore();
-      } else if (item.kind === 'shield3d') {
-        // Escudo Heater 3D fiel ao Guarda e Ataque.html (madeira + borda metálica + umbo central!)
-        const { poly, boss, active } = item;
-        if (poly.length >= 3) {
-          ctx.save();
-          ctx.globalAlpha = active ? 1 : 0.85;
-          ctx.beginPath();
-          ctx.moveTo(poly[0][0], poly[0][1]);
-          for (let i = 1; i < poly.length; i++) {
-            ctx.lineTo(poly[i][0], poly[i][1]);
-          }
-          ctx.closePath();
-          ctx.fillStyle = '#8e582c';
-          ctx.fill();
-          ctx.strokeStyle = '#b5bcc8';
-          ctx.lineWidth = Math.max(2.4, 3.6 * boss[2]);
-          ctx.stroke();
-
-          ctx.strokeStyle = '#1b1713';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-
-          // Umbo central metálico
-          ctx.beginPath();
-          ctx.arc(boss[0], boss[1], Math.max(2.2, 4.2 * boss[2]), 0, Math.PI * 2);
-          ctx.fillStyle = '#cfd6e2';
-          ctx.fill();
-          ctx.strokeStyle = '#4e5561';
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-          ctx.restore();
-        }
       } else if (item.kind === 'frag') {
         ctx.save();
         ctx.translate(item.x, item.y);
@@ -275,9 +203,14 @@ export class StickmanRenderer {
     }
   }
 
-  private drawEquippedItem2D(
+  /**
+   * Desenho artesanal unificado da Espada, Escudo e Poção colorida nas mãos
+   * (consistente em Idle, Guarda Parado, Andar, Correr e Frenada!).
+   */
+  private drawEquippedItem(
     ctx: CanvasRenderingContext2D,
     item: EquippedItemKind,
+    potionColor: PotionColor | undefined,
     handX: number,
     handY: number,
     angle: number,
@@ -349,15 +282,56 @@ export class StickmanRenderer {
       ctx.lineTo(-10, -12);
       ctx.closePath();
 
-      ctx.fillStyle = '#8e582c';
+      ctx.fillStyle = '#7e5335';
       ctx.fill();
-      ctx.strokeStyle = '#b5bcc8';
+      ctx.strokeStyle = '#a5aab0';
       ctx.lineWidth = 4.2;
       ctx.stroke();
 
       ctx.strokeStyle = '#1b1713';
       ctx.lineWidth = 2.0;
       ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(1, -11);
+      ctx.lineTo(3, 11);
+      ctx.strokeStyle = 'rgba(42, 24, 12, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.restore();
+    } else if (item === 'POTION') {
+      // Frasco de poção colorido fiel à arte da Bolsa de Mantimentos!
+      const palette = POTION_HEX[potionColor ?? 'green'];
+      ctx.save();
+      // Mantém a poção levemente verticalizada na mão
+      ctx.rotate(-angle * 0.55);
+
+      // Corpo bulboso do frasco
+      ctx.beginPath();
+      ctx.arc(0, 6, 10.5, 0, Math.PI * 2);
+      ctx.fillStyle = palette.fill;
+      ctx.fill();
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Pescoço do frasco
+      ctx.fillStyle = palette.fill;
+      ctx.fillRect(-3.8, -10, 7.6, 8);
+      ctx.strokeRect(-3.8, -10, 7.6, 8);
+
+      // Rolha de cortiça
+      ctx.fillStyle = '#c58f5c';
+      ctx.fillRect(-4.6, -15, 9.2, 5.5);
+      ctx.strokeRect(-4.6, -15, 9.2, 5.5);
+
+      // Brilho vítreo
+      ctx.beginPath();
+      ctx.arc(4, 4, 2.8, 0, Math.PI * 2);
+      ctx.fillStyle = palette.highlight;
+      ctx.fill();
+
       ctx.restore();
     }
 

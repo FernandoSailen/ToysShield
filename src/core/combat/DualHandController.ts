@@ -18,6 +18,7 @@
  */
 
 import { Hand } from '../entities/Hand.ts';
+import type { GameItem } from '../entities/Item.ts';
 import { LOCOMOTION_CONSTANTS } from '../entities/Player.ts';
 import type { GameSettings } from '../settings/GameSettings.ts';
 import type { StaminaSystem } from './StaminaSystem.ts';
@@ -111,7 +112,15 @@ export class DualHandController {
   }
 
   /**
-   * Solta suavemente as duas mãos (ex: quando o jogador abre o Menu ESC).
+   * Sincroniza os equipamentos das duas mãos com o InventorySystem.
+   */
+  public syncInventory(leftItem: GameItem | null, rightItem: GameItem | null): void {
+    this.leftHand.syncEquippedItem(leftItem);
+    this.rightHand.syncEquippedItem(rightItem);
+  }
+
+  /**
+   * Solta suavemente as duas mãos (ex: quando o jogador abre o Menu ESC ou Inventário).
    */
   public releaseHands(): void {
     this.leftHand.isActive = false;

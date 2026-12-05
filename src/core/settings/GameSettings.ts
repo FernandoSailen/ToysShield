@@ -26,6 +26,8 @@ export interface VisualEffectsSettings {
   windVisuals: boolean;
   /** Faíscas de fogo geradas quando espadas se chocam em alta velocidade */
   clashSparks: boolean;
+  /** Exibe ou oculta os painéis de telemetria/atalhos (UI do sistema) no jogo */
+  systemUi: boolean;
 }
 
 /**
@@ -70,6 +72,7 @@ export function createDefaultSettings(): GameSettingsData {
       screenShake: true,
       windVisuals: true,
       clashSparks: true,
+      systemUi: true,
     },
   };
 }
@@ -139,6 +142,10 @@ export class GameSettings {
           typeof rawVisuals?.clashSparks === 'boolean'
             ? rawVisuals.clashSparks
             : defaults.visuals.clashSparks,
+        systemUi:
+          typeof rawVisuals?.systemUi === 'boolean'
+            ? rawVisuals.systemUi
+            : defaults.visuals.systemUi,
       },
     };
   }

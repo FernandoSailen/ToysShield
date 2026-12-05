@@ -16,6 +16,7 @@
  */
 
 import { clamp, shortestAngleDelta } from '../math/MathUtils.ts';
+import type { GameItem, PotionColor } from './Item.ts';
 
 export type HandSide = 'LEFT' | 'RIGHT';
 
@@ -61,6 +62,10 @@ export const HAND_MIN_REACH = 16;
 export class Hand {
   public readonly side: HandSide;
   public equippedItem: EquippedItemKind;
+  /** Nome amigável do item equipado (ex: "Poção Verde (Fôlego)", "Espada Curta" ou "Vazia") */
+  public equippedItemName: string;
+  /** Cor da poção quando equippedItem === 'POTION' */
+  public equippedPotionColor?: PotionColor;
 
   /** True enquanto o botão do mouse desta mão estiver pressionado */
   public isActive = false;
@@ -108,6 +113,12 @@ export class Hand {
   constructor(side: HandSide, initialItem: EquippedItemKind) {
     this.side = side;
     this.equippedItem = initialItem;
+    this.equippedItemName =
+      initialItem === 'SHIELD'
+        ? 'Escudo Portátil'
+        : initialItem === 'SWORD'
+          ? 'Espada Curta'
+          : 'Vazia';
 
     // Postura inicial neutra (esquerda levemente à frente-esquerda, direita à direita)
     const dir = side === 'LEFT' ? -1 : 1;
@@ -116,6 +127,26 @@ export class Hand {
     this.currentX = this.targetX;
     this.currentY = this.targetY;
     this.itemAngle = Math.atan2(this.targetY, this.targetX);
+  }
+
+  /**
+   * Sincroniza o item equipado na mão com o InventorySystem.
+   */
+  public syncEquippedItem(item: GameItem | null): void {
+    if (!item) {
+      this.equippedItem = 'EMPTY';
+      this.equippedItemName = 'Vazia';
+      this.equippedPotionColor = undefined;
+      this.trail.length = 0;
+      return;
+    }
+
+    this.equippedItem = item.kind;
+    this.equippedItemName = item.name;
+    this.equippedPotionColor = item.potionColor;
+    if (item.kind !== 'SWORD') {
+      this.trail.length = 0;
+    }
   }
 
   /**

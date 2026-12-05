@@ -40,6 +40,12 @@ export class InputManager {
   private rightJustPressedFlag = false;
   /** Gatilho de borda de subida para clique único em Shift (toggle Andar <-> Correr) */
   private shiftJustPressedFlag = false;
+  /** Gatilho de borda de subida para abrir/fechar Inventário (tecla E) */
+  private inventoryToggleFlag = false;
+  /** Gatilho de borda de subida para dropar item da mão ativa (tecla Q) */
+  private dropJustPressedFlag = false;
+  /** Gatilho de borda de subida para pegar item dropado no chão (tecla F) */
+  private pickupJustPressedFlag = false;
 
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private readonly onKeyUp: (e: KeyboardEvent) => void;
@@ -50,12 +56,17 @@ export class InputManager {
 
   constructor() {
     this.onKeyDown = (event: KeyboardEvent) => {
-      // Ignora auto-repeat do teclado para que Shift funcione como clique único limpo
-      if (
-        !event.repeat &&
-        (event.code === 'ShiftLeft' || event.code === 'ShiftRight')
-      ) {
-        this.shiftJustPressedFlag = true;
+      // Ignora auto-repeat do teclado para gatilhos de clique único (Shift, E, Q, F)
+      if (!event.repeat) {
+        if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
+          this.shiftJustPressedFlag = true;
+        } else if (event.code === 'KeyE') {
+          this.inventoryToggleFlag = true;
+        } else if (event.code === 'KeyQ') {
+          this.dropJustPressedFlag = true;
+        } else if (event.code === 'KeyF') {
+          this.pickupJustPressedFlag = true;
+        }
       }
       this.pressedCodes.add(event.code);
     };
@@ -117,6 +128,27 @@ export class InputManager {
     return triggered;
   }
 
+  /** Consome o acionamento da tecla E (abrir/fechar Inventário em tempo real) */
+  public consumeInventoryToggle(): boolean {
+    const triggered = this.inventoryToggleFlag;
+    this.inventoryToggleFlag = false;
+    return triggered;
+  }
+
+  /** Consome o acionamento da tecla Q (drop da mão ativa) */
+  public consumeDropTrigger(): boolean {
+    const triggered = this.dropJustPressedFlag;
+    this.dropJustPressedFlag = false;
+    return triggered;
+  }
+
+  /** Consome o acionamento da tecla F (coletar item caído no chão) */
+  public consumePickupTrigger(): boolean {
+    const triggered = this.pickupJustPressedFlag;
+    this.pickupJustPressedFlag = false;
+    return triggered;
+  }
+
   /**
    * Lê W/A/S/D (e setas como apoio) e retorna o vetor de direção NORMALIZADO.
    */
@@ -164,6 +196,9 @@ export class InputManager {
     this.leftJustPressedFlag = false;
     this.rightJustPressedFlag = false;
     this.shiftJustPressedFlag = false;
+    this.inventoryToggleFlag = false;
+    this.dropJustPressedFlag = false;
+    this.pickupJustPressedFlag = false;
   }
 
   public dispose(): void {
