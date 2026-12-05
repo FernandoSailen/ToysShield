@@ -1,88 +1,64 @@
 /**
  * ============================================================================
  * ARQUIVO: src/presentation/renderer/WorldRenderer.ts
- * CAMADA: presentation/renderer (Apresentação do Campo 2D)
- * RESPONSABILIDADE: Desenhar o campo verde suave, limites do mapa, flores e
- *                   tufos de grama em coordenadas reais do mundo usando a
- *                   Camera2D, aplicando frustum culling (só desenha o que está
- *                   na tela) e respeitando GameSettings ao vivo.
+ * CAMADA: presentation/renderer (Apresentação do Campo 2D e Vento Visual)
+ * RESPONSABILIDADE: Desenhar o campo verde suave, flores, grama reativa em
+ *                   duas camadas de profundidade (atrás e à frente dos pés do
+ *                   jogador) usando a grade espacial (frustum culling real) e
+ *                   as fitas visuais das rajadas de vento na direção exata de
+ *                   cada WindGust ativo.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
- * - Depende de: src/core/settings/GameSettings.ts,
+ * - Depende de: src/core/math/MathUtils.ts,
+ *               src/core/settings/GameSettings.ts,
+ *               src/core/world/WindField.ts,
  *               src/core/world/WorldMap.ts,
  *               src/presentation/renderer/Camera2D.ts
  * - Usado por: PlayingScreen.ts
  * ============================================================================
  */
 
+import { clamp } from '../../core/math/MathUtils.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
-import type { WorldMap } from '../../core/world/WorldMap.ts';
+import type { WindField, WindGust } from '../../core/world/WindField.ts';
+import type {
+  WorldFlower,
+  WorldGrassBlade,
+  WorldMap,
+} from '../../core/world/WorldMap.ts';
 import type { Camera2D } from './Camera2D.ts';
-
-interface WorldWindStreak {
-  x: number;
-  y: number;
-  length: number;
-  speed: number;
-  alpha: number;
-}
 
 export class WorldRenderer {
   private readonly settings: GameSettings;
-  private readonly windStreaks: WorldWindStreak[] = [];
   private elapsedTime = 0;
 
-  constructor(settings: GameSettings, world: WorldMap) {
+  constructor(settings: GameSettings) {
     this.settings = settings;
-    this.populateWind(world);
   }
 
-  private populateWind(world: WorldMap): void {
-    // 26 rajadas leves distribuídas no mapa inicial
-    for (let i = 0; i < 26; i++) {
-      const rx = ((i * 73) % 100) / 100 - 0.5;
-      const ry = ((i * 41) % 100) / 100 - 0.5;
-      this.windStreaks.push({
-        x: rx * world.halfWidth * 2,
-        y: ry * world.halfHeight * 2,
-        length: 70 + (i % 5) * 22,
-        speed: 115 + (i % 4) * 35,
-        alpha: 0.14 + (i % 3) * 0.05,
-      });
-    }
-  }
-
-  public update(dt: number, world: WorldMap): void {
+  public update(dt: number): void {
     this.elapsedTime += dt;
-    const { visuals } = this.settings.getSnapshot();
-    if (!visuals.windVisuals) {
-      return;
-    }
-
-    for (const streak of this.windStreaks) {
-      streak.x += streak.speed * dt;
-      streak.y += Math.sin(this.elapsedTime * 1.1 + streak.x * 0.005) * 14 * dt;
-      if (streak.x > world.halfWidth + 140) {
-        streak.x = -world.halfWidth - 140;
-      }
-    }
   }
 
-  public render(
+  /**
+   * Camada 1 (ATRAS DO BONECO):
+   * Desenha o chão do campo, bordas e toda a grama/flores com base y <= splitY.
+   */
+  public renderBackLayer(
     ctx: CanvasRenderingContext2D,
     width: number,
     height: number,
     camera: Camera2D,
     world: WorldMap,
+    splitY: number,
   ): void {
     const { visuals } = this.settings.getSnapshot();
 
-    // 1. Área externa além do limite do campo (verde floresta mais profundo)
+    // 1. Área externa além do limite do campo (verde floresta profundo)
     ctx.fillStyle = '#4c6d48';
     ctx.fillRect(0, 0, width, height);
 
     ctx.save();
-    // Transforma o Canvas para o espaço do mundo centrado na câmera
     ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
 
     // 2. Superfície principal do campo verde suave (paleta da arte de Ambiente)
@@ -104,116 +80,218 @@ export class WorldRenderer {
       world.halfHeight * 2 - 20,
     );
 
-    // Retângulo visível da câmera (Frustum Culling) para só desenhar o que está na tela
     const cullPad = 60;
     const minVisX = camera.position.x - width * 0.5 - cullPad;
     const maxVisX = camera.position.x + width * 0.5 + cullPad;
     const minVisY = camera.position.y - height * 0.5 - cullPad;
+    const maxVisY = Math.min(camera.position.y + height * 0.5 + cullPad, splitY);
+
+    // 3. Grama e flores que ficam atrás da linha dos pés do boneco
+    if (minVisY <= maxVisY) {
+      ctx.lineCap = 'round';
+      world.forEachGrassInRect(minVisX, minVisY, maxVisX, maxVisY, (blade) => {
+        if (blade.y <= splitY) {
+          this.drawGrassBlade(ctx, blade, visuals.grassMotion);
+        }
+      });
+
+      world.forEachFlowerInRect(minVisX, minVisY, maxVisX, maxVisY, (flower) => {
+        if (flower.y <= splitY) {
+          this.drawFlower(ctx, flower, visuals.grassMotion);
+        }
+      });
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Camada 2 (À FRENTE DO BONECO):
+   * Desenha a grama/flores com base y > splitY (para os pés entrarem de verdade
+   * na vegetação!) e as fitas visuais das rajadas de vento reais (WindGust).
+   */
+  public renderForegroundLayer(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    camera: Camera2D,
+    world: WorldMap,
+    windField: WindField,
+    splitY: number,
+  ): void {
+    const { visuals } = this.settings.getSnapshot();
+
+    ctx.save();
+    ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
+
+    const cullPad = 60;
+    const minVisX = camera.position.x - width * 0.5 - cullPad;
+    const maxVisX = camera.position.x + width * 0.5 + cullPad;
+    const minVisY = Math.max(camera.position.y - height * 0.5 - cullPad, splitY);
     const maxVisY = camera.position.y + height * 0.5 + cullPad;
 
-    // 3. Hastes de grama desenhadas à mão no espaço do mundo
-    ctx.lineCap = 'round';
-    for (const blade of world.grassBlades) {
-      if (
-        blade.x < minVisX ||
-        blade.x > maxVisX ||
-        blade.y < minVisY ||
-        blade.y > maxVisY
-      ) {
-        continue;
-      }
-
-      const windSway = visuals.grassMotion
-        ? Math.sin(this.elapsedTime * 2.1 + blade.phase + blade.x * 0.006 - blade.y * 0.004) *
-            5.8 +
-          Math.sin(this.elapsedTime * 0.75 + blade.x * 0.0025) * 2.5
-        : 0;
-
-      const tipX = blade.x + blade.curve + windSway;
-      const tipY = blade.y - blade.height;
-      const ctrlX = blade.x + (blade.curve + windSway) * 0.42;
-      const ctrlY = blade.y - blade.height * 0.58;
-
-      ctx.beginPath();
-      ctx.moveTo(blade.x, blade.y);
-      ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
-      ctx.strokeStyle = blade.bright
-        ? 'rgba(136, 206, 98, 0.82)'
-        : 'rgba(54, 88, 50, 0.64)';
-      ctx.lineWidth = blade.bright ? 2.1 : 1.55;
-      ctx.stroke();
-    }
-
-    // 4. Flores vermelhas de miolo amarelo (inspiradas na primeira referência de campo)
-    for (const flower of world.flowers) {
-      if (
-        flower.x < minVisX ||
-        flower.x > maxVisX ||
-        flower.y < minVisY ||
-        flower.y > maxVisY
-      ) {
-        continue;
-      }
-
-      const sway = visuals.grassMotion
-        ? Math.sin(this.elapsedTime * 1.9 + flower.phase) * 2.8
-        : 0;
-      const headX = flower.x + sway;
-      const headY = flower.y - flower.stemHeight;
-
-      // Caule verde curvado
-      ctx.beginPath();
-      ctx.moveTo(flower.x, flower.y);
-      ctx.quadraticCurveTo(flower.x + sway * 0.3, flower.y - flower.stemHeight * 0.5, headX, headY);
-      ctx.strokeStyle = '#386832';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-
-      // Pétalas vermelhas simples
-      ctx.fillStyle = '#c93a32';
-      const r = flower.petalRadius;
-      for (let p = 0; p < 6; p++) {
-        const ang = (p / 6) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.arc(headX + Math.cos(ang) * r * 0.72, headY + Math.sin(ang) * r * 0.72, r * 0.52, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Miolo amarelo
-      ctx.fillStyle = '#f2c94c';
-      ctx.beginPath();
-      ctx.arc(headX, headY, r * 0.45, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 5. Efeitos visuais de vento (rajadas suaves no espaço do mundo)
-    if (visuals.windVisuals) {
+    // 1. Gramas e flores à frente da linha dos pés do boneco
+    if (minVisY <= maxVisY) {
       ctx.lineCap = 'round';
-      for (const streak of this.windStreaks) {
-        if (
-          streak.x + streak.length < minVisX ||
-          streak.x > maxVisX ||
-          streak.y < minVisY ||
-          streak.y > maxVisY
-        ) {
-          continue;
+      world.forEachGrassInRect(minVisX, minVisY, maxVisX, maxVisY, (blade) => {
+        if (blade.y > splitY) {
+          this.drawGrassBlade(ctx, blade, visuals.grassMotion);
         }
+      });
 
-        const wave = Math.sin(this.elapsedTime * 2.6 + streak.y * 0.02) * 8;
-        ctx.beginPath();
-        ctx.moveTo(streak.x, streak.y);
-        ctx.quadraticCurveTo(
-          streak.x + streak.length * 0.5,
-          streak.y + wave,
-          streak.x + streak.length,
-          streak.y + wave * 0.35,
-        );
-        ctx.strokeStyle = `rgba(235, 248, 228, ${streak.alpha.toFixed(2)})`;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
+      world.forEachFlowerInRect(minVisX, minVisY, maxVisX, maxVisY, (flower) => {
+        if (flower.y > splitY) {
+          this.drawFlower(ctx, flower, visuals.grassMotion);
+        }
+      });
+    }
+
+    // 2. Fitas visuais das rajadas de vento reais (respeita settings.visuals.windVisuals)
+    if (visuals.windVisuals) {
+      const fullMinVisY = camera.position.y - height * 0.5 - cullPad;
+      const gusts = windField.getActiveGusts();
+      for (let i = 0; i < gusts.length; i++) {
+        this.drawWindGustVisuals(ctx, gusts[i], minVisX, maxVisX, fullMinVisY, maxVisY);
       }
     }
 
     ctx.restore();
+  }
+
+  private drawGrassBlade(
+    ctx: CanvasRenderingContext2D,
+    blade: WorldGrassBlade,
+    motionEnabled: boolean,
+  ): void {
+    const bx = motionEnabled ? blade.bendX : 0;
+    const by = motionEnabled ? blade.bendY : 0;
+    const bendMag = Math.hypot(bx, by);
+
+    // Quanto mais amassada pela passagem/vento, mais a haste encurta verticalmente (perspectiva 2.5D!)
+    const effectiveHeight = Math.max(4.0, blade.height - bendMag * 0.34);
+    const tipX = blade.x + blade.curve + bx;
+    const tipY = blade.y - effectiveHeight + by * 0.36;
+    const ctrlX = blade.x + (blade.curve + bx) * 0.44;
+    const ctrlY = blade.y - effectiveHeight * 0.58 + by * 0.16;
+
+    ctx.beginPath();
+    ctx.moveTo(blade.x, blade.y);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
+
+    if (blade.bright) {
+      ctx.strokeStyle = 'rgba(136, 206, 98, 0.84)';
+      ctx.lineWidth = 2.1;
+    } else {
+      ctx.strokeStyle = 'rgba(54, 88, 50, 0.66)';
+      ctx.lineWidth = 1.6;
+    }
+    ctx.stroke();
+  }
+
+  private drawFlower(
+    ctx: CanvasRenderingContext2D,
+    flower: WorldFlower,
+    motionEnabled: boolean,
+  ): void {
+    const bx = motionEnabled ? flower.bendX : 0;
+    const by = motionEnabled ? flower.bendY : 0;
+    const bendMag = Math.hypot(bx, by);
+    const effStem = Math.max(5.5, flower.stemHeight - bendMag * 0.25);
+
+    const headX = flower.x + bx;
+    const headY = flower.y - effStem + by * 0.3;
+
+    // Caule curvado
+    ctx.beginPath();
+    ctx.moveTo(flower.x, flower.y);
+    ctx.quadraticCurveTo(
+      flower.x + bx * 0.35,
+      flower.y - effStem * 0.5,
+      headX,
+      headY,
+    );
+    ctx.strokeStyle = '#386832';
+    ctx.lineWidth = 1.65;
+    ctx.stroke();
+
+    // Pétalas vermelhas
+    ctx.fillStyle = '#c93a32';
+    const r = flower.petalRadius;
+    for (let p = 0; p < 6; p++) {
+      const ang = (p / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(
+        headX + Math.cos(ang) * r * 0.72,
+        headY + Math.sin(ang) * r * 0.72,
+        r * 0.52,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+
+    // Miolo amarelo
+    ctx.fillStyle = '#f2c94c';
+    ctx.beginPath();
+    ctx.arc(headX, headY, r * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /**
+   * Desenha 4 fitas sutis e curvas acompanhando exatamente a posição, o raio e
+   * o ângulo (dirX, dirY) de uma rajada localizada ativa no WindField.
+   */
+  private drawWindGustVisuals(
+    ctx: CanvasRenderingContext2D,
+    gust: WindGust,
+    minVisX: number,
+    maxVisX: number,
+    minVisY: number,
+    maxVisY: number,
+  ): void {
+    // Frustum culling da rajada inteira
+    if (
+      gust.x + gust.radius < minVisX ||
+      gust.x - gust.radius > maxVisX ||
+      gust.y + gust.radius < minVisY ||
+      gust.y - gust.radius > maxVisY
+    ) {
+      return;
+    }
+
+    const lifeRatio = clamp(gust.age / gust.duration, 0, 1);
+    const envelope = Math.sin(Math.PI * lifeRatio);
+    if (envelope < 0.04) return;
+
+    // Vetor perpendicular à direção da rajada para espalhar as 4 fitas na faixa de vento
+    const perpX = -gust.dirY;
+    const perpY = gust.dirX;
+
+    ctx.lineCap = 'round';
+    for (let s = 0; s < 4; s++) {
+      const laneOffset = ((s - 1.5) / 2.2) * gust.radius * 0.72;
+      const alongOffset = Math.sin(gust.id * 3.1 + s * 1.7) * gust.radius * 0.35;
+      const len = 72 + (s % 2) * 38;
+
+      const cx = gust.x + perpX * laneOffset + gust.dirX * alongOffset;
+      const cy = gust.y + perpY * laneOffset + gust.dirY * alongOffset;
+
+      const sx = cx - gust.dirX * (len * 0.5);
+      const sy = cy - gust.dirY * (len * 0.5);
+      const ex = cx + gust.dirX * (len * 0.5);
+      const ey = cy + gust.dirY * (len * 0.5);
+
+      const wave = Math.sin(this.elapsedTime * 5.2 + gust.id + s * 2.1) * 11;
+      const mx = cx + perpX * wave;
+      const my = cy + perpY * wave;
+
+      const alpha = (0.28 * envelope * (1 - Math.abs(s - 1.5) * 0.16)).toFixed(3);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(mx, my, ex, ey);
+      ctx.strokeStyle = `rgba(236, 248, 228, ${alpha})`;
+      ctx.lineWidth = 1.65;
+      ctx.stroke();
+    }
   }
 }

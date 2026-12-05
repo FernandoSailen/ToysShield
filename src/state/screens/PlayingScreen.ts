@@ -2,16 +2,20 @@
  * ============================================================================
  * ARQUIVO: src/state/screens/PlayingScreen.ts
  * CAMADA: state/screens (Tela do Mundo em Tempo Real)
- * RESPONSABILIDADE: Orquestrar a simulação do WorldMap e do Player com
- *                   movimento WASD normalizado, câmera 2D suave, os 3 motores
- *                   biomecânicos validados (Sprint Horizontal, Frenagem/Giro 3D
- *                   e Sprint Vertical W), persistência da posição no save e o
- *                   Menu ESC em tempo real (sem nunca pausar o mundo).
+ * RESPONSABILIDADE: Orquestrar a simulação completa do mundo vivo:
+ *                   - Player (movimentação 360° 5/5 + WASD normalizado);
+ *                   - WindField (brisa + rajadas em locais e direções variadas);
+ *                   - GrassSimulation (grama e flores com física de mola
+ *                     reagindo ao vento e à passagem do jogador);
+ *                   - Renderização em 2 camadas de profundidade (atrás e à
+ *                     frente dos pés do boneco) + Menu ESC em tempo real.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/entities/Player.ts,
  *               src/core/math/Vector2.ts,
  *               src/core/settings/GameSettings.ts,
+ *               src/core/world/GrassSimulation.ts,
+ *               src/core/world/WindField.ts,
  *               src/core/world/WorldMap.ts,
  *               src/infrastructure/input/InputManager.ts,
  *               src/infrastructure/platform/AppLifecycle.ts,
@@ -28,6 +32,11 @@
 import { LOCOMOTION_CONSTANTS, Player } from '../../core/entities/Player.ts';
 import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
+import {
+  GrassSimulation,
+  type GrassDisturber,
+} from '../../core/world/GrassSimulation.ts';
+import { WindField } from '../../core/world/WindField.ts';
 import { WorldMap } from '../../core/world/WorldMap.ts';
 import type { InputManager } from '../../infrastructure/input/InputManager.ts';
 import type { AppLifecycle } from '../../infrastructure/platform/AppLifecycle.ts';
@@ -48,12 +57,21 @@ export class PlayingScreen implements ScreenState {
   private readonly storage: StorageManager;
   private readonly appLifecycle: AppLifecycle;
 
-  // Objetos de simulação (core/) e apresentação (presentation/) da sessão
+  // Camada core/ (Simulação Pura)
   private readonly world: WorldMap;
+  private readonly windField: WindField;
+  private readonly grassSimulation: GrassSimulation;
   private readonly player: Player;
+
+  // Camada presentation/ (Renderização)
   private readonly camera: Camera2D;
   private readonly worldRenderer: WorldRenderer;
   private readonly stickmanRenderer: StickmanRenderer;
+
+  /** Array reutilizável de corpos que perturbam a grama (zero alocação por frame) */
+  private readonly grassDisturbers: GrassDisturber[] = [
+    { x: 0, y: 0, vx: 0, vy: 0, radius: 34, intensity: 1 },
+  ];
 
   private overlayMode: EscOverlayMode = 'CLOSED';
   private overlayRoot: HTMLDivElement | null = null;
@@ -73,9 +91,12 @@ export class PlayingScreen implements ScreenState {
     this.appLifecycle = appLifecycle;
 
     this.world = new WorldMap(1800, 1350);
+    this.windField = new WindField();
+    this.grassSimulation = new GrassSimulation();
     this.player = new Player(0, 0);
+
     this.camera = new Camera2D();
-    this.worldRenderer = new WorldRenderer(settings, this.world);
+    this.worldRenderer = new WorldRenderer(settings);
     this.stickmanRenderer = new StickmanRenderer();
   }
 
@@ -95,7 +116,7 @@ export class PlayingScreen implements ScreenState {
     this.player.locomotionState = 'IDLE';
     this.camera.snapTo(this.player.position);
 
-    // Conecta o provedor real de save ao AppLifecycle (botão Sair salva a posição atual!)
+    // Conecta o provedor real de save ao AppLifecycle
     this.appLifecycle.setSaveDataProvider(() => ({
       playerPosition: {
         x: Math.round(this.player.position.x),
@@ -104,7 +125,6 @@ export class PlayingScreen implements ScreenState {
       dualMouseValidated: true,
     }));
 
-    // Barra superior discreta com leitura ao vivo de estado e velocidade (útil para validar normalização)
     const hud = document.createElement('div');
     hud.className = 'hud-top-bar';
     hud.innerHTML = `
@@ -114,7 +134,6 @@ export class PlayingScreen implements ScreenState {
     context.uiLayer.appendChild(hud);
     this.hudStatusPill = hud.querySelector<HTMLSpanElement>('#hud-locomotion');
 
-    // Container dedicado ao overlay do Menu ESC em tempo real
     this.overlayRoot = document.createElement('div');
     context.uiLayer.appendChild(this.overlayRoot);
 
@@ -136,7 +155,6 @@ export class PlayingScreen implements ScreenState {
   }
 
   public exit(_context: ScreenContext): void {
-    // Salva automaticamente a posição ao voltar para a Tela Inicial
     this.storage.savePlayerData({
       playerPosition: {
         x: Math.round(this.player.position.x),
@@ -156,8 +174,8 @@ export class PlayingScreen implements ScreenState {
 
   /**
    * Regra de Ouro (Tempo Real Absoluto):
-   * Mesmo com o Menu ESC aberto, o mundo, a desaceleração física e a câmera
-   * continuam atualizando normalmente sem pausar!
+   * Mesmo com o Menu ESC aberto, vento, grama reativa, desaceleração física e
+   * câmera continuam vivos sem pausar!
    */
   public update(dt: number, context: ScreenContext): void {
     const intent =
@@ -165,10 +183,35 @@ export class PlayingScreen implements ScreenState {
         ? this.input.getMovementIntent()
         : new Vector2(0, 0);
 
-    // 1. Atualiza simulação pura do jogador
+    // 1. Atualiza simulação do jogador
     this.player.update(dt, intent, this.world);
 
-    // 2. Atualiza câmera suave acompanhando o boneco
+    // 2. Atualiza vento dinâmico (rajadas em locais e sentidos variados do mapa)
+    this.windField.update(dt, this.world);
+
+    // 3. Atualiza física de mola da grama e flores reagindo ao jogador e ao vento
+    const isSkidding =
+      this.player.locomotionState === 'SKID_TURN' ||
+      this.player.locomotionState === 'PIVOT_3D';
+
+    const playerDisturber = this.grassDisturbers[0];
+    playerDisturber.x = this.player.position.x;
+    playerDisturber.y = this.player.position.y;
+    playerDisturber.vx = this.player.velocity.x;
+    playerDisturber.vy = this.player.velocity.y;
+    playerDisturber.radius = isSkidding ? 44 : 34;
+    playerDisturber.intensity = isSkidding ? 1.65 : 1.0;
+
+    const { visuals } = this.settings.getSnapshot();
+    this.grassSimulation.update(
+      dt,
+      this.world,
+      this.windField,
+      this.grassDisturbers,
+      visuals.grassMotion,
+    );
+
+    // 4. Atualiza câmera suave e relógio visual do campo
     this.camera.follow(
       this.player.position,
       dt,
@@ -176,11 +219,9 @@ export class PlayingScreen implements ScreenState {
       context.canvas.clientHeight,
       this.world,
     );
+    this.worldRenderer.update(dt);
 
-    // 3. Atualiza vento visual do campo
-    this.worldRenderer.update(dt, this.world);
-
-    // 4. Atualiza texto do HUD a cada ~80ms para manter zero custo de DOM
+    // 5. Sincroniza texto do HUD a cada ~80ms
     this.hudSyncAccumulator += dt;
     if (this.hudSyncAccumulator >= 0.08 && this.hudStatusPill) {
       this.hudSyncAccumulator = 0;
@@ -189,8 +230,9 @@ export class PlayingScreen implements ScreenState {
       );
       const px = Math.round(this.player.position.x);
       const py = Math.round(this.player.position.y);
+      const gustCount = this.windField.getActiveGusts().length;
       this.hudStatusPill.textContent =
-        `${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}% · (${px}, ${py})`;
+        `${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}% · Vento: ${gustCount} rajada(s) · (${px}, ${py})`;
     }
   }
 
@@ -198,12 +240,24 @@ export class PlayingScreen implements ScreenState {
     const { ctx, canvas } = context;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
+    const splitY = this.player.position.y + 3;
 
-    // 1. Campo verde suave, flores, bordas e vento em espaço do mundo
-    this.worldRenderer.render(ctx, width, height, this.camera, this.world);
+    // Camada 1: chão verde suave + grama e flores ATRÁS dos pés do boneco
+    this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitY);
 
-    // 2. Boneco articulado com os 3 motores biomecânicos validados
+    // Camada 2: boneco articulado 3D
     this.stickmanRenderer.render(ctx, width, height, this.camera, this.player);
+
+    // Camada 3: grama e flores À FRENTE dos pés + fitas visuais das rajadas de vento
+    this.worldRenderer.renderForegroundLayer(
+      ctx,
+      width,
+      height,
+      this.camera,
+      this.world,
+      this.windField,
+      splitY,
+    );
   }
 
   private setOverlayMode(mode: EscOverlayMode, context: ScreenContext): void {
