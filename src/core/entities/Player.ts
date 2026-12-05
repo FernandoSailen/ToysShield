@@ -2,15 +2,16 @@
  * ============================================================================
  * ARQUIVO: src/core/entities/Player.ts
  * CAMADA: core/entities (Simulação Pura — Entidade Jogador)
- * RESPONSABILIDADE: Controlar posição, velocidade, orientação contínua em 360°
- *                   (yaw) e a máquina de estados completa de MOVIMENTAÇÃO (5/5):
- *                   1. SPRINT 360° (W, WD, D, SD, S, SA, A, WA + curvas suaves
- *                      com inclinação centrípeta mantendo a mesma fase u);
- *                   2. SKID_TURN -> PIVOT_3D -> ACCEL (< 0.8s) para inversões
- *                      opostas (>= 150°) em qualquer eixo (horizontal, vertical
- *                      e diagonais);
- *                   3. STOP_DECEL -> STOP_RECOVER -> IDLE vivo respirando ao
- *                      soltar todas as teclas (100% cancelável a qualquer frame).
+ * RESPONSABILIDADE: Controlar posição, velocidade, orientação contínua 360° e
+ *                   toda a máquina de estados de locomoção + guarda parada:
+ *                   - Clique único em Shift alterna ANDAR (WALK) <-> CORRER (SPRINT);
+ *                   - WALK: anda mais devagar em 360° e para suavemente apenas
+ *                     reduzindo a velocidade (reaproveitando o ciclo -> Idle);
+ *                   - SPRINT: corrida 360° com curvas centrípetas, frenagem/giro
+ *                     3D (< 0.8s) em inversões >= 150° e parada com recomposição;
+ *                   - GUARD_STANCE: quando parado e o mouse está ativo, entra na
+ *                     Base de Guarda 3D ("um pé à frente e outro atrás") rodando
+ *                     360° conforme a mira com micro-passos nos pés!
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/math/MathUtils.ts,
@@ -33,10 +34,12 @@ import { Vector2 } from '../math/Vector2.ts';
 import type { WorldMap } from '../world/WorldMap.ts';
 
 /**
- * Máquina de estados completa da aba MOVIMENTAÇÃO (5/5 validada).
+ * Máquina de estados unificada de MOVIMENTAÇÃO + GUARDA ESTÁTICA.
  */
 export type LocomotionState =
   | 'IDLE'
+  | 'GUARD_STANCE'
+  | 'WALK'
   | 'SPRINT'
   | 'STOP_DECEL'
   | 'STOP_RECOVER'
@@ -45,22 +48,39 @@ export type LocomotionState =
   | 'ACCEL';
 
 /**
- * Constantes biomecânicas compartilhadas entre simulação e animação para
- * garantir "no-slip" perfeito (o pé no chão nunca escorrega!).
+ * Informações de mira do mouse passadas ao Player para comandar a Base de Guarda
+ * quando o personagem está parado e o mouse está ativo.
  */
+export interface PlayerGuardInput {
+  /** True se Mão Esquerda (Escudo) está ativa via clique esquerdo */
+  shieldActive: boolean;
+  /** True se Mão Direita (Espada) está ativa via clique direito */
+  swordActive: boolean;
+  /** Ângulo 3D da mira no plano XZ (mesma convenção: 0 = W ↑, π/2 = D →) */
+  aimYaw: number;
+  /** Elevação vertical da mira [-0.45..+0.55] */
+  aimElev: number;
+  /** Intensidade de projeção/avanço à frente (0..1, sobe ao clicar/estocar) */
+  thrustIntensity: number;
+}
+
 export const LOCOMOTION_CONSTANTS = {
   /** Escala visual distante do boneco (mantém a leitura 3D fiel à arte de Ambiente) */
   RENDER_SCALE: 0.36,
-  /** Duração exata de 1 ciclo completo (2 passadas = 60 frames) */
+  /** Duração exata de 1 ciclo de sprint (2 passadas = 60 frames) */
   CYCLE_DURATION: 0.48,
   /** Velocidade no espaço do protótipo: (xF=55 + xB=57) / s=0.30 / 0.48s */
   PROTO_SPEED_PX_SEC: (55 + 57) / 0.3 / 0.48,
-  /** Velocidade máxima no mundo (px/s): travada à passada do boneco escalado */
+  /** Velocidade máxima correndo no mundo (px/s) */
   MAX_SPEED: ((55 + 57) / 0.3 / 0.48) * 0.36,
-  /** Distância no mundo percorrida em 1 ciclo completo (u: 0 -> 1) */
+  /** Velocidade de caminhada (~46% da corrida — natural, tática e controlada) */
+  WALK_SPEED: ((55 + 57) / 0.3 / 0.48) * 0.36 * 0.46,
+  /** Distância no mundo por ciclo de sprint (no-slip perfeito) */
   CYCLE_DISTANCE_WORLD: ((55 + 57) / 0.3) * 0.36,
+  /** Distância no mundo por ciclo de caminhada (passada mais curta -> no-slip!) */
+  WALK_CYCLE_DISTANCE_WORLD: ((34 + 34) / 0.56) * 0.36,
 
-  /** Marcos temporais exatos da sequência de frenagem/giro (Missão 2 e 4) */
+  /** Marcos temporais exatos da frenagem/giro 3D (Missões 2 e 4) */
   T_SKID_START: 0.48,
   T_SKID_END: 0.96,
   T_PIVOT_END: 1.22,
@@ -72,12 +92,10 @@ export const LOCOMOTION_CONSTANTS = {
   T_RECOV_END: 1.48,
   T_STOP_TOTAL: 2.4,
 
-  /**
-   * Velocidade angular nas curvas suaves (Corrida Circular):
-   * 187.5°/s na pista circular pura; 235°/s dá resposta ágil em combate mantendo
-   * visível a rotação 3D suave entre cardinais e diagonais (W -> WD -> D).
-   */
+  /** Velocidade angular nas curvas suaves (rad/s) */
   TURN_RATE_RAD_SEC: 235 * DEG,
+  /** Velocidade angular caminhando (curva mais fechada e ágil no lugar) */
+  WALK_TURN_RATE_RAD_SEC: 390 * DEG,
   /** Limiar angular de inversão oposta conforme doc da Corrida Circular */
   SKID_ANGLE_THRESHOLD_RAD: 150 * DEG,
 } as const;
@@ -99,50 +117,60 @@ export class Player {
   /** Velocidade atual no mundo 2D (px/s) */
   public readonly velocity = new Vector2(0, 0);
 
+  /** Modo alternado por clique único em Shift: false = ANDAR, true = CORRER */
+  public sprintMode = false;
+
   /**
-   * Ângulo atual do corpo em 360° (convenção unificada da Corrida Circular):
-   * 0 = W ↑ | π/4 = WD ↗ | π/2 = D → | π = S ↓ | 3π/2 = A ←
-   * Começa em D → (90°) para leitura lateral imediata.
+   * Mistura contínua entre caminhada (0) e sprint (1) para transição fluida ao
+   * apertar Shift em movimento sem corte seco!
    */
+  public gaitBlend = 0;
+
+  /**
+   * Peso da caminhada (0 = parado/Idle, 1 = caminhando pleno).
+   * Permite parar da caminhada apenas reduzindo a velocidade e fundindo ao Idle!
+   */
+  public walkWeight = 0;
+
+  /** Ângulo atual do corpo em 360° (0 = W ↑, π/2 = D →, π = S ↓, 3π/2 = A ←) */
   public yaw: number = Math.PI * 0.5;
-
-  /** Sentido da curva atual (+1 horário, -1 anti-horário) para inclinação centrípeta */
   public turnDir: 1 | -1 = 1;
-
-  /** Inclinação centrípeta atual em graus (0° em reta, até 11° em curvas) */
   public bankDeg = 0;
 
   /** Estado biomecânico atual */
   public locomotionState: LocomotionState = 'IDLE';
 
-  /** Fase normalizada do ciclo de corrida (0..1 = 60 frames) */
+  /** Fase normalizada do ciclo de locomoção (0..1) */
   public cycleU = 0;
 
-  /** Relógio contínuo usado na respiração calma do IDLE */
+  /** Relógio contínuo usado na respiração do IDLE e da Base de Guarda */
   public idleTime = 0;
 
-  /**
-   * Relógio local na linha do tempo da parada suave (0.48s .. 2.40s)
-   * usado nos estados STOP_DECEL e STOP_RECOVER.
-   */
+  /** Relógio da parada suave (STOP_DECEL / STOP_RECOVER) */
   public stopTime: number = LOCOMOTION_CONSTANTS.T_STOP_START;
 
-  /**
-   * Relógio local na linha do tempo da frenagem com giro 3D (0.48s .. 1.92s)
-   * usado nos estados SKID_TURN, PIVOT_3D e ACCEL.
-   */
+  /** Relógio da frenagem com giro 3D (SKID_TURN / PIVOT_3D / ACCEL) */
   public transitionTime: number = LOCOMOTION_CONSTANTS.T_SKID_START;
-
-  /** Ângulo em que o jogador estava correndo ANTES de disparar a frenagem 360° */
   public skidOriginYaw: number = Math.PI * 0.5;
 
-  /** Escalar atual de velocidade (0..MAX_SPEED) durante SPRINT normal */
+  // ==================== ESTADO DA BASE DE GUARDA PARADO (ATAQUE-GUARDA-MOUSE) ====================
+  /** Ativação suave da Base de Guarda (0 = Idle relaxado, 1 = Base de Guarda firme) */
+  public guardActiveAmt = 0;
+  /** Projeção à frente do quadril/espada ao clicar (0..1) */
+  public guardThrustAmt = 0;
+  /** Direção 3D suavizada da mira durante a guarda parada */
+  public guardAimYaw: number = Math.PI * 0.5;
+  /** Elevação vertical suavizada da mira [-0.45..+0.55] */
+  public guardAimElev = 0;
+  /** Fase acumulada dos micro-passos alternados nos pés ao girar o mouse 360° */
+  public guardFootStep = 0;
+  public guardShieldOn = false;
+  public guardSwordOn = false;
+
   private currentSpeed = 0;
-
-  /** Taxa de arrancada ao sair do parado (IDLE -> SPRINT) */
-  private readonly startAcceleration = 1350;
-
-  /** Limiar mínimo de velocidade (58% do sprint) para disparar derrapagem + giro 3D */
+  private readonly walkAcceleration = 680;
+  private readonly walkDeceleration = 540;
+  private readonly sprintAcceleration = 1350;
   private readonly skidSpeedThreshold = LOCOMOTION_CONSTANTS.MAX_SPEED * 0.58;
 
   constructor(startX = 0, startY = 0) {
@@ -150,38 +178,48 @@ export class Player {
   }
 
   /**
-   * Atualiza física de movimento 360°, curvas suaves, frenagem/giro 3D e
-   * parada/recomposição em dt segundos.
-   *
-   * @param dt Delta de tempo em segundos
-   * @param movementIntent Vetor NORMALIZADO vindo do InputManager (WASD)
-   * @param world Mapa atual para limitar as bordas físicas
+   * Clique único na tecla Shift alterna entre modo ANDAR e modo CORRER.
    */
-  public update(dt: number, movementIntent: Vector2, world: WorldMap): void {
+  public toggleSprintMode(): void {
+    this.sprintMode = !this.sprintMode;
+  }
+
+  /**
+   * Atualiza locomoção 360° (Andar / Correr / Curvas / Frenagem 3D / Parada)
+   * e a Base de Guarda Parado quando o mouse está ativo.
+   */
+  public update(
+    dt: number,
+    movementIntent: Vector2,
+    world: WorldMap,
+    guardInput: PlayerGuardInput,
+  ): void {
     const hasInput = movementIntent.length() > 0.01;
+    const mouseEngaged = guardInput.shieldActive || guardInput.swordActive;
     const targetYaw = hasInput
       ? positiveMod(Math.atan2(movementIntent.x, -movementIntent.y), TAU)
       : this.yaw;
 
-    // 1. Sequência de Frenagem + Giro 3D + Arrancada (em qualquer direção 360°!)
+    // 1. Sequência de Frenagem + Giro 3D + Arrancada (exclusiva de alta velocidade em SPRINT)
     if (
       this.locomotionState === 'SKID_TURN' ||
       this.locomotionState === 'PIVOT_3D' ||
       this.locomotionState === 'ACCEL'
     ) {
+      this.guardActiveAmt = lerp(this.guardActiveAmt, 0, 1 - Math.exp(-14 * dt));
       this.updateSkidSequence(dt, hasInput, targetYaw, world);
       return;
     }
 
-    // 2. Sequência de Parada Suave e Recomposição (Sprint -> Idle)
+    // 2. Parada suave pós-sprint (STOP_DECEL -> STOP_RECOVER -> IDLE)
     if (
       this.locomotionState === 'STOP_DECEL' ||
       this.locomotionState === 'STOP_RECOVER'
     ) {
       if (hasInput) {
-        // 100% cancelável a qualquer instante ao apertar uma tecla!
         const delta = Math.abs(shortestAngleDelta(this.yaw, targetYaw));
         if (
+          this.sprintMode &&
           this.locomotionState === 'STOP_DECEL' &&
           this.currentSpeed >= this.skidSpeedThreshold &&
           delta >= LOCOMOTION_CONSTANTS.SKID_ANGLE_THRESHOLD_RAD
@@ -191,55 +229,115 @@ export class Player {
           return;
         }
 
-        // Retoma o sprint suavemente preservando a direção se ainda havia velocidade
         if (this.currentSpeed < 20) {
           this.yaw = targetYaw;
         }
-        this.locomotionState = 'SPRINT';
+        this.locomotionState = this.sprintMode ? 'SPRINT' : 'WALK';
+      } else if (mouseEngaged && this.locomotionState === 'STOP_RECOVER') {
+        // Se ativar o mouse já parado na recomposição, entra direto na Base de Guarda!
+        this.enterGuardStance(guardInput);
+        this.updateGuardStance(dt, guardInput);
+        return;
       } else {
         this.updateStopSequence(dt, world);
         return;
       }
     }
 
-    // 3. Estado IDLE (parado respirando vivo no último ângulo yaw)
+    // 3. Base de Guarda Parado (mouse ativo sem WASD!)
+    if (this.locomotionState === 'GUARD_STANCE') {
+      if (hasInput) {
+        // Sai imediatamente da guarda para andar/correr ao apertar WASD
+        this.yaw = targetYaw;
+        this.guardActiveAmt = 0;
+        this.guardThrustAmt = 0;
+        this.cycleU = 0;
+        this.locomotionState = this.sprintMode ? 'SPRINT' : 'WALK';
+      } else {
+        this.updateGuardStance(dt, guardInput);
+        return;
+      }
+    }
+
+    // 4. Estado IDLE (parado respirando no último ângulo yaw)
     if (this.locomotionState === 'IDLE') {
       this.idleTime += dt;
       this.bankDeg = lerp(this.bankDeg, 0, 1 - Math.exp(-12 * dt));
+      this.walkWeight = lerp(this.walkWeight, 0, 1 - Math.exp(-12 * dt));
+      this.gaitBlend = lerp(this.gaitBlend, this.sprintMode ? 1 : 0, 1 - Math.exp(-8 * dt));
       this.velocity.set(0, 0);
       this.currentSpeed = 0;
 
-      if (!hasInput) {
+      if (hasInput) {
+        this.yaw = targetYaw;
+        this.cycleU = 0;
+        this.locomotionState = this.sprintMode ? 'SPRINT' : 'WALK';
+      } else if (mouseEngaged) {
+        this.enterGuardStance(guardInput);
+        this.updateGuardStance(dt, guardInput);
+        return;
+      } else {
+        return;
+      }
+    }
+
+    // 5. Locomoção Ativa: WALK (andar) ou SPRINT (correr via toggle Shift)
+    this.guardActiveAmt = lerp(this.guardActiveAmt, 0, 1 - Math.exp(-14 * dt));
+
+    if (!hasInput) {
+      // Soltou todas as teclas:
+      // - Se estava CORRENDO rápido -> usa Parada Suave + Recomposição (Missão 5);
+      // - Se estava ANDANDO -> apenas reduz a velocidade reaproveitando a animação de caminhada!
+      if (this.gaitBlend > 0.55 && this.currentSpeed >= LOCOMOTION_CONSTANTS.MAX_SPEED * 0.45) {
+        this.beginStopSequence();
+        this.updateStopSequence(dt, world);
         return;
       }
 
-      // Sai do Idle direto na direção pedida
-      this.yaw = targetYaw;
-      this.cycleU = 0;
-      this.locomotionState = 'SPRINT';
-    }
+      // Desaceleração suave da caminhada até 0% -> funde organicamente no Idle!
+      this.locomotionState = 'WALK';
+      this.gaitBlend = lerp(this.gaitBlend, 0, 1 - Math.exp(-9 * dt));
+      this.bankDeg = lerp(this.bankDeg, 0, 1 - Math.exp(-12 * dt));
+      this.currentSpeed = Math.max(0, this.currentSpeed - this.walkDeceleration * dt);
 
-    // 4. Estado SPRINT 360° (Corrida Circular Unificada)
-    if (!hasInput) {
-      // Soltou todas as teclas após correr -> entra na parada suave (SEM corte seco!)
-      if (this.currentSpeed >= LOCOMOTION_CONSTANTS.MAX_SPEED * 0.22) {
-        this.beginStopSequence();
-        this.updateStopSequence(dt, world);
+      const dirX = Math.sin(this.yaw);
+      const dirY = -Math.cos(this.yaw);
+      this.velocity.set(dirX * this.currentSpeed, dirY * this.currentSpeed);
+      this.position.x += this.velocity.x * dt;
+      this.position.y += this.velocity.y * dt;
+      world.clampPosition(this.position);
+
+      this.walkWeight = clamp(this.currentSpeed / LOCOMOTION_CONSTANTS.WALK_SPEED, 0, 1);
+      if (this.currentSpeed > 4) {
+        this.cycleU = positiveMod(
+          this.cycleU +
+            (this.currentSpeed * dt) / LOCOMOTION_CONSTANTS.WALK_CYCLE_DISTANCE_WORLD,
+          1,
+        );
       } else {
         this.currentSpeed = 0;
         this.velocity.set(0, 0);
-        this.locomotionState = 'IDLE';
+        this.walkWeight = 0;
         this.idleTime = 0;
+        this.locomotionState = mouseEngaged ? 'GUARD_STANCE' : 'IDLE';
+        if (mouseEngaged) {
+          this.enterGuardStance(guardInput);
+        }
       }
       return;
     }
 
-    // Verifica diferença angular entre direção atual e nova direção desejada
+    // Tecla WASD pressionada: verifica se está no modo SPRINT ou WALK
+    const desiredGait = this.sprintMode ? 1 : 0;
+    this.gaitBlend = lerp(this.gaitBlend, desiredGait, 1 - Math.exp(-8.5 * dt));
+
     const angleDelta = shortestAngleDelta(this.yaw, targetYaw);
     const absDelta = Math.abs(angleDelta);
 
-    // Regra da Corrida Circular: |Δθ| >= 150° em alta velocidade -> Frenada + Giro 3D!
+    // Só aciona derrapagem/frenagem 3D em inversão >= 150° quando está em SPRINT rápido!
     if (
+      this.sprintMode &&
+      this.gaitBlend > 0.55 &&
       absDelta >= LOCOMOTION_CONSTANTS.SKID_ANGLE_THRESHOLD_RAD &&
       this.currentSpeed >= this.skidSpeedThreshold
     ) {
@@ -248,47 +346,121 @@ export class Player {
       return;
     }
 
-    // Curva suave (|Δθ| < 150°): gira pelo arco mais curto mantendo a fase u!
-    const maxStep = LOCOMOTION_CONSTANTS.TURN_RATE_RAD_SEC * dt;
+    // Curva suave 360° (mais fechada andando, com inclinação centrípeta correndo)
+    const turnRate = lerp(
+      LOCOMOTION_CONSTANTS.WALK_TURN_RATE_RAD_SEC,
+      LOCOMOTION_CONSTANTS.TURN_RATE_RAD_SEC,
+      this.gaitBlend,
+    );
+    const maxStep = turnRate * dt;
     let targetBankDeg = 0;
 
     if (absDelta > 0.004) {
       this.turnDir = angleDelta >= 0 ? 1 : -1;
       const step = Math.min(absDelta, maxStep);
       this.yaw = positiveMod(this.yaw + this.turnDir * step, TAU);
-      // Inclinação centrípeta proporcional ao esforço da curva (até os 11° validados!)
-      targetBankDeg = clamp(absDelta / (35 * DEG), 0.25, 1) * 11;
+      targetBankDeg =
+        clamp(absDelta / (35 * DEG), 0.2, 1) * lerp(3.5, 11.0, this.gaitBlend);
     }
-
     this.bankDeg = lerp(this.bankDeg, targetBankDeg, 1 - Math.exp(-14 * dt));
 
-    // Acelera até 100% da velocidade máxima (igual em retas e diagonais!)
-    this.currentSpeed = Math.min(
+    // Velocidade alvo interpolada entre WALK_SPEED e MAX_SPEED
+    const targetSpeed = lerp(
+      LOCOMOTION_CONSTANTS.WALK_SPEED,
       LOCOMOTION_CONSTANTS.MAX_SPEED,
-      this.currentSpeed + this.startAcceleration * dt,
+      this.gaitBlend,
     );
+    const accelRate =
+      this.currentSpeed < targetSpeed
+        ? lerp(this.walkAcceleration, this.sprintAcceleration, this.gaitBlend)
+        : 920;
+
+    if (this.currentSpeed < targetSpeed) {
+      this.currentSpeed = Math.min(targetSpeed, this.currentSpeed + accelRate * dt);
+    } else {
+      this.currentSpeed = Math.max(targetSpeed, this.currentSpeed - accelRate * dt);
+    }
+
+    this.walkWeight = clamp(this.currentSpeed / LOCOMOTION_CONSTANTS.WALK_SPEED, 0, 1);
+    this.locomotionState = this.gaitBlend >= 0.5 ? 'SPRINT' : 'WALK';
 
     const dirX = Math.sin(this.yaw);
     const dirY = -Math.cos(this.yaw);
     this.velocity.set(dirX * this.currentSpeed, dirY * this.currentSpeed);
-
-    // Integra posição no mundo e aplica limites físicos do campo
     this.position.x += this.velocity.x * dt;
     this.position.y += this.velocity.y * dt;
     world.clampPosition(this.position);
 
-    // Avança a fase do ciclo travada à distância real percorrida -> ZERO foot slip!
-    const distanceMoved = this.currentSpeed * dt;
-    this.cycleU = positiveMod(
-      this.cycleU + distanceMoved / LOCOMOTION_CONSTANTS.CYCLE_DISTANCE_WORLD,
-      1,
+    // Avança cycleU travado à distância real da passada (sem escorregar em Walk nem Sprint!)
+    const cycleDist = lerp(
+      LOCOMOTION_CONSTANTS.WALK_CYCLE_DISTANCE_WORLD,
+      LOCOMOTION_CONSTANTS.CYCLE_DISTANCE_WORLD,
+      this.gaitBlend,
     );
+    this.cycleU = positiveMod(this.cycleU + (this.currentSpeed * dt) / cycleDist, 1);
+  }
+
+  private enterGuardStance(guardInput: PlayerGuardInput): void {
+    this.locomotionState = 'GUARD_STANCE';
+    this.currentSpeed = 0;
+    this.velocity.set(0, 0);
+    this.walkWeight = 0;
+    this.guardAimYaw = this.yaw;
+    this.guardAimElev = guardInput.aimElev;
+    this.guardShieldOn = guardInput.shieldActive;
+    this.guardSwordOn = guardInput.swordActive;
   }
 
   /**
-   * Inicia a Parada Suave (Missão 5) entrando no ponto exato da curva de
-   * desaceleração v(k) = V_MAX * (1 - k)^1.85 compatível com a velocidade atual.
+   * Atualiza a Base de Guarda 3D parado (Ataque-Guarda-Mouse):
+   * - Gira o corpo em 360° seguindo a mira do mouse com micro-passos nos pés;
+   * - Transiciona suavemente do Idle (activeAmt: 0 -> 1) e volta ao Idle quando
+   *   os dois botões são soltos, preservando a última orientação yaw!
    */
+  private updateGuardStance(dt: number, guardInput: PlayerGuardInput): void {
+    this.idleTime += dt;
+    const engaged = guardInput.shieldActive || guardInput.swordActive;
+
+    if (engaged) {
+      this.guardShieldOn = guardInput.shieldActive;
+      this.guardSwordOn = guardInput.swordActive;
+
+      const dYaw = shortestAngleDelta(this.guardAimYaw, guardInput.aimYaw);
+      const stepYaw = dYaw * (1 - Math.exp(-12 * dt));
+      this.guardAimYaw = positiveMod(this.guardAimYaw + stepYaw, TAU);
+      this.yaw = this.guardAimYaw;
+
+      // Micro-passos alternados nos pés ao rotacionar o mouse em 360° parado!
+      if (Math.abs(stepYaw) > 0.002) {
+        this.guardFootStep = (this.guardFootStep + Math.abs(stepYaw) * 0.65) % 100;
+      } else {
+        // Assenta suavemente os pés no chão quando para de girar
+        this.guardFootStep = lerp(this.guardFootStep, Math.round(this.guardFootStep), 1 - Math.exp(-10 * dt));
+      }
+
+      this.guardAimElev = lerp(this.guardAimElev, guardInput.aimElev, 1 - Math.exp(-12 * dt));
+      this.guardActiveAmt = lerp(this.guardActiveAmt, 1, 1 - Math.exp(-11 * dt));
+      this.guardThrustAmt = lerp(
+        this.guardThrustAmt,
+        clamp(guardInput.thrustIntensity, 0, 1),
+        1 - Math.exp(-12 * dt),
+      );
+    } else {
+      // Soltou os botões do mouse: retorna suavemente da Base de Guarda para o Idle vivo
+      this.guardActiveAmt = lerp(this.guardActiveAmt, 0, 1 - Math.exp(-9 * dt));
+      this.guardThrustAmt = lerp(this.guardThrustAmt, 0, 1 - Math.exp(-12 * dt));
+      this.guardFootStep = lerp(this.guardFootStep, Math.round(this.guardFootStep), 1 - Math.exp(-10 * dt));
+
+      if (this.guardActiveAmt < 0.02) {
+        this.guardActiveAmt = 0;
+        this.guardThrustAmt = 0;
+        this.guardShieldOn = false;
+        this.guardSwordOn = false;
+        this.locomotionState = 'IDLE';
+      }
+    }
+  }
+
   private beginStopSequence(): void {
     const C = LOCOMOTION_CONSTANTS;
     const speedRatio = clamp(this.currentSpeed / C.MAX_SPEED, 0, 1);
@@ -300,12 +472,6 @@ export class Player {
     this.bankDeg = 0;
   }
 
-  /**
-   * Avança os atos da Parada Suave:
-   * - STOP_DECEL (0.48s -> 0.96s): desacelera até 0% deslizando suavemente no sentido de yaw;
-   * - STOP_RECOVER (0.96s -> 1.48s): parado no chão, recolhe o pé num passo curto e ergue o corpo;
-   * - IDLE (>= 1.48s): assenta na respiração calma contínua.
-   */
   private updateStopSequence(dt: number, world: WorldMap): void {
     const C = LOCOMOTION_CONSTANTS;
     this.stopTime += dt;
@@ -335,10 +501,6 @@ export class Player {
     }
   }
 
-  /**
-   * Inicia a Frenagem + Giro 3D em 360° preservando o ângulo atual de corrida
-   * e entrando na curva v(k) = V_MAX * (1 - k)^1.65 na velocidade real do player.
-   */
   private beginSkidTurn(): void {
     const C = LOCOMOTION_CONSTANTS;
     this.skidOriginYaw = this.yaw;
@@ -352,9 +514,6 @@ export class Player {
     this.locomotionState = 'SKID_TURN';
   }
 
-  /**
-   * Executa os atos SKID_TURN -> PIVOT_3D -> ACCEL ao longo do vetor skidOriginYaw.
-   */
   private updateSkidSequence(
     dt: number,
     hasInput: boolean,
@@ -389,26 +548,23 @@ export class Player {
       const accelRatio = 0.32 + 0.68 * smoothstep(0, 0.85, k);
       signedSpeed = -C.MAX_SPEED * accelRatio;
 
-      // Se o jogador soltar as teclas durante a arrancada, entra na parada suave!
       if (!hasInput) {
         this.currentSpeed = Math.abs(signedSpeed);
         this.beginStopSequence();
         return;
       }
 
-      // Se o jogador puxar uma curva diagonal durante a arrancada, ajusta suave o ângulo
       const deltaFromOpp = shortestAngleDelta(oppositeYaw, targetYaw);
       if (Math.abs(deltaFromOpp) > 25 * DEG && k > 0.25) {
         this.currentSpeed = Math.abs(signedSpeed);
-        this.locomotionState = 'SPRINT';
+        this.locomotionState = this.sprintMode ? 'SPRINT' : 'WALK';
         this.cycleU = 0.35;
         return;
       }
     } else {
-      // Termina exatamente em 100% da velocidade no sprint da nova direção!
       this.yaw = oppositeYaw;
       this.currentSpeed = C.MAX_SPEED;
-      this.locomotionState = 'SPRINT';
+      this.locomotionState = this.sprintMode ? 'SPRINT' : 'WALK';
       this.cycleU = 0.42;
       signedSpeed = -C.MAX_SPEED;
     }
@@ -421,24 +577,25 @@ export class Player {
     world.clampPosition(this.position);
   }
 
-  /**
-   * Retorna o rótulo da bússola de 8 direções + ângulo atual (ex: "WD ↗ · 45°").
-   */
   public getCompassLabel(): string {
     const deg = Math.round(positiveMod(this.yaw / DEG, 360)) % 360;
     const idx = Math.round(deg / 45) % 8;
     return `${COMPASS_LABELS[idx]} · ${deg}°`;
   }
 
-  /**
-   * Texto legível para o HUD de diagnóstico ao vivo.
-   */
   public getStateLabel(): string {
     switch (this.locomotionState) {
       case 'IDLE':
         return 'Idle vivo';
+      case 'GUARD_STANCE':
+        if (this.guardShieldOn && this.guardSwordOn) return 'Guarda Dupla (Esq+Dir)';
+        if (this.guardSwordOn) return 'Guarda · Espada';
+        if (this.guardShieldOn) return 'Guarda · Escudo';
+        return 'Saindo da Guarda';
+      case 'WALK':
+        return this.walkWeight < 0.7 ? 'Andando (Parando)' : 'Caminhando';
       case 'SPRINT':
-        return this.bankDeg > 2.5 ? 'Sprint · Curva 3D' : 'Sprint';
+        return this.bankDeg > 2.5 ? 'Correndo · Curva 3D' : 'Correndo';
       case 'STOP_DECEL':
         return 'Desacelerando';
       case 'STOP_RECOVER':

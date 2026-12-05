@@ -3,18 +3,19 @@
  * ARQUIVO: src/state/screens/PlayingScreen.ts
  * CAMADA: state/screens (Tela do Mundo em Tempo Real)
  * RESPONSABILIDADE: Orquestrar toda a simulação jogável em tempo real:
- *                   - Player (movimentação 360° 5/5 + WASD normalizado);
- *                   - DualHandController + StaminaSystem (controle independente
- *                     da Mão Esquerda e Mão Direita pelo mouse, sensibilidades,
- *                     estocada linear vs. giro e guarda com escudo);
- *                   - WindField + GrassSimulation (vento dinâmico e grama
- *                     reativa com física de mola em 2 camadas);
- *                   - HUD de telemetria + Stamina + Menu ESC em tempo real.
+ *                   - Clique único em Shift alternando ANDAR <-> CORRER;
+ *                   - Player (Caminhada 360°, Corrida 360°, Frenagem 3D,
+ *                     Parada Suave e Base de Guarda 3D Parado com o mouse);
+ *                   - DualHandController + StaminaSystem (sensibilidade
+ *                     independente, estocada linear vs. giro e guarda);
+ *                   - WindField + GrassSimulation (vento e grama em 2 camadas);
+ *                   - HUD superior/inferior + Menu ESC em tempo real.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/combat/DualHandController.ts,
  *               src/core/combat/StaminaSystem.ts,
  *               src/core/entities/Player.ts,
+ *               src/core/math/MathUtils.ts,
  *               src/core/math/Vector2.ts,
  *               src/core/settings/GameSettings.ts,
  *               src/core/world/GrassSimulation.ts,
@@ -34,7 +35,12 @@
 
 import { DualHandController } from '../../core/combat/DualHandController.ts';
 import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
-import { LOCOMOTION_CONSTANTS, Player } from '../../core/entities/Player.ts';
+import {
+  LOCOMOTION_CONSTANTS,
+  Player,
+  type PlayerGuardInput,
+} from '../../core/entities/Player.ts';
+import { clamp, DEG, positiveMod, TAU } from '../../core/math/MathUtils.ts';
 import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import {
@@ -53,6 +59,8 @@ import type { ScreenContext, ScreenId, ScreenState } from '../ScreenState.ts';
 import { mountSettingsControls } from './SettingsScreen.ts';
 
 type EscOverlayMode = 'CLOSED' | 'MENU' | 'SETTINGS';
+
+const CAM_PITCH_SIN = Math.sin(26 * DEG);
 
 export class PlayingScreen implements ScreenState {
   public readonly id: ScreenId = 'PLAYING';
@@ -126,13 +134,15 @@ export class PlayingScreen implements ScreenState {
     }
     this.player.velocity.set(0, 0);
     this.player.locomotionState = 'IDLE';
+    this.player.sprintMode = false;
     this.stamina.current = this.stamina.max;
     this.stamina.exhausted = false;
     this.dualHands.releaseHands();
     this.camera.snapTo(this.player.position);
 
-    // Descarta cliques residuais vindos do botão PLAY na Tela Inicial
+    // Descarta cliques/teclas residuais vindos da Tela Inicial
     this.input.consumeMouseFrame();
+    this.input.consumeShiftToggle();
 
     // Conecta o provedor real de save ao AppLifecycle
     this.appLifecycle.setSaveDataProvider(() => ({
@@ -143,12 +153,12 @@ export class PlayingScreen implements ScreenState {
       dualMouseValidated: true,
     }));
 
-    // HUD Superior (movimentação e atalhos)
+    // HUD Superior (inclui indicador de modo ANDAR / CORRER no clique único de Shift)
     const hud = document.createElement('div');
     hud.className = 'hud-top-bar';
     hud.innerHTML = `
-      <span class="hud-pill" id="hud-locomotion">D → · 90° · Idle vivo · 0%</span>
-      <span class="hud-pill">WASD: Mover · Clique Esq: Mão Esq (Escudo) · Clique Dir: Mão Dir (Espada) · ESC: Menu</span>
+      <span class="hud-pill" id="hud-locomotion">ANDAR [Shift] · D → · 90° · Idle vivo</span>
+      <span class="hud-pill">WASD: Mover · Shift (1 clique): Correr · Clique Esq/Dir: Guarda & Ataque · ESC: Menu</span>
     `;
     context.uiLayer.appendChild(hud);
     this.hudStatusPill = hud.querySelector<HTMLSpanElement>('#hud-locomotion');
@@ -158,8 +168,8 @@ export class PlayingScreen implements ScreenState {
     bottomDock.className = 'hud-bottom-dock';
     bottomDock.innerHTML = `
       <div class="hands-hud-row">
-        <span class="hand-chip" id="chip-left-hand">Mão Esq [Botão Esq]: Escudo · Livre</span>
-        <span class="hand-chip" id="chip-right-hand">Mão Dir [Botão Dir]: Espada · Livre</span>
+        <span class="hand-chip" id="chip-left-hand">Mão Esq [Esq]: Escudo · Livre</span>
+        <span class="hand-chip" id="chip-right-hand">Mão Dir [Dir]: Espada · Livre</span>
       </div>
       <div class="stamina-shell" aria-label="Stamina">
         <div class="stamina-track">
@@ -229,16 +239,16 @@ export class PlayingScreen implements ScreenState {
       ? this.input.getMovementIntent()
       : new Vector2(0, 0);
 
-    // 1. Atualiza simulação de locomoção do jogador
-    this.player.update(dt, intent, this.world);
+    // Clique único na tecla Shift alterna modo ANDAR <-> CORRER (nunca usa Ctrl!)
+    if (this.input.consumeShiftToggle() && isPlayingActive) {
+      this.player.toggleSprintMode();
+    }
 
-    // 2. Atualiza câmera suave (antes de calcular a posição relativa do mouse!)
     const viewportW = context.canvas.clientWidth;
     const viewportH = context.canvas.clientHeight;
-    this.camera.follow(this.player.position, dt, viewportW, viewportH, this.world);
-
-    // 3. Atualiza as Duas Mãos (Botão Esquerdo + Botão Direito) e a Stamina
     const mouse = this.input.consumeMouseFrame();
+
+    // Posição atual do boneco na tela para converter cursor em mira 3D
     const playerScreen = this.camera.worldToScreen(
       this.player.position.x,
       this.player.position.y,
@@ -246,6 +256,7 @@ export class PlayingScreen implements ScreenState {
       viewportH,
     );
 
+    // 1. Atualiza as Duas Mãos (sensibilidade independente, estocada vs giro e Stamina)
     if (isPlayingActive) {
       this.dualHands.update(dt, {
         cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
@@ -258,7 +269,6 @@ export class PlayingScreen implements ScreenState {
         rightJustPressed: mouse.rightJustPressed,
       });
     } else {
-      // Menu ESC aberto: solta as mãos suavemente, mas o mundo e a regeneração continuam vivos!
       this.dualHands.releaseHands();
       this.dualHands.update(dt, {
         cursorRelPlayerScreenX: 0,
@@ -272,7 +282,42 @@ export class PlayingScreen implements ScreenState {
       });
     }
 
-    // 4. Atualiza vento dinâmico e física da grama reativa
+    // 2. Calcula mira 3D (Ataque-Guarda-Mouse) para quando o personagem está parado!
+    const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
+    const relXProto = (mouse.screenX - playerScreen.x) / scale;
+    // +112 coloca a origem vertical na altura do peito do boneco em guarda
+    const relYProto = (mouse.screenY - playerScreen.y) / scale + 112;
+    const zEst = -relYProto / Math.max(0.35, CAM_PITCH_SIN);
+    const aimYaw = positiveMod(Math.atan2(relXProto, zEst), TAU);
+    const aimElev = clamp(-relYProto / 150, -0.45, 0.55);
+
+    const rh = this.dualHands.rightHand;
+    const lh = this.dualHands.leftHand;
+    const engaged = isPlayingActive && (mouse.leftDown || mouse.rightDown);
+    const thrustBoost =
+      rh.motionMode === 'THRUST' || rh.motionMode === 'FRENETIC'
+        ? 1.0
+        : rh.motionMode === 'SWING'
+          ? 0.85
+          : engaged
+            ? clamp(0.45 + Math.max(rh.intensity, lh.intensity) * 0.55, 0.45, 0.95)
+            : 0;
+
+    const guardInput: PlayerGuardInput = {
+      shieldActive: isPlayingActive && mouse.leftDown,
+      swordActive: isPlayingActive && mouse.rightDown,
+      aimYaw,
+      aimElev,
+      thrustIntensity: thrustBoost,
+    };
+
+    // 3. Atualiza simulação de locomoção + Base de Guarda Parado
+    this.player.update(dt, intent, this.world, guardInput);
+
+    // 4. Atualiza câmera suave
+    this.camera.follow(this.player.position, dt, viewportW, viewportH, this.world);
+
+    // 5. Atualiza vento dinâmico e física da grama reativa
     this.windField.update(dt, this.world);
 
     const isSkidding =
@@ -298,7 +343,7 @@ export class PlayingScreen implements ScreenState {
 
     this.worldRenderer.update(dt);
 
-    // 5. Atualiza HUD de stamina, mãos e locomoção (~20Hz -> super leve)
+    // 6. Atualiza HUD (~20Hz)
     this.hudSyncAccumulator += dt;
     if (this.hudSyncAccumulator >= 0.05) {
       this.hudSyncAccumulator = 0;
@@ -315,7 +360,7 @@ export class PlayingScreen implements ScreenState {
     // Camada 1: chão verde suave + grama e flores ATRÁS dos pés
     this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitY);
 
-    // Camada 2: boneco articulado 3D + braços IK controlados pelo mouse + Espada e Escudo
+    // Camada 2: boneco articulado 3D + Guarda/Braços IK + Espada e Escudo
     this.stickmanRenderer.render(
       ctx,
       width,
@@ -339,13 +384,12 @@ export class PlayingScreen implements ScreenState {
 
   private syncHud(): void {
     if (this.hudStatusPill) {
+      const modeTag = this.player.sprintMode ? 'CORRER [Shift]' : 'ANDAR [Shift]';
       const speedPct = Math.round(
         (this.player.velocity.length() / LOCOMOTION_CONSTANTS.MAX_SPEED) * 100,
       );
-      const px = Math.round(this.player.position.x);
-      const py = Math.round(this.player.position.y);
       this.hudStatusPill.textContent =
-        `${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}% · (${px}, ${py})`;
+        `${modeTag} · ${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}%`;
     }
 
     if (this.staminaFillEl && this.staminaTextEl) {
@@ -361,8 +405,7 @@ export class PlayingScreen implements ScreenState {
     if (this.leftHandChipEl) {
       const lh = this.dualHands.leftHand;
       this.leftHandChipEl.textContent = `Mão Esq [Esq]: Escudo · ${lh.getModeLabel()}`;
-      this.leftHandChipEl.className =
-        'hand-chip' + (lh.isActive ? ' active' : '');
+      this.leftHandChipEl.className = 'hand-chip' + (lh.isActive ? ' active' : '');
     }
 
     if (this.rightHandChipEl) {

@@ -1,0 +1,303 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Ciclo de Corrida</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  /* Layout: palco branco com o boneco ao centro; abaixo, controles e a fileira de 10 desenhos-chave, como no esboço original */
+  :root {
+    --bg: #ffffff;
+    --ink: #141414;
+    --mute: #66666b;
+    --line: #e2e2e5;
+    --rule: #cdcdd2;
+    --accent: #1f5fd6;
+    --accent-soft: #e9f0fd;
+    --f-display: "Space Grotesk", system-ui, sans-serif;
+    --f-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101012;
+      --ink: #f1f1f2;
+      --mute: #9c9ca3;
+      --line: #2b2b30;
+      --rule: #3b3b42;
+      --accent: #7ea6ff;
+      --accent-soft: #1a2340;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101012;
+    --ink: #f1f1f2;
+    --mute: #9c9ca3;
+    --line: #2b2b30;
+    --rule: #3b3b42;
+    --accent: #7ea6ff;
+    --accent-soft: #1a2340;
+    color-scheme: dark;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 var(--f-body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 20px 36px;
+  }
+  .wrap { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font: 700 24px/1.2 var(--f-display); letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+  h2 { font: 700 16px/1.3 var(--f-display); margin: 0; }
+  .sub { margin: 4px 0 0; color: var(--mute); max-width: 62ch; }
+
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button {
+    font: 500 14px var(--f-body); padding: 8px 14px; background: transparent; color: var(--ink);
+    border: 0; cursor: pointer; font-variant-numeric: tabular-nums;
+  }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .play {
+    font: 600 14px var(--f-body); padding: 8px 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: var(--bg); min-width: 108px;
+  }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .stage { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+  .ln { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .jn { fill: var(--bg); stroke: var(--accent); stroke-width: 2.5; }
+  .gr { stroke: var(--rule); stroke-width: 1.5; fill: none; }
+
+  .note { margin: 0; color: var(--mute); min-height: 1.5em; }
+  .scrub { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 200px; }
+  .scrub input { flex: 1; min-width: 0; accent-color: var(--accent); }
+  .num { font-variant-numeric: tabular-nums; color: var(--mute); white-space: nowrap; }
+
+  .strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  @media (min-width: 560px) { .strip { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  .key {
+    display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 8px; cursor: pointer;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: inherit;
+  }
+  .key svg { display: block; width: 100%; height: auto; }
+  .key .cap { font-size: 12px; color: var(--mute); text-align: center; font-variant-numeric: tabular-nums; }
+  .key .cap b { color: var(--ink); font-weight: 600; }
+  .key.on { border-color: var(--accent); background: var(--accent-soft); }
+</style>
+
+<main class="wrap">
+  <header>
+    <h1>Ciclo de corrida</h1>
+    <p class="sub">Pernas, tronco e braços desenhados em separado e unidos no quadril. Um ciclo tem 60 frames.</p>
+  </header>
+
+  <div class="row">
+    <div class="seg" role="group" aria-label="Parte do boneco" id="views">
+      <button type="button" data-view="pernas" aria-pressed="true">Pernas</button>
+      <button type="button" data-view="tronco" aria-pressed="false">Tronco</button>
+      <button type="button" data-view="juntos" aria-pressed="false">Juntos</button>
+    </div>
+    <div class="seg" role="group" aria-label="Velocidade" id="speeds">
+      <button type="button" data-speed="0.25" aria-pressed="false">¼×</button>
+      <button type="button" data-speed="0.5" aria-pressed="false">½×</button>
+      <button type="button" data-speed="1" aria-pressed="true">1×</button>
+    </div>
+  </div>
+
+  <svg class="stage" id="stage" viewBox="-190 -200 380 228" role="img" aria-label="Boneco de palito correndo, de lado">
+    <g id="ground"><line class="gr" x1="-200" y1="0" x2="200" y2="0"/><path class="gr" id="ticks"/></g>
+    <g id="fig"></g>
+  </svg>
+
+  <p class="note" id="note"></p>
+
+  <div class="row">
+    <button type="button" class="play" id="play">Pausar</button>
+    <label class="scrub">
+      <span class="num" id="fr">Frame 0 / 60</span>
+      <input type="range" id="scrub" min="0" max="59" step="1" value="0" aria-label="Frame do ciclo">
+    </label>
+  </div>
+
+  <section>
+    <h2>Desenhos-chave</h2>
+    <p class="sub" style="margin-bottom:10px">10 poses, uma a cada 6 frames. Toque em uma para parar nela.</p>
+    <div class="strip" id="strip"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+  // Medidas do boneco, na escala do esboço (quadril a ~84 do chão)
+  const C = { L1: 50, L2: 48, FOOT: 13, s: 0.4, xF: 34, xB: 40, H0: 84, D: 5, TORSO: 62, HX: 22, HY: 19, UA: 36, FA: 30 };
+  const V = (C.xF + C.xB) / C.s;      // distância que o chão anda por ciclo (pé de apoio não escorrega)
+  const FRAMES = 60, KEY = 6, CYCLE = 0.6; // segundos por ciclo a 1x
+
+  const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  // Altura do quadril: desce no meio do apoio, sobe no voo (2 vezes por ciclo)
+  const hh = u => C.H0 - C.D * Math.cos(2 * TAU * (u - C.s / 2));
+  const dh = u => C.D * 2 * TAU * Math.sin(2 * TAU * (u - C.s / 2));
+
+  // Trajetória do pé no ar, relativa ao quadril (x para frente, y para baixo)
+  const swing = (() => {
+    const tau = [0, 0.17, 0.38, 0.60, 0.80, 1];
+    const pts = [[-C.xB, hh(C.s)], [-68, 54], [-40, 48], [-12, 54], [18, 70], [C.xF, hh(1)]];
+    const t = tau.map(a => C.s + (1 - C.s) * a);
+    const vx = -(C.xF + C.xB) / C.s;
+    const m = pts.map((p, i) => {
+      if (i === 0) return [vx, dh(C.s)];
+      if (i === pts.length - 1) return [vx, dh(1)];
+      const dt = t[i + 1] - t[i - 1];
+      return [(pts[i + 1][0] - pts[i - 1][0]) / dt, (pts[i + 1][1] - pts[i - 1][1]) / dt];
+    });
+    return { t, pts, m };
+  })();
+
+  function footRel(uX) {
+    if (uX < C.s) return [C.xF - (C.xF + C.xB) * uX / C.s, hh(uX)]; // apoio: pé parado no chão
+    const { t, pts, m } = swing;
+    let i = 0; while (i < t.length - 2 && uX > t[i + 1]) i++;
+    const dt = t[i + 1] - t[i], k = (uX - t[i]) / dt, k2 = k * k, k3 = k2 * k;
+    const h00 = 2 * k3 - 3 * k2 + 1, h10 = k3 - 2 * k2 + k, h01 = -2 * k3 + 3 * k2, h11 = k3 - k2;
+    return [0, 1].map(j => h00 * pts[i][j] + h10 * dt * m[i][j] + h01 * pts[i + 1][j] + h11 * dt * m[i + 1][j]);
+  }
+
+  // Duas articulações: coxa e canela com comprimento fixo, joelho sempre para frente
+  function ik(hip, foot) {
+    const dx = foot[0] - hip[0], dy = foot[1] - hip[1], d = Math.hypot(dx, dy) || 1;
+    const dc = Math.min(Math.max(d, Math.abs(C.L1 - C.L2) + 0.5), C.L1 + C.L2 - 0.01);
+    const ux = dx / d, uy = dy / d;
+    const a = (C.L1 * C.L1 - C.L2 * C.L2 + dc * dc) / (2 * dc);
+    const hg = Math.sqrt(Math.max(C.L1 * C.L1 - a * a, 0));
+    return {
+      knee: [hip[0] + ux * a + uy * hg, hip[1] + uy * a - ux * hg],
+      ankle: [hip[0] + ux * dc, hip[1] + uy * dc]
+    };
+  }
+
+  function toeOf(knee, ankle, uX) {
+    let sx = ankle[0] - knee[0], sy = ankle[1] - knee[1];
+    const n = Math.hypot(sx, sy) || 1; sx /= n; sy /= n;
+    const w = uX < C.s ? sm(0, 0.06, uX) * (1 - sm(C.s - 0.14, C.s, uX)) : 0; // pé plano só no apoio
+    const fx = sy * (1 - w) + w, fy = -sx * (1 - w);
+    const m = Math.hypot(fx, fy) || 1;
+    return [ankle[0] + C.FOOT * fx / m, ankle[1] + C.FOOT * fy / m];
+  }
+
+  function pose(u) {
+    const hip = [0, -hh(u)];
+    const legs = [u, (u + 0.5) % 1].map(uX => {
+      const f = footRel(uX);
+      const r = ik(hip, [hip[0] + f[0], hip[1] + f[1]]);
+      return { knee: r.knee, ankle: r.ankle, toe: toeOf(r.knee, r.ankle, uX) };
+    });
+    const lean = (22 + 2 * Math.cos(2 * TAU * (u - C.s / 2))) * DEG;
+    const dir = [Math.sin(lean), -Math.cos(lean)];
+    const neck = [hip[0] + dir[0] * C.TORSO, hip[1] + dir[1] * C.TORSO];
+    const sh = [hip[0] + dir[0] * C.TORSO * 0.92, hip[1] + dir[1] * C.TORSO * 0.92];
+    const hd = lean - 6 * DEG;
+    const head = [neck[0] + Math.sin(hd) * 20, neck[1] - Math.cos(hd) * 20];
+    const arms = [u, (u + 0.5) % 1].map(ua => {
+      const a = (-12 + 40 * Math.cos(TAU * ua)) * DEG, fl = (65 + 14 * Math.cos(TAU * ua)) * DEG;
+      const el = [sh[0] + Math.sin(a) * C.UA, sh[1] + Math.cos(a) * C.UA];
+      return { el, hand: [el[0] + Math.sin(a + fl) * C.FA, el[1] + Math.cos(a + fl) * C.FA] };
+    });
+    return { hip, legs, neck, sh, head, arms };
+  }
+
+  const f1 = n => n.toFixed(1);
+  const P = (...p) => 'M' + p.map(q => f1(q[0]) + ' ' + f1(q[1])).join('L');
+  function figure(u, view) {
+    const p = pose(u); let o = '';
+    if (view !== 'tronco') for (const l of p.legs) o += `<path class="ln" d="${P(p.hip, l.knee, l.ankle, l.toe)}"/>`;
+    if (view !== 'pernas') {
+      o += `<path class="ln" d="${P(p.hip, p.neck)}"/>`;
+      for (const a of p.arms) o += `<path class="ln" d="${P(p.sh, a.el, a.hand)}"/>`;
+      o += `<ellipse class="ln" cx="${f1(p.head[0])}" cy="${f1(p.head[1])}" rx="${C.HX}" ry="${C.HY}"/>`;
+    }
+    if (view !== 'juntos') o += `<circle class="jn" cx="${f1(p.hip[0])}" cy="${f1(p.hip[1])}" r="4.5"/>`;
+    return o;
+  }
+
+  const NOTES = {
+    pernas: 'Só as pernas. O círculo azul é o quadril, o ponto onde o tronco vai encaixar.',
+    tronco: 'Só tronco, cabeça e braços. O círculo azul é o mesmo ponto do quadril.',
+    juntos: 'Pernas e tronco unidos no quadril.'
+  };
+
+  const $ = id => document.getElementById(id);
+  const fig = $('fig'), ticks = $('ticks'), strip = $('strip'), scrub = $('scrub'), fr = $('fr'), playBtn = $('play'), note = $('note');
+  let view = 'pernas', speed = 1, T = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lastFrame = -1, lastKey = -1;
+
+  function buildStrip() {
+    strip.innerHTML = '';
+    for (let k = 0; k < FRAMES / KEY; k++) {
+      const frame = k * KEY, b = document.createElement('button');
+      b.type = 'button'; b.className = 'key';
+      b.setAttribute('aria-label', `Desenho ${k + 1}, frame ${frame}`);
+      b.innerHTML = `<svg viewBox="-100 -200 200 215" aria-hidden="true"><line class="gr" x1="-100" y1="0" x2="100" y2="0"/>${figure(frame / FRAMES, view)}</svg><span class="cap"><b>${k + 1}</b> · frame ${frame}</span>`;
+      b.addEventListener('click', () => { playing = false; syncPlay(); T = frame / FRAMES; draw(); });
+      strip.appendChild(b);
+    }
+    lastKey = -1;
+  }
+
+  function draw() {
+    const u = ((T % 1) + 1) % 1;
+    fig.innerHTML = figure(u, view);
+    const o = (((-T * V) % 50) + 50) % 50;
+    let d = ''; for (let x = o - 250; x <= 200; x += 50) d += `M${f1(x)} 6L${f1(x)} 14`;
+    ticks.setAttribute('d', d);
+    const frame = Math.min(FRAMES - 1, Math.floor(u * FRAMES + 1e-6));
+    if (frame !== lastFrame) {
+      lastFrame = frame; scrub.value = frame; fr.textContent = `Frame ${frame} / ${FRAMES}`;
+      const k = Math.floor(frame / KEY);
+      if (k !== lastKey) {
+        if (strip.children[lastKey]) strip.children[lastKey].classList.remove('on');
+        if (strip.children[k]) strip.children[k].classList.add('on');
+        lastKey = k;
+      }
+    }
+  }
+
+  function syncPlay() { playBtn.textContent = playing ? 'Pausar' : 'Reproduzir'; }
+  function setPressed(group, attr, val) {
+    group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
+  }
+
+  $('views').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    view = b.dataset.view; setPressed($('views'), 'view', view); note.textContent = NOTES[view]; buildStrip(); draw();
+  });
+  $('speeds').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    speed = parseFloat(b.dataset.speed); setPressed($('speeds'), 'speed', b.dataset.speed);
+  });
+  playBtn.addEventListener('click', () => { playing = !playing; syncPlay(); });
+  scrub.addEventListener('input', () => { playing = false; syncPlay(); T = parseInt(scrub.value, 10) / FRAMES; draw(); });
+
+  let last = 0;
+  function tick(ts) {
+    const dt = Math.min((ts - last) / 1000, 0.05); last = ts;
+    if (playing) { T += dt / (CYCLE / speed); draw(); }
+    requestAnimationFrame(tick);
+  }
+
+  note.textContent = NOTES[view];
+  syncPlay(); buildStrip(); draw();
+  requestAnimationFrame(tick);
+})();
+</script>
+
+</body></html>

@@ -144,6 +144,26 @@ export type StickmanDrawItem =
       scale: number;
       motionMode: HandMotionMode;
       activeBlend: number;
+    }
+  | {
+      /** Espada projetada em 3D real (modelo Ataque-Guarda-Mouse) */
+      kind: 'sword3d';
+      pommel: ProjPt;
+      guardC: ProjPt;
+      guardL: ProjPt;
+      guardR: ProjPt;
+      bladeL: ProjPt;
+      bladeR: ProjPt;
+      tip: ProjPt;
+      active: boolean;
+      motionMode: HandMotionMode;
+    }
+  | {
+      /** Escudo Heater projetado em 3D real (modelo Ataque-Guarda-Mouse) */
+      kind: 'shield3d';
+      poly: ProjPt[];
+      boss: ProjPt;
+      active: boolean;
     };
 
 export interface RenderableStickmanPose {
@@ -1630,4 +1650,635 @@ export function computeStopAndIdlePose(
     frags3d,
     handsOverride,
   );
+}
+
+// ==================== 4. CAMINHADA 360° UNIFICADA (FUSÃO WALK <-> IDLE / SPRINT) ====================
+
+/**
+ * Ciclo de caminhada 360° unificado no mesmo corpo 3D validado:
+ * - Duplo suporte real (s = 0.56 -> sempre há pelo menos 1 pé no chão, zero voo);
+ * - Quadril alto e ereto (H0 = 92.5), tronco suave (~8°) e braços cadenciados;
+ * - Quando walkWeight cai de 1 -> 0 (soltar tecla andando), reduz a amplitude
+ *   da passada e funde suavemente direto no Idle (H = 98, tronco 3°) sem corte seco!
+ */
+export function computeWalk360Pose(
+  uRaw: number,
+  yaw: number,
+  bankDeg: number,
+  turnDir: 1 | -1,
+  walkWeightRaw: number,
+  handsOverride?: DualHandPoseOverride,
+): RenderableStickmanPose {
+  const u0 = positiveMod(uRaw, 1);
+  const u1 = positiveMod(u0 + 0.5, 1);
+  const w = clamp(walkWeightRaw, 0, 1);
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+
+  // Parâmetros de caminhada natural (sem fase aérea, passo cadenciado e equilibrado)
+  const sWalk = 0.56;
+  const strideF = 34 * w;
+  const strideB = 34 * w;
+  const stepLift = 15.5 * w;
+
+  // Quadril sobe suavemente no meio do apoio (movimento pendular invertido da caminhada)
+  const hipBob = 3.2 * w * Math.cos(2 * TAU * (u0 - 0.25));
+  const H = lerp(C.H_IDLE, 92.5, w) + hipBob;
+
+  const bank = bankDeg * turnDir * DEG;
+  const cb = Math.cos(bank);
+  const sb = Math.sin(bank);
+  const bodyToWorld = (lx: number, ly: number, lz: number): Vec3 => {
+    const bx = lx * cb + ly * sb;
+    const by = -lx * sb + ly * cb;
+    return [bx * cy + lz * sy, by, -bx * sy + lz * cy];
+  };
+
+  const bw = Math.cos(TAU * (u0 - sWalk * 0.5));
+  const hipLx = 3.8 * w * bw;
+  const hipRoll = -4.2 * DEG * w * bw;
+  const hipYaw = -6.5 * DEG * w * Math.cos(TAU * (u0 - 0.9)) + 3.0 * DEG * (1 - w);
+  const hipC = bodyToWorld(hipLx, H, 0);
+
+  const walkFootLocal = (uX: number, side: number): { pt: Vec3; mode: 'flat' | 'tilt'; tilt: number } => {
+    const idleZ = side === 1 ? -5 : 6;
+    const baseX = side * lerp(15.0, 15.8, w) + 1.5 * w * bw;
+
+    if (w < 0.02) {
+      return { pt: [baseX, 0, idleZ], mode: 'flat', tilt: 0 };
+    }
+
+    if (uX < sWalk) {
+      // Pé apoiado deslizando para trás em velocidade constante (no-slip!)
+      const p = uX / sWalk;
+      const fz = lerp(idleZ, lerp(strideF, -strideB, p), w);
+      return { pt: [baseX, 0, fz], mode: 'flat', tilt: 0 };
+    }
+
+    // Pé no ar avançando em arco baixo e limpo
+    const p = (uX - sWalk) / (1 - sWalk);
+    const fz = lerp(idleZ, lerp(-strideB, strideF, smoothstep(0, 1, p)), w);
+    const fy = stepLift * Math.sin(Math.PI * p);
+    const tilt = -12 * Math.sin(Math.PI * p) * w;
+    return { pt: [baseX, fy, fz], mode: fy > 0.6 ? 'tilt' : 'flat', tilt };
+  };
+
+  const legs = (
+    [
+      [1, u0],
+      [-1, u1],
+    ] as const
+  ).map(([side, uX]) => {
+    const hs = bodyToWorld(
+      hipLx + side * C.HIP_W * Math.cos(hipRoll),
+      H + side * C.HIP_W * Math.sin(hipRoll),
+      side * C.HIP_W * Math.sin(hipYaw),
+    );
+    const footSpec = walkFootLocal(uX, side);
+    const footW =
+      footSpec.pt[1] <= 0.05
+        ? ([
+            footSpec.pt[0] * cy + footSpec.pt[2] * sy,
+            0,
+            -footSpec.pt[0] * sy + footSpec.pt[2] * cy,
+          ] as Vec3)
+        : bodyToWorld(footSpec.pt[0], footSpec.pt[1], footSpec.pt[2]);
+    const r = ik3dWorld(hs, [footW[0], Math.max(0, footW[1]), footW[2]], yaw, side * 0.2);
+    return {
+      hip: hs,
+      knee: r.knee,
+      ankle: r.ankle,
+      toe: toe3dWorld(r.knee, r.ankle, yaw, side, footSpec.mode, uX, footSpec.tilt),
+    };
+  });
+
+  const frontW = smoothstep(0.08, -0.78, cy);
+  const leanDeg = lerp(3.0, 9.0 - 2.5 * frontW, w) + 1.0 * w * Math.cos(2 * TAU * (u0 - 0.25));
+  const lean = leanDeg * DEG;
+
+  const es = Math.cos(TAU * (u0 - 0.9));
+  const torsoLat = -3.8 * w * es;
+  const shRoll = 5.0 * DEG * w * es;
+  const shYaw = 9.0 * DEG * w * es + 3.0 * DEG * (1 - w);
+
+  const neckL: Vec3 = [hipLx + torsoLat, H + Math.cos(lean) * C.TORSO, Math.sin(lean) * C.TORSO];
+  const shCL: Vec3 = [
+    hipLx + torsoLat * 0.92,
+    H + Math.cos(lean) * C.TORSO * 0.92,
+    Math.sin(lean) * C.TORSO * 0.92,
+  ];
+  const neck = bodyToWorld(neckL[0], neckL[1], neckL[2]);
+
+  const headSway = Math.cos(TAU * (u0 - 0.95));
+  const headAng = lean + lerp(2.0, 3.5, w) * DEG;
+  const head = bodyToWorld(
+    neckL[0] - 3.5 * w * headSway,
+    neckL[1] + Math.cos(headAng) * 20 - 0.5 * w,
+    neckL[2] + Math.sin(headAng) * 20,
+  );
+  const headRot = -4.5 * w * headSway * cy;
+
+  const arms = (
+    [
+      [1, u0],
+      [-1, u1],
+    ] as const
+  ).map(([side, ph]) => {
+    const shL: Vec3 = [
+      shCL[0] + side * C.SH_W * Math.cos(shRoll) * Math.cos(shYaw),
+      shCL[1] + side * C.SH_W * Math.sin(shRoll),
+      shCL[2] - side * C.SH_W * Math.sin(shYaw),
+    ];
+    const c = Math.cos(TAU * (ph - 0.9));
+    // Braços relaxados em pêndulo suave (contralateral às pernas)
+    const a = (lerp(side === 1 ? -4 : 4, -8, w) - 24 * w * c) * DEG;
+    const fl = lerp(18, 28 + 5 * c, w) * DEG;
+    const elL: Vec3 = [
+      shL[0] + side * lerp(5.5, 8.5, w),
+      shL[1] - Math.cos(a) * C.UA,
+      shL[2] + Math.sin(a) * C.UA,
+    ];
+    const hnL: Vec3 = [
+      elL[0] + side * lerp(1.5, 2.5, w),
+      elL[1] - Math.cos(a + fl) * C.FA,
+      elL[2] + Math.sin(a + fl) * C.FA,
+    ];
+    return {
+      sh: bodyToWorld(shL[0], shL[1], shL[2]),
+      el: bodyToWorld(elL[0], elL[1], elL[2]),
+      hand: bodyToWorld(hnL[0], hnL[1], hnL[2]),
+    };
+  });
+
+  return projectSkeletonToPose(
+    { hipC, H, neck, head, headRot, legs, arms },
+    38,
+    9.5,
+    85,
+    18,
+    0.18,
+    [],
+    [],
+    [],
+    handsOverride,
+  );
+}
+
+// ==================== 5. GUARDA PARADO E ATAQUE 3D (ATAQUE-GUARDA-MOUSE) ====================
+
+export interface CombatGuardPoseParams {
+  aimYaw: number;
+  aimElev: number;
+  shieldOn: boolean;
+  swordOn: boolean;
+  activeAmt: number;
+  thrustAmt: number;
+  breathTime: number;
+  footStep: number;
+}
+
+const H_GUARD = 86.5;
+const HEATER_2D: ReadonlyArray<Vec2> = [
+  [-12, 13],
+  [0, 15],
+  [12, 13],
+  [11, -1],
+  [6, -11],
+  [0, -16],
+  [-6, -11],
+  [-11, -1],
+];
+
+const vAdd = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const vSub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vMul = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
+const vDot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vCross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const vLen = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
+const vNorm = (a: Vec3): Vec3 => {
+  const l = vLen(a);
+  return l > 1e-6 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0];
+};
+const vLerp = (a: Vec3, b: Vec3, t: number): Vec3 => [
+  lerp(a[0], b[0], t),
+  lerp(a[1], b[1], t),
+  lerp(a[2], b[2], t),
+];
+
+function ik2Generic3D(
+  root: Vec3,
+  target: Vec3,
+  l1: number,
+  l2: number,
+  poleHint: Vec3,
+): { mid: Vec3; end: Vec3 } {
+  const diff = vSub(target, root);
+  const d = vLen(diff) || 1;
+  const dc = clamp(d, Math.abs(l1 - l2) + 0.5, l1 + l2 - 0.05);
+  const u = vMul(diff, 1 / d);
+  const a = (l1 * l1 - l2 * l2 + dc * dc) / (2 * dc);
+  const hg = Math.sqrt(Math.max(l1 * l1 - a * a, 0));
+
+  let p = vSub(poleHint, vMul(u, vDot(poleHint, u)));
+  const pl = vLen(p);
+  if (pl < 1e-4) {
+    p = vCross(u, [0, 1, 0]);
+    p = vLen(p) < 1e-4 ? [1, 0, 0] : vNorm(p);
+  } else {
+    p = vMul(p, 1 / pl);
+  }
+
+  return {
+    mid: vAdd(root, vAdd(vMul(u, a), vMul(p, hg))),
+    end: vAdd(root, vMul(u, dc)),
+  };
+}
+
+function toeGuardFlat(ankle: Vec3, yaw: number, side: number): Vec3 {
+  const sy = Math.sin(yaw);
+  const cy = Math.cos(yaw);
+  const toeOut = side * 4.2 * Math.abs(cy);
+  return [
+    ankle[0] + C.FOOT * sy + toeOut * cy,
+    Math.max(0, ankle[1]),
+    ankle[2] + C.FOOT * cy - toeOut * sy,
+  ];
+}
+
+/**
+ * Port 100% fiel de Ataque-Guarda-Mouse/Guarda e Ataque.html:
+ * - Base atlética ("pé esquerdo à frente +29, pé direito atrás -27, H = 86.5");
+ * - Separação tática 3D quando Escudo + Espada estão ativos juntos;
+ * - Espada 3D e Escudo Heater 3D ordenados em profundidade Z real!
+ */
+export function computeCombatGuardPose(
+  params: CombatGuardPoseParams,
+  handsOverride?: DualHandPoseOverride,
+): RenderableStickmanPose {
+  const {
+    aimYaw,
+    aimElev,
+    shieldOn,
+    swordOn,
+    activeAmt,
+    thrustAmt,
+    breathTime,
+    footStep,
+  } = params;
+
+  const breath = 0.5 - 0.5 * Math.cos(breathTime * 2.6);
+  const bothOn = shieldOn && swordOn;
+
+  let stanceOff = 0;
+  let shTwist = 0;
+  if (swordOn && !shieldOn) {
+    stanceOff = (-14 - 12 * thrustAmt) * DEG * activeAmt;
+    shTwist = (-10 - 18 * thrustAmt) * DEG * activeAmt;
+  } else if (shieldOn && !swordOn) {
+    stanceOff = (22 + 6 * thrustAmt) * DEG * activeAmt;
+    shTwist = (16 + 8 * thrustAmt) * DEG * activeAmt;
+  } else if (bothOn) {
+    stanceOff = (14 - 10 * thrustAmt) * DEG * activeAmt;
+    shTwist = (8 - 14 * thrustAmt) * DEG * activeAmt;
+  }
+
+  const bodyYaw = aimYaw + stanceOff;
+  const sy = Math.sin(bodyYaw);
+  const cy = Math.cos(bodyYaw);
+  const asy = Math.sin(aimYaw);
+  const acy = Math.cos(aimYaw);
+
+  const aimF: Vec3 = [asy, 0, acy];
+  const aimR: Vec3 = [acy, 0, -asy];
+  const bodyR: Vec3 = [cy, 0, -sy];
+
+  const H = lerp(C.H_IDLE, H_GUARD, activeAmt) - 4.5 * thrustAmt + 1.4 * breath;
+  const lunge = 11.0 * thrustAmt * activeAmt;
+  const hipC: Vec3 = [aimF[0] * lunge, H, aimF[2] * lunge];
+
+  const liftL = footStep ? Math.max(0, Math.sin(footStep * TAU)) * 5.0 : 0;
+  const liftR = footStep ? Math.max(0, -Math.sin(footStep * TAU)) * 5.0 : 0;
+  const aimPt = (lat: number, up: number, fwd: number): Vec3 => [
+    aimR[0] * lat + aimF[0] * fwd,
+    up,
+    aimR[2] * lat + aimF[2] * fwd,
+  ];
+
+  const footRTgt = aimPt(lerp(15, 18, activeAmt), liftR, lerp(-5, -27, activeAmt));
+  const footLTgt = aimPt(lerp(-15, -17, activeAmt), liftL, lerp(6, 29, activeAmt));
+
+  const hipR = vAdd(hipC, vMul(bodyR, C.HIP_W));
+  const hipL = vAdd(hipC, vMul(bodyR, -C.HIP_W));
+
+  const poleR = vNorm(vAdd(aimF, vMul(aimR, 0.32)));
+  const poleL = vNorm(vAdd(aimF, vMul(aimR, -0.28)));
+
+  const legR = ik2Generic3D(hipR, footRTgt, C.L1, C.L2, poleR);
+  const legL = ik2Generic3D(hipL, footLTgt, C.L1, C.L2, poleL);
+
+  const legs = [
+    { hip: hipR, knee: legR.mid, ankle: legR.end, toe: toeGuardFlat(legR.end, aimYaw + 15 * DEG * activeAmt, 1) },
+    { hip: hipL, knee: legL.mid, ankle: legL.end, toe: toeGuardFlat(legL.end, aimYaw - 6 * DEG * activeAmt, -1) },
+  ];
+
+  const frontW = smoothstep(0.08, -0.78, acy);
+  const baseLean = lerp(3, 14 - 4 * frontW, activeAmt) + (9 - 3 * frontW) * thrustAmt - 1.5 * breath;
+  const leanRad = baseLean * DEG;
+
+  const neck = vAdd(hipC, vAdd(vMul(aimF, Math.sin(leanRad) * C.TORSO), [0, Math.cos(leanRad) * C.TORSO, 0]));
+  const shC = vAdd(
+    hipC,
+    vAdd(vMul(aimF, Math.sin(leanRad) * C.TORSO * 0.92), [0, Math.cos(leanRad) * C.TORSO * 0.92 + 1.6 * breath, 0]),
+  );
+
+  const shYaw = aimYaw + shTwist;
+  const shRDir: Vec3 = [Math.cos(shYaw), 0, -Math.sin(shYaw)];
+  const shR = vAdd(shC, vMul(shRDir, C.SH_W));
+  const shL = vAdd(shC, vMul(shRDir, -C.SH_W));
+
+  const headLean = baseLean * 0.65 * DEG;
+  const head = vAdd(
+    neck,
+    vAdd(vMul(aimF, Math.sin(headLean) * 20), [0, Math.cos(headLean) * 20 - 1.0 * activeAmt + aimElev * 4, 0]),
+  );
+
+  const elevY = aimElev * 32;
+  const idleR = vAdd(shR, vAdd(vMul(aimR, 6), vAdd(vMul(aimF, 5), [0, -56, 0])));
+  const idleL = vAdd(shL, vAdd(vMul(aimR, -6), vAdd(vMul(aimF, 5), [0, -56, 0])));
+
+  let tgtR: Vec3;
+  if (swordOn) {
+    const gR = bothOn
+      ? vAdd(shC, vAdd(vMul(aimR, 26), vAdd(vMul(aimF, 36), [0, -14 + 2.0 * breath + elevY * 0.7, 0])))
+      : vAdd(shC, vAdd(vMul(aimR, 22), vAdd(vMul(aimF, 40), [0, -16 + 2.0 * breath + elevY * 0.7, 0])));
+    const tR = bothOn
+      ? vAdd(shC, vAdd(vMul(aimR, 18), vAdd(vMul(aimF, 68), [0, -4 + elevY, 0])))
+      : vAdd(shC, vAdd(vMul(aimR, 12), vAdd(vMul(aimF, 70), [0, -4 + elevY, 0])));
+    tgtR = vLerp(idleR, vLerp(gR, tR, thrustAmt), activeAmt);
+  } else {
+    const lowR = vAdd(shC, vAdd(vMul(aimR, 28), vAdd(vMul(aimF, -12), [0, -44 + 1.5 * breath, 0])));
+    tgtR = vLerp(idleR, lowR, activeAmt);
+  }
+
+  let tgtL: Vec3;
+  if (shieldOn) {
+    const gL = bothOn
+      ? vAdd(shC, vAdd(vMul(aimR, -16), vAdd(vMul(aimF, 42), [0, -8 + 1.8 * breath + elevY * 0.65, 0])))
+      : vAdd(shC, vAdd(vMul(aimR, -10), vAdd(vMul(aimF, 46), [0, -8 + 1.8 * breath + elevY * 0.75, 0])));
+    const tL = bothOn
+      ? vAdd(shC, vAdd(vMul(aimR, -20), vAdd(vMul(aimF, 50), [0, -4 + elevY * 0.75, 0])))
+      : vAdd(shC, vAdd(vMul(aimR, -6), vAdd(vMul(aimF, 62), [0, -3 + elevY * 0.85, 0])));
+    tgtL = vLerp(idleL, vLerp(gL, tL, thrustAmt), activeAmt);
+  } else {
+    const lowL = vAdd(shC, vAdd(vMul(aimR, -28), vAdd(vMul(aimF, -8), [0, -42 + 1.5 * breath, 0])));
+    tgtL = vLerp(idleL, lowL, activeAmt);
+  }
+
+  const elPoleR = vNorm(vAdd(vMul(aimR, 0.55), vAdd(vMul(aimF, -0.35), [0, -0.75, 0])));
+  const elPoleL = vNorm(vAdd(vMul(aimR, -0.6), vAdd(vMul(aimF, -0.25), [0, -0.75, 0])));
+
+  const armR = ik2Generic3D(shR, tgtR, C.UA, C.FA, elPoleR);
+  const armL = ik2Generic3D(shL, tgtL, C.UA, C.FA, elPoleL);
+
+  const arms = [
+    { sh: shR, el: armR.mid, hand: armR.end },
+    { sh: shL, el: armL.mid, hand: armL.end },
+  ];
+
+  // Orientação 3D da Espada
+  const swRest = vNorm(vAdd(vMul(aimF, 0.15), [0, -0.98, 0]));
+  let swDir: Vec3;
+  if (swordOn) {
+    const swUp = lerp(0.55, 0.08, thrustAmt) + aimElev * 0.75;
+    const swIn = lerp(-0.18, -0.05, thrustAmt);
+    const swAim = vNorm(vAdd(aimF, vAdd([0, swUp, 0], vMul(aimR, swIn))));
+    swDir = vNorm(vLerp(swRest, swAim, activeAmt));
+  } else {
+    swDir = vNorm(
+      vLerp(swRest, vNorm(vAdd(vMul(aimF, -0.15), vAdd(vMul(aimR, 0.15), [0, -0.96, 0]))), activeAmt),
+    );
+  }
+
+  // Orientação 3D do Escudo Heater
+  const shRest = vNorm(vAdd(vMul(aimR, -0.85), vMul(aimF, 0.35)));
+  let shNorm = shRest;
+  if (shieldOn) {
+    const shAim = vNorm(vAdd(aimF, vAdd(vMul(aimR, -0.22 * (1 - thrustAmt)), [0, aimElev * 0.35, 0])));
+    shNorm = vNorm(vLerp(shRest, shAim, activeAmt));
+  }
+
+  // Projeção + Z-sort incluindo Espada 3D e Escudo Heater 3D
+  const shP = proj([hipC[0], 0, hipC[2]]);
+  const shadow: StickmanShadow = {
+    cx: shP[0],
+    cy: shP[1],
+    rx: 38 * shP[2],
+    ry: 10 * shP[2],
+    opacity: 0.32,
+  };
+
+  type ZEntry = { depth: number; item: StickmanDrawItem };
+  const zItems: ZEntry[] = [];
+
+  const hipP = proj(hipC);
+  const neckP = proj(neck);
+  const headP = proj(head);
+  const s0 = proj(shR);
+  const s1 = proj(shL);
+  const h0 = proj(hipR);
+  const h1 = proj(hipL);
+
+  zItems.push({
+    depth: headP[3],
+    item: {
+      kind: 'head',
+      cx: headP[0],
+      cy: headP[1],
+      rx: C.HX * headP[2],
+      ry: C.HY * headP[2],
+      rotationDeg: 0,
+      lineWidth: Math.max(3.6, 5.2 * headP[2]),
+    },
+  });
+
+  const torsoDepth = (hipP[3] + neckP[3]) * 0.5;
+  zItems.push(
+    {
+      depth: torsoDepth + 0.2,
+      item: {
+        kind: 'polyline',
+        points: [
+          [h0[0], h0[1]],
+          [h1[0], h1[1]],
+        ],
+        lineWidth: 4.4 * hipP[2],
+        farFactor: 0.08,
+      },
+    },
+    {
+      depth: torsoDepth,
+      item: {
+        kind: 'polyline',
+        points: [
+          [hipP[0], hipP[1]],
+          [neckP[0], neckP[1]],
+        ],
+        lineWidth: 5.8 * ((hipP[2] + neckP[2]) * 0.5),
+        farFactor: 0,
+      },
+    },
+    {
+      depth: torsoDepth - 0.2,
+      item: {
+        kind: 'polyline',
+        points: [
+          [s0[0], s0[1]],
+          [s1[0], s1[1]],
+        ],
+        lineWidth: 4.8 * neckP[2],
+        farFactor: 0.05,
+      },
+    },
+  );
+
+  for (const A of arms) {
+    const ps = proj(A.sh);
+    const pe = proj(A.el);
+    const ph = proj(A.hand);
+    const d1 = (ps[3] + pe[3]) * 0.5;
+    const d2 = (pe[3] + ph[3]) * 0.5;
+    zItems.push(
+      {
+        depth: d1,
+        item: {
+          kind: 'polyline',
+          points: [
+            [ps[0], ps[1]],
+            [pe[0], pe[1]],
+          ],
+          lineWidth: Math.max(3.4, 5.3 * ((ps[2] + pe[2]) * 0.5)),
+          farFactor: depthToFar(d1),
+        },
+      },
+      {
+        depth: d2,
+        item: {
+          kind: 'polyline',
+          points: [
+            [pe[0], pe[1]],
+            [ph[0], ph[1]],
+          ],
+          lineWidth: Math.max(3.4, 5.3 * ((pe[2] + ph[2]) * 0.5)),
+          farFactor: depthToFar(d2),
+        },
+      },
+    );
+  }
+
+  for (const L of legs) {
+    const ph = proj(L.hip);
+    const pk = proj(L.knee);
+    const pa = proj(L.ankle);
+    const pt = proj(L.toe);
+    const d1 = (ph[3] + pk[3]) * 0.5;
+    const d2 = (pk[3] + pa[3]) * 0.5;
+    zItems.push(
+      {
+        depth: d1,
+        item: {
+          kind: 'polyline',
+          points: [
+            [ph[0], ph[1]],
+            [pk[0], pk[1]],
+          ],
+          lineWidth: Math.max(3.4, 5.4 * ((ph[2] + pk[2]) * 0.5)),
+          farFactor: depthToFar(d1),
+        },
+      },
+      {
+        depth: d2,
+        item: {
+          kind: 'polyline',
+          points: [
+            [pk[0], pk[1]],
+            [pa[0], pa[1]],
+            [pt[0], pt[1]],
+          ],
+          lineWidth: Math.max(3.4, 5.4 * ((pk[2] + pa[2]) * 0.5)),
+          farFactor: depthToFar(d2),
+        },
+      },
+    );
+  }
+
+  // Espada 3D (apenas se Mão Direita estiver equipando SWORD)
+  const rightHand = handsOverride?.rightHand;
+  if (!rightHand || rightHand.equippedItem === 'SWORD') {
+    let cgAxis = vCross(swDir, [0, 1, 0]);
+    cgAxis = vLen(cgAxis) < 0.1 ? [1, 0, 0] : vNorm(cgAxis);
+    const pommel = vAdd(armR.end, vMul(swDir, -12));
+    const guardC = vAdd(armR.end, vMul(swDir, 6));
+    const guardL = vAdd(guardC, vMul(cgAxis, -9));
+    const guardR = vAdd(guardC, vMul(cgAxis, 9));
+    const tip = vAdd(guardC, vMul(swDir, 45));
+    const bladeL = vAdd(guardC, vMul(cgAxis, -3.6));
+    const bladeR = vAdd(guardC, vMul(cgAxis, 3.6));
+    const midSw = vAdd(guardC, vMul(swDir, 20));
+
+    const tipP = proj(tip);
+    if (rightHand && swordOn && activeAmt > 0.35) {
+      rightHand.pushTrailTip(tipP[0], tipP[1]);
+    }
+
+    zItems.push({
+      depth: proj(midSw)[3] - 2.0,
+      item: {
+        kind: 'sword3d',
+        pommel: proj(pommel),
+        guardC: proj(guardC),
+        guardL: proj(guardL),
+        guardR: proj(guardR),
+        bladeL: proj(bladeL),
+        bladeR: proj(bladeR),
+        tip: tipP,
+        active: swordOn && activeAmt > 0.25,
+        motionMode: rightHand?.motionMode ?? 'RELAXED',
+      },
+    });
+  }
+
+  // Escudo Heater 3D (apenas se Mão Esquerda estiver equipando SHIELD)
+  const leftHand = handsOverride?.leftHand;
+  if (!leftHand || leftHand.equippedItem === 'SHIELD') {
+    const shCenter = vAdd(armL.end, vMul(shNorm, 5));
+    let tSh = vCross([0, 1, 0], shNorm);
+    tSh = vLen(tSh) < 0.1 ? [1, 0, 0] : vNorm(tSh);
+    const uSh = vNorm(vCross(shNorm, tSh));
+    const poly = HEATER_2D.map(([ux, uy]) =>
+      proj(vAdd(shCenter, vAdd(vMul(tSh, ux), vMul(uSh, uy)))),
+    );
+    const boss = proj(vAdd(shCenter, vMul(shNorm, 2)));
+    zItems.push({
+      depth: proj(shCenter)[3] - 3.0,
+      item: {
+        kind: 'shield3d',
+        poly,
+        boss,
+        active: shieldOn && activeAmt > 0.25,
+      },
+    });
+  }
+
+  zItems.sort((a, b) => b.depth - a.depth);
+
+  return {
+    shadow,
+    streaks: [],
+    dust: [],
+    items: zItems.map((entry) => entry.item),
+  };
 }

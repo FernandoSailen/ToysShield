@@ -3,10 +3,10 @@
  * ARQUIVO: src/presentation/renderer/StickmanRenderer.ts
  * CAMADA: presentation/renderer (Renderizador do Personagem, Braços IK e Armas)
  * RESPONSABILIDADE: Ler o estado puro do Player e do DualHandController,
- *                   obter a pose 3D projetada com IK das mãos e desenhar
- *                   sombra, riscos no solo, poeira, membros com profundidade
- *                   3D, fragmentos, Espada (com rastro de estocada/corte) e
- *                   Escudo portátil (com arco de guarda ativa).
+ *                   escolher o motor biomecânico exato (Idle, Guarda 3D Parado,
+ *                   Caminhada 360°, Corrida 360°, Frenagem 3D ou Parada Suave)
+ *                   e desenhar sombra, poeira, membros, Espada 3D, Escudo
+ *                   Heater 3D e fragmentos em ordenação Z real no Canvas 2D.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/combat/DualHandController.ts,
@@ -29,9 +29,11 @@ import {
   type Player,
 } from '../../core/entities/Player.ts';
 import {
+  computeCombatGuardPose,
   computeSkid360Pose,
   computeSprint360Pose,
   computeStopAndIdlePose,
+  computeWalk360Pose,
   type DualHandPoseOverride,
   type RenderableStickmanPose,
 } from '../animation/StickmanBiomechanics.ts';
@@ -105,11 +107,11 @@ export class StickmanRenderer {
       ctx.fill();
     }
 
-    // 4. Rastro metálico da lâmina (atrás/junto da arma para leitura imediata de estocada vs giro)
+    // 4. Rastro metálico da lâmina
     this.drawHandTrail(ctx, dualHands.leftHand);
     this.drawHandTrail(ctx, dualHands.rightHand);
 
-    // 5. Corpo articulado + armas/escudo + fragmentos 3D ordenados em Z real
+    // 5. Corpo articulado + armas 2D/3D + fragmentos ordenados em Z real
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -137,7 +139,7 @@ export class StickmanRenderer {
         ctx.stroke();
         ctx.restore();
       } else if (item.kind === 'equippedItem') {
-        this.drawEquippedItem(
+        this.drawEquippedItem2D(
           ctx,
           item.item,
           item.handX,
@@ -147,6 +149,81 @@ export class StickmanRenderer {
           item.motionMode,
           item.activeBlend,
         );
+      } else if (item.kind === 'sword3d') {
+        // Espada 3D fiel ao Guarda e Ataque.html
+        const { pommel, guardC, guardL, guardR, bladeL, bladeR, tip, active, motionMode } = item;
+        ctx.save();
+        ctx.globalAlpha = active ? 1 : 0.85;
+
+        // Empunhadura marrom
+        ctx.strokeStyle = '#7e4a23';
+        ctx.lineWidth = Math.max(2.6, 5.2 * guardC[2]);
+        ctx.beginPath();
+        ctx.moveTo(pommel[0], pommel[1]);
+        ctx.lineTo(guardC[0], guardC[1]);
+        ctx.stroke();
+
+        // Lâmina prateada em perspectiva 3D
+        ctx.beginPath();
+        ctx.moveTo(bladeL[0], bladeL[1]);
+        ctx.lineTo(tip[0], tip[1]);
+        ctx.lineTo(bladeR[0], bladeR[1]);
+        ctx.closePath();
+        ctx.fillStyle = motionMode === 'THRUST' ? '#eef5fb' : '#dfe5ee';
+        ctx.fill();
+        ctx.strokeStyle = '#4c5460';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+
+        // Vinco central iluminado
+        ctx.beginPath();
+        ctx.moveTo(guardC[0], guardC[1]);
+        ctx.lineTo(tip[0], tip[1]);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Guarda transversal metálica
+        ctx.strokeStyle = '#aeb6c4';
+        ctx.lineWidth = Math.max(2.6, 4.8 * guardC[2]);
+        ctx.beginPath();
+        ctx.moveTo(guardL[0], guardL[1]);
+        ctx.lineTo(guardR[0], guardR[1]);
+        ctx.stroke();
+
+        ctx.restore();
+      } else if (item.kind === 'shield3d') {
+        // Escudo Heater 3D fiel ao Guarda e Ataque.html (madeira + borda metálica + umbo central!)
+        const { poly, boss, active } = item;
+        if (poly.length >= 3) {
+          ctx.save();
+          ctx.globalAlpha = active ? 1 : 0.85;
+          ctx.beginPath();
+          ctx.moveTo(poly[0][0], poly[0][1]);
+          for (let i = 1; i < poly.length; i++) {
+            ctx.lineTo(poly[i][0], poly[i][1]);
+          }
+          ctx.closePath();
+          ctx.fillStyle = '#8e582c';
+          ctx.fill();
+          ctx.strokeStyle = '#b5bcc8';
+          ctx.lineWidth = Math.max(2.4, 3.6 * boss[2]);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#1b1713';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          // Umbo central metálico
+          ctx.beginPath();
+          ctx.arc(boss[0], boss[1], Math.max(2.2, 4.2 * boss[2]), 0, Math.PI * 2);
+          ctx.fillStyle = '#cfd6e2';
+          ctx.fill();
+          ctx.strokeStyle = '#4e5561';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (item.kind === 'frag') {
         ctx.save();
         ctx.translate(item.x, item.y);
@@ -168,12 +245,6 @@ export class StickmanRenderer {
     ctx.restore();
   }
 
-  /**
-   * Desenha o rastro de golpe da espada:
-   * - Estocada Linear (THRUST): risco reto prateado brilhante;
-   * - Corte / Giro (SWING): arco prateado-azulado;
-   * - Giro Frenético (FRENETIC): brilho âmbar/quente sinalizando alto gasto de stamina.
-   */
   private drawHandTrail(ctx: CanvasRenderingContext2D, hand: Hand): void {
     const pts = hand.trail;
     if (pts.length < 2) return;
@@ -204,10 +275,7 @@ export class StickmanRenderer {
     }
   }
 
-  /**
-   * Desenha a Espada medieval ou o Escudo portátil fiel às artes conceituais do Inventário.
-   */
-  private drawEquippedItem(
+  private drawEquippedItem2D(
     ctx: CanvasRenderingContext2D,
     item: EquippedItemKind,
     handX: number,
@@ -223,7 +291,6 @@ export class StickmanRenderer {
     ctx.scale(scale, scale);
 
     if (item === 'SWORD') {
-      // Cabo de couro + pomo metálico
       ctx.strokeStyle = '#1b1713';
       ctx.lineWidth = 2.6;
 
@@ -237,7 +304,6 @@ export class StickmanRenderer {
       ctx.fill();
       ctx.stroke();
 
-      // Lâmina medieval (aponta ao longo de +X no espaço rotacionado)
       ctx.beginPath();
       ctx.moveTo(3, -5.2);
       ctx.lineTo(48, -3.8);
@@ -249,7 +315,6 @@ export class StickmanRenderer {
       ctx.fill();
       ctx.stroke();
 
-      // Fio central iluminado da lâmina
       ctx.beginPath();
       ctx.moveTo(6, 0);
       ctx.lineTo(54, 0);
@@ -257,7 +322,6 @@ export class StickmanRenderer {
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      // Guarda-mão transversal metálico
       ctx.fillStyle = '#9aa0a6';
       ctx.strokeStyle = '#1b1713';
       ctx.lineWidth = 2.4;
@@ -266,12 +330,9 @@ export class StickmanRenderer {
       ctx.fill();
       ctx.stroke();
     } else if (item === 'SHIELD') {
-      // Escudo portátil de madeira com borda metálica (fiel à arte do Inventário!)
-      // Orientado perpendicularmente ao braço (+X = face externa voltada para o perigo!)
       ctx.save();
       ctx.translate(7 + activeBlend * 4, 0);
 
-      // Arco sutil de guarda quando o jogador ativa o escudo com o clique
       if (motionMode === 'GUARD_ACTIVE' && activeBlend > 0.25) {
         ctx.beginPath();
         ctx.arc(4, 0, 25, -Math.PI * 0.42, Math.PI * 0.42);
@@ -280,7 +341,6 @@ export class StickmanRenderer {
         ctx.stroke();
       }
 
-      // Corpo do escudo (face curva protegendo para +X)
       ctx.beginPath();
       ctx.moveTo(-7, -18);
       ctx.quadraticCurveTo(10, -15, 13, 0);
@@ -289,24 +349,15 @@ export class StickmanRenderer {
       ctx.lineTo(-10, -12);
       ctx.closePath();
 
-      ctx.fillStyle = '#7e5335';
+      ctx.fillStyle = '#8e582c';
       ctx.fill();
-      ctx.strokeStyle = '#a5aab0';
+      ctx.strokeStyle = '#b5bcc8';
       ctx.lineWidth = 4.2;
       ctx.stroke();
 
       ctx.strokeStyle = '#1b1713';
       ctx.lineWidth = 2.0;
       ctx.stroke();
-
-      // Veio sutil da madeira
-      ctx.beginPath();
-      ctx.moveTo(1, -11);
-      ctx.lineTo(3, 11);
-      ctx.strokeStyle = 'rgba(42, 24, 12, 0.45)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
       ctx.restore();
     }
 
@@ -324,6 +375,29 @@ export class StickmanRenderer {
           player.stopTime,
           player.yaw,
           player.idleTime,
+          handsOverride,
+        );
+      case 'GUARD_STANCE':
+        return computeCombatGuardPose(
+          {
+            aimYaw: player.guardAimYaw,
+            aimElev: player.guardAimElev,
+            shieldOn: player.guardShieldOn,
+            swordOn: player.guardSwordOn,
+            activeAmt: player.guardActiveAmt,
+            thrustAmt: player.guardThrustAmt,
+            breathTime: player.idleTime,
+            footStep: player.guardFootStep,
+          },
+          handsOverride,
+        );
+      case 'WALK':
+        return computeWalk360Pose(
+          player.cycleU,
+          player.yaw,
+          player.bankDeg,
+          player.turnDir,
+          player.walkWeight,
           handsOverride,
         );
       case 'STOP_DECEL':

@@ -2,11 +2,10 @@
  * ============================================================================
  * ARQUIVO: src/infrastructure/input/InputManager.ts
  * CAMADA: infrastructure/input (Ponte com Teclado e Mouse)
- * RESPONSABILIDADE: Capturar o estado em tempo real do teclado (WASD e ações)
- *                   e do mouse (posição na tela, deslocamento frame a frame
- *                   deltaX/deltaY, estado contínuo e borda de subida dos
- *                   botões esquerdo e direito), entregando dados limpos para
- *                   a simulação.
+ * RESPONSABILIDADE: Capturar o estado em tempo real do teclado (WASD e clique
+ *                   único de Shift para alternar Andar/Correr — evitando Ctrl
+ *                   por conflito com Ctrl+W no navegador) e do mouse (posição,
+ *                   deltas frame a frame e cliques esquerdo/direito).
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/math/Vector2.ts
@@ -39,6 +38,8 @@ export class InputManager {
   private hasPreviousMousePos = false;
   private leftJustPressedFlag = false;
   private rightJustPressedFlag = false;
+  /** Gatilho de borda de subida para clique único em Shift (toggle Andar <-> Correr) */
+  private shiftJustPressedFlag = false;
 
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private readonly onKeyUp: (e: KeyboardEvent) => void;
@@ -49,6 +50,13 @@ export class InputManager {
 
   constructor() {
     this.onKeyDown = (event: KeyboardEvent) => {
+      // Ignora auto-repeat do teclado para que Shift funcione como clique único limpo
+      if (
+        !event.repeat &&
+        (event.code === 'ShiftLeft' || event.code === 'ShiftRight')
+      ) {
+        this.shiftJustPressedFlag = true;
+      }
       this.pressedCodes.add(event.code);
     };
 
@@ -101,6 +109,15 @@ export class InputManager {
   }
 
   /**
+   * Consome o clique único da tecla Shift ocorrido neste frame.
+   */
+  public consumeShiftToggle(): boolean {
+    const triggered = this.shiftJustPressedFlag;
+    this.shiftJustPressedFlag = false;
+    return triggered;
+  }
+
+  /**
    * Lê W/A/S/D (e setas como apoio) e retorna o vetor de direção NORMALIZADO.
    */
   public getMovementIntent(): Vector2 {
@@ -116,8 +133,7 @@ export class InputManager {
   }
 
   /**
-   * Consome o deslocamento acumulado do mouse e os gatilhos de clique deste frame,
-   * zerando os acumuladores para o próximo frame.
+   * Consome o deslocamento acumulado do mouse e os gatilhos de clique deste frame.
    */
   public consumeMouseFrame(): MouseFrameSnapshot {
     const snapshot: MouseFrameSnapshot = {
@@ -147,6 +163,7 @@ export class InputManager {
     this.accumulatedDeltaY = 0;
     this.leftJustPressedFlag = false;
     this.rightJustPressedFlag = false;
+    this.shiftJustPressedFlag = false;
   }
 
   public dispose(): void {
