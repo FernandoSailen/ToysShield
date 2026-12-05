@@ -1,0 +1,27 @@
+# Dependências do Node.js
+node_modules/
+
+# Arquivos gerados pelo build (Vite / TypeScript / Empacotamento .exe)
+dist/
+dist-ssr/
+build/
+out/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Variáveis de ambiente locais
+.env
+.env.local
+.env.*.local
+
+# Sistema Operacional (Windows / macOS)
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Arquivos temporários de editores
+*.swp
+*.swo
+.vscode/*.log

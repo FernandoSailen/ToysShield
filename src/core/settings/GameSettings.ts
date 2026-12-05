@@ -1,0 +1,209 @@
+/**
+ * ============================================================================
+ * ARQUIVO: src/core/settings/GameSettings.ts
+ * CAMADA: core/settings (Simulação Pura / Domínio)
+ * RESPONSABILIDADE: Guardar, validar e notificar mudanças nas configurações
+ *                   do jogador (sensibilidades das mãos, volumes e efeitos
+ *                   visuais desativáveis).
+ *
+ * VERTICALIDADE DE DEPENDÊNCIAS:
+ * - Depende de: (nenhuma — módulo puro de domínio, sem HTML/Canvas/Storage)
+ * - Usado por: StorageManager.ts, SettingsScreen.ts, InputManager (futuro),
+ *              Renderers e Effects (futuro)
+ * ============================================================================
+ */
+
+/**
+ * Chaves de efeitos visuais que o jogador pode ligar/desligar individualmente
+ * para conforto visual ou desempenho extremo.
+ */
+export interface VisualEffectsSettings {
+  /** Movimento das folhas / hastes de grama reagindo ao jogador e ao vento */
+  grassMotion: boolean;
+  /** Vibração de tela (screen shake) em choques de espada e impactos */
+  screenShake: boolean;
+  /** Partículas e faixas visuais representando as rajadas de vento */
+  windVisuals: boolean;
+  /** Faíscas de fogo geradas quando espadas se chocam em alta velocidade */
+  clashSparks: boolean;
+}
+
+/**
+ * Estrutura pura (serializável em JSON) com todas as preferências do jogo.
+ */
+export interface GameSettingsData {
+  /** Sensibilidade independente da Mão Esquerda (0.2 a 3.0, padrão 1.0) */
+  leftHandSensitivity: number;
+  /** Sensibilidade independente da Mão Direita (0.2 a 3.0, padrão 1.0) */
+  rightHandSensitivity: number;
+  /** Volume dos efeitos sonoros do jogo (0.0 a 1.0) */
+  sfxVolume: number;
+  /** Volume da música criada para o jogo (0.0 a 1.0) */
+  musicVolume: number;
+  /** Chaves individuais dos efeitos visuais e pós-processamento */
+  visuals: VisualEffectsSettings;
+}
+
+/** Tipo de função ouvinte chamada sempre que alguma configuração muda */
+export type SettingsListener = (snapshot: Readonly<GameSettingsData>) => void;
+
+/**
+ * Limita um número dentro de um intervalo seguro [min, max].
+ * Usado para garantir que valores inválidos (ou saves alterados manualmente)
+ * nunca quebrem o jogo.
+ */
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Retorna uma cópia nova dos valores padrão de fábrica do ToysShield.
+ */
+export function createDefaultSettings(): GameSettingsData {
+  return {
+    leftHandSensitivity: 1.0,
+    rightHandSensitivity: 1.0,
+    sfxVolume: 0.8,
+    musicVolume: 0.6,
+    visuals: {
+      grassMotion: true,
+      screenShake: true,
+      windVisuals: true,
+      clashSparks: true,
+    },
+  };
+}
+
+/**
+ * Classe OO responsável por gerenciar o estado das configurações em memória.
+ * Qualquer camada (UI, Render, Áudio, Storage) pode se inscrever para reagir
+ * em tempo real às alterações feitas pelo jogador.
+ */
+export class GameSettings {
+  private data: GameSettingsData;
+  private readonly listeners = new Set<SettingsListener>();
+
+  constructor(initialData?: Partial<GameSettingsData>) {
+    this.data = this.sanitize(initialData);
+  }
+
+  /**
+   * Garante que todos os campos existam e estejam dentro de limites válidos,
+   * preenchendo eventuais campos ausentes com o valor padrão.
+   */
+  private sanitize(raw?: Partial<GameSettingsData>): GameSettingsData {
+    const defaults = createDefaultSettings();
+    const rawVisuals = raw?.visuals;
+
+    return {
+      leftHandSensitivity: clamp(
+        typeof raw?.leftHandSensitivity === 'number'
+          ? raw.leftHandSensitivity
+          : defaults.leftHandSensitivity,
+        0.2,
+        3.0,
+      ),
+      rightHandSensitivity: clamp(
+        typeof raw?.rightHandSensitivity === 'number'
+          ? raw.rightHandSensitivity
+          : defaults.rightHandSensitivity,
+        0.2,
+        3.0,
+      ),
+      sfxVolume: clamp(
+        typeof raw?.sfxVolume === 'number' ? raw.sfxVolume : defaults.sfxVolume,
+        0,
+        1,
+      ),
+      musicVolume: clamp(
+        typeof raw?.musicVolume === 'number'
+          ? raw.musicVolume
+          : defaults.musicVolume,
+        0,
+        1,
+      ),
+      visuals: {
+        grassMotion:
+          typeof rawVisuals?.grassMotion === 'boolean'
+            ? rawVisuals.grassMotion
+            : defaults.visuals.grassMotion,
+        screenShake:
+          typeof rawVisuals?.screenShake === 'boolean'
+            ? rawVisuals.screenShake
+            : defaults.visuals.screenShake,
+        windVisuals:
+          typeof rawVisuals?.windVisuals === 'boolean'
+            ? rawVisuals.windVisuals
+            : defaults.visuals.windVisuals,
+        clashSparks:
+          typeof rawVisuals?.clashSparks === 'boolean'
+            ? rawVisuals.clashSparks
+            : defaults.visuals.clashSparks,
+      },
+    };
+  }
+
+  /**
+   * Retorna uma cópia segura (snapshot) dos dados atuais para leitura.
+   */
+  public getSnapshot(): GameSettingsData {
+    return {
+      ...this.data,
+      visuals: { ...this.data.visuals },
+    };
+  }
+
+  public setLeftHandSensitivity(value: number): void {
+    this.data.leftHandSensitivity = clamp(value, 0.2, 3.0);
+    this.notify();
+  }
+
+  public setRightHandSensitivity(value: number): void {
+    this.data.rightHandSensitivity = clamp(value, 0.2, 3.0);
+    this.notify();
+  }
+
+  public setSfxVolume(value: number): void {
+    this.data.sfxVolume = clamp(value, 0, 1);
+    this.notify();
+  }
+
+  public setMusicVolume(value: number): void {
+    this.data.musicVolume = clamp(value, 0, 1);
+    this.notify();
+  }
+
+  public setVisualEffect(
+    key: keyof VisualEffectsSettings,
+    enabled: boolean,
+  ): void {
+    this.data.visuals[key] = enabled;
+    this.notify();
+  }
+
+  /**
+   * Restaura todas as opções para o padrão inicial e avisa os ouvintes.
+   */
+  public resetToDefaults(): void {
+    this.data = createDefaultSettings();
+    this.notify();
+  }
+
+  /**
+   * Inscreve um ouvinte para ser notificado sempre que qualquer opção mudar.
+   * Retorna uma função para cancelar a inscrição com segurança.
+   */
+  public subscribe(listener: SettingsListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify(): void {
+    const snapshot = this.getSnapshot();
+    for (const listener of this.listeners) {
+      listener(snapshot);
+    }
+  }
+}

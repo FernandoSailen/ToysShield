@@ -1,0 +1,512 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Ciclo de Corrida — Sprint Máximo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  :root {
+    --bg: #ffffff;
+    --ink: #141414;
+    --ink-far: #8e8e98;
+    --mute: #66666b;
+    --line: #e2e2e5;
+    --rule: #cdcdd2;
+    --accent: #1f5fd6;
+    --accent-soft: #e9f0fd;
+    --flight: #0f8a5f;
+    --flight-soft: #e6f7f0;
+    --shadow: rgba(20, 20, 24, 0.16);
+    --f-display: "Space Grotesk", system-ui, sans-serif;
+    --f-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101012;
+      --ink: #f1f1f2;
+      --ink-far: #757580;
+      --mute: #9c9ca3;
+      --line: #2b2b30;
+      --rule: #3b3b42;
+      --accent: #7ea6ff;
+      --accent-soft: #1a2340;
+      --flight: #4de0a5;
+      --flight-soft: #122a22;
+      --shadow: rgba(240, 240, 250, 0.14);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101012;
+    --ink: #f1f1f2;
+    --ink-far: #757580;
+    --mute: #9c9ca3;
+    --line: #2b2b30;
+    --rule: #3b3b42;
+    --accent: #7ea6ff;
+    --accent-soft: #1a2340;
+    --flight: #4de0a5;
+    --flight-soft: #122a22;
+    --shadow: rgba(240, 240, 250, 0.14);
+    color-scheme: dark;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 var(--f-body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 20px 36px;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font: 700 24px/1.2 var(--f-display); letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+  h2 { font: 700 16px/1.3 var(--f-display); margin: 0; }
+  .sub { margin: 4px 0 0; color: var(--mute); max-width: 68ch; }
+
+  .row { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button, .tog {
+    font: 500 14px var(--f-body); padding: 8px 13px; background: transparent; color: var(--ink);
+    border: 0; cursor: pointer; font-variant-numeric: tabular-nums;
+  }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .tog { border: 1px solid var(--line); border-radius: 8px; }
+  .tog[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .play {
+    font: 600 14px var(--f-body); padding: 8px 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: var(--bg); min-width: 112px;
+  }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .stage-wrap { position: relative; }
+  .stage { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+  .badge {
+    position: absolute; top: 12px; right: 12px;
+    font: 600 12px/1 var(--f-body); padding: 6px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--mute);
+    font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  .badge.air { border-color: var(--flight); background: var(--flight-soft); color: var(--flight); }
+
+  .ln { fill: none; stroke: var(--ink); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+  .ln.far { stroke: var(--ink-far); stroke-width: 2.7; }
+  .ln.head { fill: var(--bg); }
+  .jn { fill: var(--bg); stroke: var(--accent); stroke-width: 2.8; }
+  .gr { stroke: var(--rule); stroke-width: 1.5; fill: none; }
+  .sh { fill: var(--shadow); }
+
+  .note { margin: 0; color: var(--mute); min-height: 1.5em; }
+  .scrub { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 200px; }
+  .scrub input { flex: 1; min-width: 0; accent-color: var(--accent); }
+  .num { font-variant-numeric: tabular-nums; color: var(--mute); white-space: nowrap; }
+
+  .strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  @media (min-width: 560px) { .strip { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  .key {
+    display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 8px; cursor: pointer;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: inherit;
+  }
+  .key svg { display: block; width: 100%; height: auto; }
+  .key .cap { font-size: 12px; color: var(--mute); text-align: center; font-variant-numeric: tabular-nums; }
+  .key .cap b { color: var(--ink); font-weight: 600; }
+  .key.air .cap b { color: var(--flight); }
+  .key.on { border-color: var(--accent); background: var(--accent-soft); }
+</style>
+
+<main class="wrap">
+  <header>
+    <h1>Ciclo de corrida — Sprint</h1>
+    <p class="sub">Corrida em velocidade máxima: tronco inclinado (~46°), cabeça baixa reagindo ao impacto da pisada, braços e pernas bem abertos e fase aérea com os dois pés fora do chão. Um ciclo completo tem 60 frames.</p>
+  </header>
+
+  <div class="row">
+    <div class="seg" role="group" aria-label="Parte do boneco" id="views">
+      <button type="button" data-view="pernas" aria-pressed="false">Pernas</button>
+      <button type="button" data-view="tronco" aria-pressed="false">Tronco</button>
+      <button type="button" data-view="juntos" aria-pressed="true">Juntos</button>
+    </div>
+    <div class="seg" role="group" aria-label="Velocidade" id="speeds">
+      <button type="button" data-speed="0.25" aria-pressed="false">¼×</button>
+      <button type="button" data-speed="0.5" aria-pressed="false">½×</button>
+      <button type="button" data-speed="1" aria-pressed="true">1×</button>
+    </div>
+    <button type="button" class="tog" id="depthBtn" aria-pressed="true">Profundidade 3D</button>
+    <button type="button" class="tog" id="hipBtn" aria-pressed="true">Quadril</button>
+  </div>
+
+  <div class="stage-wrap">
+    <svg class="stage" id="stage" viewBox="-200 -195 400 225" role="img" aria-label="Boneco de palito em sprint, vista lateral">
+      <g id="ground"><line class="gr" x1="-210" y1="0" x2="210" y2="0"/><path class="gr" id="ticks"/></g>
+      <g id="fig"></g>
+    </svg>
+    <span class="badge" id="phaseBadge">Contato</span>
+  </div>
+
+  <p class="note" id="note"></p>
+
+  <div class="row">
+    <button type="button" class="play" id="play">Pausar</button>
+    <label class="scrub">
+      <span class="num" id="fr">Frame 0 / 60</span>
+      <input type="range" id="scrub" min="0" max="59" step="1" value="0" aria-label="Frame do ciclo">
+    </label>
+  </div>
+
+  <section>
+    <h2>Desenhos-chave</h2>
+    <p class="sub" style="margin-bottom:10px">10 poses, uma a cada 6 frames (use ← / → para avançar quadro a quadro e Espaço para pausar). Destaque em verde para os dois frames de voo pleno.</p>
+    <div class="strip" id="strip"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+
+  // Proporções e parâmetros de sprint máximo (apoio explosivo s = 0.30 -> voo pleno de 20% por passada!)
+  const C = {
+    L1: 53,      // coxa
+    L2: 51,      // canela (alcance máx = 104)
+    FOOT: 14,    // pé
+    s: 0.30,     // duração do apoio no chão (30% cada pé -> 20% de voo pleno com os 2 pés no ar!)
+    xF: 55,      // alcance à frente na pisada
+    xB: 57,      // extensão atrás na impulsão
+    H0: 78.5,    // altura média do quadril
+    D1: 11.0,    // amplitude vertical principal (absorção -> voo)
+    D2: 2.5,     // 2º harmônico (4*D2 <= D1): mantém monotonia e acentua a elevação no voo
+    TORSO: 64,   // comprimento quadril -> pescoço
+    HX: 22,      // raio horizontal da cabeça
+    HY: 19,      // raio vertical da cabeça
+    UA: 40,      // braço (ombro -> cotovelo)
+    FA: 32       // antebraço (cotovelo -> mão)
+  };
+
+  const V = (C.xF + C.xB) / C.s; // velocidade do chão (pé de apoio não desliza)
+  const FRAMES = 60, KEY = 6, CYCLE = 0.48; // 0.48s por ciclo completo (cadência de sprint)
+
+  const sm = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+
+  // Altura do quadril: compressão profunda no meio do apoio (u=0.16), salto alto no meio do voo (u=0.41 / 0.91)
+  const hh = u => {
+    const p = 2 * TAU * (u - C.s / 2);
+    return C.H0 - C.D1 * Math.cos(p) + C.D2 * Math.cos(2 * p);
+  };
+  const dh = u => {
+    const p = 2 * TAU * (u - C.s / 2);
+    return 2 * TAU * (C.D1 * Math.sin(p) - 2 * C.D2 * Math.sin(2 * p));
+  };
+
+  // Trajetória Hermite C¹ do pé no ar (relativa ao quadril: +x frente, +y baixo)
+  // Passa por extensão traseira alta [-88, 28] no voo, recolhe alto e estica à frente [65, 74] antes do pawback
+  const swing = (() => {
+    const tau = [0, 0.14, 0.31, 0.50, 0.70, 0.855, 1];
+    const pts = [
+      [-C.xB, hh(C.s)],
+      [-88, 28],
+      [-64, 20],
+      [5, 38],
+      [49, 53],
+      [65, 74],
+      [C.xF, hh(1)]
+    ];
+    const t = tau.map(a => C.s + (1 - C.s) * a);
+    const vx = -V;
+    const m = pts.map((p, i) => {
+      if (i === 0) return [vx, dh(C.s)];
+      if (i === pts.length - 1) return [vx, dh(1)];
+      const dt = t[i + 1] - t[i - 1];
+      return [
+        (pts[i + 1][0] - pts[i - 1][0]) / dt,
+        (pts[i + 1][1] - pts[i - 1][1]) / dt
+      ];
+    });
+    return { t, pts, m };
+  })();
+
+  function footRel(uX) {
+    if (uX < C.s) return [C.xF - (C.xF + C.xB) * uX / C.s, hh(uX)];
+    const { t, pts, m } = swing;
+    let i = 0;
+    while (i < t.length - 2 && uX > t[i + 1]) i++;
+    const dt = t[i + 1] - t[i], k = (uX - t[i]) / dt, k2 = k * k, k3 = k2 * k;
+    const h00 = 2 * k3 - 3 * k2 + 1, h10 = k3 - 2 * k2 + k, h01 = -2 * k3 + 3 * k2, h11 = k3 - k2;
+    return [0, 1].map(j => h00 * pts[i][j] + h10 * dt * m[i][j] + h01 * pts[i + 1][j] + h11 * dt * m[i + 1][j]);
+  }
+
+  // Cinemática inversa de 2 ossos: comprimentos rígidos, joelho sempre dobrando para frente
+  function ik(hip, foot) {
+    const dx = foot[0] - hip[0], dy = foot[1] - hip[1], d = Math.hypot(dx, dy) || 1;
+    const dc = Math.min(Math.max(d, Math.abs(C.L1 - C.L2) + 0.5), C.L1 + C.L2 - 0.01);
+    const ux = dx / d, uy = dy / d;
+    const a = (C.L1 * C.L1 - C.L2 * C.L2 + dc * dc) / (2 * dc);
+    const hg = Math.sqrt(Math.max(C.L1 * C.L1 - a * a, 0));
+    return {
+      knee: [hip[0] + ux * a + uy * hg, hip[1] + uy * a - ux * hg],
+      ankle: [hip[0] + ux * dc, hip[1] + uy * dc]
+    };
+  }
+
+  // Orientação do pé: plano no meio do apoio, ponta empurrando atrás no voo, dorsiflexão pronto para pisar à frente
+  function toeOf(knee, ankle, uX) {
+    let sx = ankle[0] - knee[0], sy = ankle[1] - knee[1];
+    const n = Math.hypot(sx, sy) || 1;
+    sx /= n; sy /= n;
+
+    // Perpendicular natural à canela (aponta à frente da canela)
+    let fx = sy, fy = -sx;
+
+    // Logo após a decolagem (perna esticada atrás), aponta o pé ligeiramente para trás-baixo (plantarflexão)
+    const kickW = uX >= C.s ? (1 - sm(C.s + 0.16, C.s + 0.34, uX)) : 0;
+    if (kickW > 0) {
+      const rot = 28 * DEG * kickW;
+      const cs = Math.cos(rot), sn = Math.sin(rot);
+      const rfx = fx * cs - fy * sn;
+      const rfy = fx * sn + fy * cs;
+      fx = rfx; fy = rfy;
+    }
+
+    // Pé plano no chão durante o apoio
+    const w = uX < C.s ? sm(0, 0.05, uX) * (1 - sm(C.s - 0.09, C.s, uX)) : 0;
+    fx = fx * (1 - w) + w;
+    fy = fy * (1 - w);
+    const m = Math.hypot(fx, fy) || 1;
+    fx /= m; fy /= m;
+
+    // Nunca atravessa a linha do chão (y = 0) mantendo comprimento exato do pé
+    if (ankle[1] + C.FOOT * fy > 0) {
+      fy = Math.min(0, -ankle[1] / C.FOOT);
+      const rem = Math.sqrt(Math.max(0, 1 - fy * fy));
+      fx = fx >= 0 ? rem : -rem;
+    }
+
+    return [ankle[0] + C.FOOT * fx, ankle[1] + C.FOOT * fy];
+  }
+
+  function isFlight(u) {
+    return (u > C.s && u < 0.5) || (u > C.s + 0.5 && u < 1);
+  }
+
+  function phaseLabel(u) {
+    const u2 = u % 0.5;
+    if (u2 < 0.06) return { text: 'Contato / Pisada', air: false };
+    if (u2 < 0.19) return { text: 'Absorção de impacto', air: false };
+    if (u2 < C.s)  return { text: 'Impulsão máxima', air: false };
+    return { text: 'Voo — 2 pés no ar', air: true };
+  }
+
+  function pose(u) {
+    const H = hh(u);
+    const hip = [0, -H];
+
+    // Perna 0 = perto (fase u), Perna 1 = longe (fase u + 0.5)
+    const legs = [u, (u + 0.5) % 1].map((uX, idx) => {
+      const f = footRel(uX);
+      const r = ik(hip, [hip[0] + f[0], hip[1] + f[1]]);
+      return { far: idx === 1, knee: r.knee, ankle: r.ankle, toe: toeOf(r.knee, r.ankle, uX) };
+    });
+
+    // Tronco segurando a inclinação forte de sprint (~47° com leve pulsação de força)
+    const lean = (47 + 2.5 * Math.cos(2 * TAU * (u - C.s / 2))) * DEG;
+    const dir = [Math.sin(lean), -Math.cos(lean)];
+    const neck = [hip[0] + dir[0] * C.TORSO, hip[1] + dir[1] * C.TORSO];
+    const sh = [hip[0] + dir[0] * C.TORSO * 0.92, hip[1] + dir[1] * C.TORSO * 0.92];
+
+    // Cabeça baixa alinhada ao ataque, com movimento secundário (atraso de fase) ao impacto da pisada
+    const impactWave = Math.cos(2 * TAU * (u - 0.16)); // pico logo após a pisada (absorção)
+    const headAngle = lean + (11 + 8.5 * impactWave) * DEG;
+    const headDrop = 3.2 * impactWave; // afundamento vertical sutil na batida do pé
+    const head = [
+      neck[0] + Math.sin(headAngle) * 21,
+      neck[1] - Math.cos(headAngle) * 21 + headDrop
+    ];
+    const headTilt = 22 + 7 * impactWave;
+
+    // Braços bem abertos em fase contralateral (quando perna 0 vai à frente no voo u=0.90, braço 1 vai à frente e braço 0 vai atrás-alto)
+    // Eixo neutro acompanha a inclinação do tronco (-51°), abrindo ±67° -> frente +16°, trás -118° (cotovelo alto atrás!)
+    const uPeak = 0.90;
+    const arms = [
+      { phase: u, far: false },          // Braço perto: contralateral à perna perto (vai atrás quando perna perto vai à frente)
+      { phase: (u + 0.5) % 1, far: true } // Braço longe: vai à frente quando perna perto vai à frente
+    ].map(({ phase, far }) => {
+      const c = Math.cos(TAU * (phase - uPeak));
+      // -c faz o braço 0 ir para TRÁS (-118°) quando u = 0.90 (perna 0 à frente), e braço 1 ir para FRENTE (+16°)
+      const a = (-51 - 67 * c) * DEG;
+      const fl = (79 - 2 * c) * DEG; // cotovelo firme ~77°–81° (antebraço frontal quase horizontal à frente)
+      const el = [sh[0] + Math.sin(a) * C.UA, sh[1] + Math.cos(a) * C.UA];
+      const hand = [el[0] + Math.sin(a + fl) * C.FA, el[1] + Math.cos(a + fl) * C.FA];
+      return { far, el, hand };
+    });
+
+    return { hip, H, legs, neck, sh, head, headTilt, arms, air: isFlight(u) };
+  }
+
+  const f1 = n => n.toFixed(1);
+  const P = (...p) => 'M' + p.map(q => f1(q[0]) + ' ' + f1(q[1])).join('L');
+
+  function figure(u, view, depth3D, showHip) {
+    const p = pose(u);
+    const farCls = depth3D ? 'ln far' : 'ln';
+    let o = '';
+
+    // Sombra de chão sutil (encolhe no voo -> reforça os 2 pés fora do chão e impressão 3D)
+    if (depth3D && view !== 'tronco') {
+      const lift = Math.max(0, (p.H - 69) / 23); // 0 na compressão, 1 no ápice do voo
+      const rx = 44 - 13 * lift;
+      const ry = 4.6 - 1.5 * lift;
+      const op = (1 - 0.42 * lift).toFixed(2);
+      o += `<ellipse class="sh" cx="6" cy="1.5" rx="${f1(rx)}" ry="${f1(ry)}" opacity="${op}"/>`;
+    }
+
+    // Camada traseira (membros do lado distante para percepção 3D)
+    if (view !== 'tronco') {
+      const lFar = p.legs[1];
+      o += `<path class="${farCls}" d="${P(p.hip, lFar.knee, lFar.ankle, lFar.toe)}"/>`;
+    }
+    if (view !== 'pernas') {
+      const aFar = p.arms[1];
+      o += `<path class="${farCls}" d="${P(p.sh, aFar.el, aFar.hand)}"/>`;
+    }
+
+    // Tronco e cabeça (camada central)
+    if (view !== 'pernas') {
+      o += `<path class="ln" d="${P(p.hip, p.neck)}"/>`;
+      o += `<ellipse class="ln head" cx="${f1(p.head[0])}" cy="${f1(p.head[1])}" rx="${C.HX}" ry="${C.HY}" transform="rotate(${f1(p.headTilt)} ${f1(p.head[0])} ${f1(p.head[1])})"/>`;
+    }
+
+    // Camada frontal (membros próximos da câmera)
+    if (view !== 'tronco') {
+      const lNear = p.legs[0];
+      o += `<path class="ln" d="${P(p.hip, lNear.knee, lNear.ankle, lNear.toe)}"/>`;
+    }
+    if (view !== 'pernas') {
+      const aNear = p.arms[0];
+      o += `<path class="ln" d="${P(p.sh, aNear.el, aNear.hand)}"/>`;
+    }
+
+    if (showHip || view !== 'juntos') {
+      o += `<circle class="jn" cx="${f1(p.hip[0])}" cy="${f1(p.hip[1])}" r="4.8"/>`;
+    }
+    return o;
+  }
+
+  const NOTES = {
+    pernas: 'Só as pernas em sprint. Note os dois pés saindo totalmente do chão nos desenhos 5 (frame 24) e 10 (frame 54).',
+    tronco: 'Tronco segurando ~46° de inclinação, braços bem abertos (cotovelo alto atrás) e cabeça baixa balançando ao impacto.',
+    juntos: 'Sprint completo: braços e pernas em máxima abertura, fase aérea clara e movimento de impacto na cabeça.'
+  };
+
+  const KEY_TAGS = [
+    'Pisada D', 'Absorção', 'Impulso', 'Decolagem', 'Voo pleno',
+    'Pisada E', 'Absorção', 'Impulso', 'Decolagem', 'Voo pleno'
+  ];
+
+  const $ = id => document.getElementById(id);
+  const fig = $('fig'), ticks = $('ticks'), strip = $('strip'), scrub = $('scrub'),
+        fr = $('fr'), playBtn = $('play'), note = $('note'),
+        depthBtn = $('depthBtn'), hipBtn = $('hipBtn'), phaseBadge = $('phaseBadge');
+
+  let view = 'juntos', speed = 1, depth3D = true, showHip = true;
+  let T = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lastFrame = -1, lastKey = -1;
+
+  function buildStrip() {
+    strip.innerHTML = '';
+    for (let k = 0; k < FRAMES / KEY; k++) {
+      const frame = k * KEY, u = frame / FRAMES;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'key' + (isFlight(u) ? ' air' : '');
+      b.setAttribute('aria-label', `Desenho ${k + 1}, frame ${frame}, ${KEY_TAGS[k]}`);
+      b.innerHTML = `<svg viewBox="-122 -185 244 202" aria-hidden="true"><line class="gr" x1="-122" y1="0" x2="122" y2="0"/>${figure(u, view, depth3D, showHip)}</svg><span class="cap"><b>${k + 1}</b> · f${frame} · ${KEY_TAGS[k]}</span>`;
+      b.addEventListener('click', () => { playing = false; syncPlay(); T = u; draw(); });
+      strip.appendChild(b);
+    }
+    lastKey = -1;
+    updateActiveKey(Math.max(0, lastFrame));
+  }
+
+  function updateActiveKey(frame) {
+    const k = Math.floor(frame / KEY);
+    if (k !== lastKey) {
+      if (strip.children[lastKey]) strip.children[lastKey].classList.remove('on');
+      if (strip.children[k]) strip.children[k].classList.add('on');
+      lastKey = k;
+    }
+  }
+
+  function draw() {
+    const u = ((T % 1) + 1) % 1;
+    fig.innerHTML = figure(u, view, depth3D, showHip);
+    const o = (((-T * V) % 55) + 55) % 55;
+    let d = '';
+    for (let x = o - 265; x <= 220; x += 55) d += `M${f1(x)} 6L${f1(x)} 14`;
+    ticks.setAttribute('d', d);
+
+    const ph = phaseLabel(u);
+    phaseBadge.textContent = ph.text;
+    phaseBadge.classList.toggle('air', ph.air);
+
+    const frame = Math.min(FRAMES - 1, Math.floor(u * FRAMES + 1e-6));
+    if (frame !== lastFrame) {
+      lastFrame = frame;
+      scrub.value = frame;
+      fr.textContent = `Frame ${frame} / ${FRAMES}`;
+      updateActiveKey(frame);
+    }
+  }
+
+  function syncPlay() { playBtn.textContent = playing ? 'Pausar' : 'Reproduzir'; }
+  function setPressed(group, attr, val) {
+    group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
+  }
+
+  $('views').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    view = b.dataset.view; setPressed($('views'), 'view', view);
+    note.textContent = NOTES[view]; buildStrip(); draw();
+  });
+  $('speeds').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    speed = parseFloat(b.dataset.speed); setPressed($('speeds'), 'speed', b.dataset.speed);
+  });
+  depthBtn.addEventListener('click', () => {
+    depth3D = !depth3D; depthBtn.setAttribute('aria-pressed', String(depth3D));
+    buildStrip(); draw();
+  });
+  hipBtn.addEventListener('click', () => {
+    showHip = !showHip; hipBtn.setAttribute('aria-pressed', String(showHip));
+    buildStrip(); draw();
+  });
+  playBtn.addEventListener('click', () => { playing = !playing; syncPlay(); });
+  scrub.addEventListener('input', () => { playing = false; syncPlay(); T = parseInt(scrub.value, 10) / FRAMES; draw(); });
+
+  window.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.code === 'Space') { e.preventDefault(); playing = !playing; syncPlay(); }
+    if (e.code === 'ArrowRight') { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame + 1) % FRAMES) / FRAMES; draw(); }
+    if (e.code === 'ArrowLeft') { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame - 1 + FRAMES) % FRAMES) / FRAMES; draw(); }
+  });
+
+  let last = 0;
+  function tick(ts) {
+    const dt = Math.min((ts - last) / 1000, 0.05); last = ts;
+    if (playing) { T += dt / (CYCLE / speed); draw(); }
+    requestAnimationFrame(tick);
+  }
+
+  note.textContent = NOTES[view];
+  syncPlay(); buildStrip(); draw();
+  requestAnimationFrame(tick);
+})();
+</script>
+
+</body></html>

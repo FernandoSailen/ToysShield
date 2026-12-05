@@ -1,0 +1,816 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Transição de Parada e Mudança de Lado (D → A)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  :root {
+    --bg: #ffffff;
+    --ink: #141414;
+    --ink-far: #8e8e98;
+    --mute: #66666b;
+    --line: #e2e2e5;
+    --rule: #cdcdd2;
+    --accent: #1f5fd6;
+    --accent-soft: #e9f0fd;
+    --brake: #c96212;
+    --brake-soft: #fff2e6;
+    --pivot: #7b3fe4;
+    --pivot-soft: #f2ebff;
+    --flight: #0f8a5f;
+    --flight-soft: #e6f7f0;
+    --debris: #4b4b52;
+    --shadow: rgba(20, 20, 24, 0.16);
+    --f-display: "Space Grotesk", system-ui, sans-serif;
+    --f-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101012;
+      --ink: #f1f1f2;
+      --ink-far: #757580;
+      --mute: #9c9ca3;
+      --line: #2b2b30;
+      --rule: #3b3b42;
+      --accent: #7ea6ff;
+      --accent-soft: #1a2340;
+      --brake: #ff9c4d;
+      --brake-soft: #2e1e11;
+      --pivot: #c09bff;
+      --pivot-soft: #251a3a;
+      --flight: #4de0a5;
+      --flight-soft: #122a22;
+      --debris: #d2d2dc;
+      --shadow: rgba(240, 240, 250, 0.14);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101012;
+    --ink: #f1f1f2;
+    --ink-far: #757580;
+    --mute: #9c9ca3;
+    --line: #2b2b30;
+    --rule: #3b3b42;
+    --accent: #7ea6ff;
+    --accent-soft: #1a2340;
+    --brake: #ff9c4d;
+    --brake-soft: #2e1e11;
+    --pivot: #c09bff;
+    --pivot-soft: #251a3a;
+    --flight: #4de0a5;
+    --flight-soft: #122a22;
+    --debris: #d2d2dc;
+    --shadow: rgba(240, 240, 250, 0.14);
+    color-scheme: dark;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 var(--f-body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 20px 36px;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font: 700 24px/1.2 var(--f-display); letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+  h2 { font: 700 16px/1.3 var(--f-display); margin: 0; }
+  .sub { margin: 4px 0 0; color: var(--mute); max-width: 72ch; }
+
+  .row { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button, .tog {
+    font: 500 14px var(--f-body); padding: 8px 13px; background: transparent; color: var(--ink);
+    border: 0; cursor: pointer; font-variant-numeric: tabular-nums;
+  }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .tog { border: 1px solid var(--line); border-radius: 8px; }
+  .tog[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .play {
+    font: 600 14px var(--f-body); padding: 8px 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: var(--bg); min-width: 112px;
+  }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .stage-wrap { position: relative; }
+  .stage { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+  .hud-left {
+    position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; align-items: center;
+    font: 600 12px/1 var(--f-body); color: var(--mute); font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  .pill {
+    padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg);
+  }
+  .badge {
+    position: absolute; top: 12px; right: 12px;
+    font: 600 12px/1 var(--f-body); padding: 6px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--mute);
+    font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  .badge.brake { border-color: var(--brake); background: var(--brake-soft); color: var(--brake); }
+  .badge.pivot { border-color: var(--pivot); background: var(--pivot-soft); color: var(--pivot); }
+  .badge.air   { border-color: var(--flight); background: var(--flight-soft); color: var(--flight); }
+
+  .ln { fill: none; stroke: var(--ink); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+  .ln.far { stroke: var(--ink-far); stroke-width: 2.7; }
+  .ln.head { fill: var(--bg); }
+  .jn { fill: var(--bg); stroke: var(--accent); stroke-width: 2.8; }
+  .gr { stroke: var(--rule); stroke-width: 1.5; fill: none; }
+  .sh { fill: var(--shadow); }
+  .deb { fill: var(--debris); }
+  .streak { stroke: var(--debris); stroke-width: 1.6; stroke-linecap: round; fill: none; }
+
+  .note { margin: 0; color: var(--mute); min-height: 1.5em; }
+  .scrub { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 220px; }
+  .scrub input { flex: 1; min-width: 0; accent-color: var(--accent); }
+  .num { font-variant-numeric: tabular-nums; color: var(--mute); white-space: nowrap; }
+
+  .strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  @media (min-width: 560px) { .strip { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  .key {
+    display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 8px; cursor: pointer;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: inherit;
+  }
+  .key svg { display: block; width: 100%; height: auto; }
+  .key .cap { font-size: 11.5px; color: var(--mute); text-align: center; font-variant-numeric: tabular-nums; }
+  .key .cap b { color: var(--ink); font-weight: 600; }
+  .key.brake .cap b { color: var(--brake); }
+  .key.pivot .cap b { color: var(--pivot); }
+  .key.air .cap b   { color: var(--flight); }
+  .key.on { border-color: var(--accent); background: var(--accent-soft); }
+</style>
+
+<main class="wrap">
+  <header>
+    <h1>Transição de parada e mudança de lado (D → A)</h1>
+    <p class="sub">Do sprint validado para a direita, o boneco trava o pé da frente, apoia o de trás jogando fragmentos do solo no mesmo sentido, gira o corpo em 3D em <b>0,74 s</b> (&lt; 0,8 s) e dispara para a esquerda até atingir 100% da velocidade e ritmo do sprint.</p>
+  </header>
+
+  <div class="row">
+    <div class="seg" role="group" aria-label="Parte do boneco" id="views">
+      <button type="button" data-view="pernas" aria-pressed="false">Pernas</button>
+      <button type="button" data-view="tronco" aria-pressed="false">Tronco</button>
+      <button type="button" data-view="juntos" aria-pressed="true">Juntos</button>
+    </div>
+    <div class="seg" role="group" aria-label="Velocidade" id="speeds">
+      <button type="button" data-speed="0.25" aria-pressed="false">¼×</button>
+      <button type="button" data-speed="0.5" aria-pressed="false">½×</button>
+      <button type="button" data-speed="1" aria-pressed="true">1×</button>
+    </div>
+    <button type="button" class="tog" id="depthBtn" aria-pressed="true">Profundidade 3D</button>
+    <button type="button" class="tog" id="fragBtn" aria-pressed="true">Fragmentos</button>
+    <button type="button" class="tog" id="hipBtn" aria-pressed="true">Quadril</button>
+  </div>
+
+  <div class="stage-wrap">
+    <svg class="stage" id="stage" viewBox="-210 -195 420 225" role="img" aria-label="Boneco de palito freando, girando em 3D e disparando para a esquerda">
+      <g id="ground"><line class="gr" x1="-220" y1="0" x2="220" y2="0"/><path class="gr" id="ticks"/></g>
+      <g id="fig"></g>
+    </svg>
+    <div class="hud-left">
+      <span class="pill" id="timeHud">0.00 s</span>
+      <span class="pill" id="velHud">v: +100% →</span>
+    </div>
+    <span class="badge" id="phaseBadge">Sprint Direita</span>
+  </div>
+
+  <p class="note" id="note"></p>
+
+  <div class="row">
+    <button type="button" class="play" id="play">Pausar</button>
+    <label class="scrub">
+      <span class="num" id="fr">Frame 0 / 150</span>
+      <input type="range" id="scrub" min="0" max="149" step="1" value="0" aria-label="Frame da sequência">
+    </label>
+  </div>
+
+  <section>
+    <h2>Desenhos-chave da transição (150 frames · 2,40 s)</h2>
+    <p class="sub" style="margin-bottom:10px">15 poses, uma a cada 10 frames (use ← / → quadro a quadro e Espaço para pausar). Laranja: frenagem/fragmentos · Roxo: giro 3D e disparo · Verde: sprint pleno.</p>
+    <div class="strip" id="strip"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+
+  // Mesmas medidas e cinemática validadas da Missão 1 (Sprint Máximo)
+  const C = {
+    L1: 53, L2: 51, FOOT: 14,
+    s: 0.30, xF: 55, xB: 57,
+    H0: 78.5, D1: 11.0, D2: 2.5,
+    TORSO: 64, HX: 22, HY: 19, UA: 40, FA: 32,
+    HIP_Z: 7, SH_Z: 10
+  };
+  const CYCLE = 0.48;
+  const V = (C.xF + C.xB) / C.s; // px por ciclo
+  const V_SEC = V / CYCLE;       // velocidade máxima do solo (px/s)
+
+  // Linha do tempo dos 5 atos (2.40 s = 150 frames)
+  const T_RUN_R = 0.48; // 0.00 -> 0.48s: 1 ciclo completo de sprint à direita
+  const T_SKID  = 0.96; // 0.48 -> 0.96s: frenagem com pé da frente travado e de trás apoiado
+  const T_PIVOT = 1.22; // 0.96 -> 1.22s: ápice da parada + giro 3D (total 0.74s < 0.8s!)
+  const T_ACCEL = 1.92; // 1.22 -> 1.92s: arrancada explosiva e aceleração para a esquerda
+  const T_TOTAL = 2.40; // 1.92 -> 2.40s: 1 ciclo completo de sprint validado à esquerda (100%)
+  const FRAMES = 150, KEY = 10;
+
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  const hh = u => { const p = 2 * TAU * (u - C.s / 2); return C.H0 - C.D1 * Math.cos(p) + C.D2 * Math.cos(2 * p); };
+  const dh = u => { const p = 2 * TAU * (u - C.s / 2); return 2 * TAU * (C.D1 * Math.sin(p) - 2 * C.D2 * Math.sin(2 * p)); };
+
+  // Spline Hermite C¹ validada do pé no ar
+  const swing = (() => {
+    const tau = [0, 0.14, 0.31, 0.50, 0.70, 0.855, 1];
+    const pts = [[-C.xB, hh(C.s)], [-88, 28], [-64, 20], [5, 38], [49, 53], [65, 74], [C.xF, hh(1)]];
+    const t = tau.map(a => C.s + (1 - C.s) * a);
+    const vx = -V;
+    const m = pts.map((_, i) => {
+      if (i === 0) return [vx, dh(C.s)];
+      if (i === pts.length - 1) return [vx, dh(1)];
+      const dt = t[i + 1] - t[i - 1];
+      return [(pts[i + 1][0] - pts[i - 1][0]) / dt, (pts[i + 1][1] - pts[i - 1][1]) / dt];
+    });
+    return { t, pts, m };
+  })();
+
+  function footRel(uX) {
+    uX = ((uX % 1) + 1) % 1;
+    if (uX < C.s) return [C.xF - (C.xF + C.xB) * uX / C.s, hh(uX)];
+    const { t, pts, m } = swing;
+    let i = 0;
+    while (i < t.length - 2 && uX > t[i + 1]) i++;
+    const dt = t[i + 1] - t[i], k = (uX - t[i]) / dt, k2 = k * k, k3 = k2 * k;
+    const h00 = 2 * k3 - 3 * k2 + 1, h10 = k3 - 2 * k2 + k, h01 = -2 * k3 + 3 * k2, h11 = k3 - k2;
+    return [
+      h00 * pts[i][0] + h10 * dt * m[i][0] + h01 * pts[i + 1][0] + h11 * dt * m[i + 1][0],
+      h00 * pts[i][1] + h10 * dt * m[i][1] + h01 * pts[i + 1][1] + h11 * dt * m[i + 1][1]
+    ];
+  }
+
+  // Rampa C¹ de fase e velocidade na arrancada para a esquerda
+  const accelSpeed = k => 0.32 + 0.68 * sm(0, 0.85, k);
+  const ACCEL_STEPS = 240, ACCEL_DUR = T_ACCEL - T_PIVOT;
+  const ACCEL_U = [0.30];
+  for (let i = 0; i < ACCEL_STEPS; i++) {
+    const km = (i + 0.5) / ACCEL_STEPS;
+    ACCEL_U.push(ACCEL_U[i] + (accelSpeed(km) / CYCLE) * (ACCEL_DUR / ACCEL_STEPS));
+  }
+  const U_ACCEL_END = ACCEL_U[ACCEL_STEPS];
+  function getAccelU(k) {
+    const idx = clamp(k * ACCEL_STEPS, 0, ACCEL_STEPS - 1e-6);
+    const i = Math.floor(idx);
+    return lerp(ACCEL_U[i], ACCEL_U[i + 1], idx - i);
+  }
+
+  // Velocidade horizontal do personagem (positiva = direita, negativa = esquerda)
+  function runnerVx(t) {
+    if (t < T_RUN_R) return V_SEC;
+    if (t < T_SKID) {
+      const k = (t - T_RUN_R) / (T_SKID - T_RUN_R);
+      return V_SEC * Math.pow(1 - k, 1.65);
+    }
+    if (t < T_PIVOT) {
+      const k = (t - T_SKID) / (T_PIVOT - T_SKID);
+      return -V_SEC * 0.32 * sm(0.60, 1.0, k);
+    }
+    if (t < T_ACCEL) {
+      const k = (t - T_PIVOT) / (T_ACCEL - T_PIVOT);
+      return -V_SEC * accelSpeed(k);
+    }
+    return -V_SEC;
+  }
+
+  // Tabela pré-integrada de deslocamento do chão para marcações sem deslizamento
+  const GX_STEPS = 1200;
+  const GROUND_X = [0];
+  for (let i = 0; i < GX_STEPS; i++) {
+    const tm = ((i + 0.5) / GX_STEPS) * T_TOTAL;
+    GROUND_X.push(GROUND_X[i] + runnerVx(tm) * (T_TOTAL / GX_STEPS));
+  }
+  function getGroundX(t) {
+    const idx = clamp((t / T_TOTAL) * GX_STEPS, 0, GX_STEPS - 1e-6);
+    const i = Math.floor(idx);
+    return lerp(GROUND_X[i], GROUND_X[i + 1], idx - i);
+  }
+
+  // Cinemática inversa 3D de 2 ossos: dobra o joelho na direção frontal F = (cos(yaw), 0, sin(yaw))
+  // Em yaw=0 e yaw=π reproduz exatamente a IK 2D; em yaw=π/2 o joelho dobra em 3D na direção da câmera!
+  function ik3d(hip, foot, yaw) {
+    const dx = foot[0] - hip[0], dy = foot[1] - hip[1], dz = foot[2] - hip[2];
+    const d = Math.hypot(dx, dy, dz) || 1;
+    const dc = clamp(d, Math.abs(C.L1 - C.L2) + 0.5, C.L1 + C.L2 - 0.01);
+    const ux = dx / d, uy = dy / d, uz = dz / d;
+    const a = (C.L1 * C.L1 - C.L2 * C.L2 + dc * dc) / (2 * dc);
+    const hg = Math.sqrt(Math.max(C.L1 * C.L1 - a * a, 0));
+
+    const fx = Math.cos(yaw), fy = 0, fz = Math.sin(yaw);
+    const dot = fx * ux + fy * uy + fz * uz;
+    let px = fx - dot * ux, py = fy - dot * uy, pz = fz - dot * uz;
+    const pn = Math.hypot(px, py, pz);
+    if (pn < 1e-4) { px = 0; py = -1; pz = 0; } else { px /= pn; py /= pn; pz /= pn; }
+
+    return {
+      knee:  [hip[0] + ux * a + px * hg, hip[1] + uy * a + py * hg, hip[2] + uz * a + pz * hg],
+      ankle: [hip[0] + ux * dc,          hip[1] + uy * dc,          hip[2] + uz * dc]
+    };
+  }
+
+  function toe3d(knee, ankle, yaw, mode, uX = 0, brakeTilt = 0) {
+    let sx = ankle[0] - knee[0], sy = ankle[1] - knee[1];
+    const n = Math.hypot(sx, sy) || 1;
+    sx /= n; sy /= n;
+    const c = Math.cos(yaw), sn = Math.sin(yaw);
+    const sign = c >= 0 ? 1 : -1;
+
+    if (mode === 'brake') {
+      const ang = -brakeTilt * DEG;
+      return [ankle[0] + C.FOOT * Math.cos(ang) * c, Math.min(0, ankle[1] + C.FOOT * Math.sin(ang)), ankle[2] + C.FOOT * sn * 0.5];
+    }
+    if (mode === 'support' || mode === 'push') {
+      return [ankle[0] + C.FOOT * c, Math.min(0, ankle[1]), ankle[2] + C.FOOT * sn];
+    }
+
+    let fx = sign * sy, fy = -sign * sx;
+    uX = ((uX % 1) + 1) % 1;
+    const kickW = uX >= C.s ? (1 - sm(C.s + 0.16, C.s + 0.34, uX)) : 0;
+    if (kickW > 0) {
+      const rot = sign * 28 * DEG * kickW;
+      const cs = Math.cos(rot), sr = Math.sin(rot);
+      const rfx = fx * cs - fy * sr, rfy = fx * sr + fy * cs;
+      fx = rfx; fy = rfy;
+    }
+    const w = uX < C.s ? sm(0, 0.05, uX) * (1 - sm(C.s - 0.09, C.s, uX)) : 0;
+    fx = fx * (1 - w) + sign * w;
+    fy = fy * (1 - w);
+    const ml = Math.hypot(fx, fy) || 1;
+    fx /= ml; fy /= ml;
+
+    if (ankle[1] + C.FOOT * fy > 0) {
+      fy = Math.min(0, -ankle[1] / C.FOOT);
+      const rem = Math.sqrt(Math.max(0, 1 - fy * fy));
+      fx = fx >= 0 ? rem : -rem;
+    }
+    return [ankle[0] + C.FOOT * fx * Math.abs(c), ankle[1] + C.FOOT * fy, ankle[2] + C.FOOT * sn * 0.4];
+  }
+
+  function isSprintFlight(u) {
+    u = ((u % 1) + 1) % 1;
+    return (u > C.s && u < 0.5) || (u > C.s + 0.5 && u < 1);
+  }
+
+  function poseAt(t) {
+    let yaw, H, hipC, legsTarget, lean, headAng, headDrop, headTilt, armParams, badge;
+
+    if (t < T_RUN_R) {
+      const u0 = (0.50 + t / CYCLE) % 1;
+      const u1 = (u0 + 0.50) % 1;
+      yaw = 0;
+      H = hh(u0);
+      hipC = [0, -H, 0];
+      const f0 = footRel(u0), f1 = footRel(u1);
+      legsTarget = [
+        [[f0[0], -H + f0[1],  C.HIP_Z], 'sprint', u0, 0],
+        [[f1[0], -H + f1[1], -C.HIP_Z], 'sprint', u1, 0]
+      ];
+      lean = (47 + 2.5 * Math.cos(2 * TAU * (u0 - C.s / 2))) * DEG;
+      const iw = Math.cos(2 * TAU * (u0 - 0.16));
+      headAng = lean + (11 + 8.5 * iw) * DEG;
+      headDrop = 3.2 * iw;
+      headTilt = 22 + 7 * iw;
+      armParams = [u0, u1].map(ph => {
+        const c = Math.cos(TAU * (ph - 0.90));
+        return [(-51 - 67 * c) * DEG, (79 - 2 * c) * DEG];
+      });
+      badge = isSprintFlight(u0)
+        ? { text: 'Sprint Direita · Voo', cls: 'air' }
+        : { text: 'Sprint Direita (100%)', cls: '' };
+
+    } else if (t < T_SKID) {
+      // Frenagem / derrapagem: pé da frente (leg1) trava reto no chão, pé de trás (leg0) apoia baixo
+      const k = (t - T_RUN_R) / (T_SKID - T_RUN_R);
+      yaw = 0;
+      const H0s = hh(0.50);
+      H = lerp(H0s, 59.5, sm(0, 0.68, k)) - 2.0 * Math.sin(Math.PI * sm(0.2, 0.95, k));
+      hipC = [0, -H, 0];
+
+      const f1x = lerp(55, 82, sm(0, 0.48, k)) - 4 * sm(0.72, 1, k);
+      const brakeTilt = 32 * Math.sin(Math.PI * clamp(k / 0.92, 0, 1));
+
+      const f0s = footRel(0.50);
+      const dropK = sm(0, 0.34, k);
+      const f0x = lerp(f0s[0], -26, sm(0, 0.52, k));
+      const f0y = lerp(-H0s + f0s[1], 0, dropK);
+
+      legsTarget = [
+        [[f0x, f0y,  C.HIP_Z], dropK > 0.85 ? 'support' : 'sprint', 0.50, 0],
+        [[f1x, 0,   -C.HIP_Z], 'brake', 0, brakeTilt]
+      ];
+
+      const lean0 = (47 + 2.5 * Math.cos(2 * TAU * (0.50 - C.s / 2))) * DEG;
+      lean = lerp(lean0, -31 * DEG, sm(0, 0.58, k));
+
+      const iw0 = Math.cos(2 * TAU * (0.50 - 0.16));
+      const ha0 = lean0 + (11 + 8.5 * iw0) * DEG;
+      headAng = lerp(ha0, -14 * DEG, sm(0.08, 0.78, k)) + 12 * DEG * Math.sin(Math.PI * clamp(k / 0.42, 0, 1));
+      headDrop = lerp(3.2 * iw0, 1.5, sm(0, 0.6, k));
+      headTilt = lerp(22 + 7 * iw0, -14, sm(0.05, 0.75, k));
+
+      const c0 = Math.cos(TAU * (0.50 - 0.90)), c1 = Math.cos(TAU * (0.00 - 0.90));
+      armParams = [
+        [lerp((-51 - 67 * c0) * DEG,  58 * DEG, sm(0, 0.62, k)), lerp((79 - 2 * c0) * DEG, 36 * DEG, sm(0, 0.62, k))],
+        [lerp((-51 - 67 * c1) * DEG, -84 * DEG, sm(0, 0.62, k)), lerp((79 - 2 * c1) * DEG, 48 * DEG, sm(0, 0.62, k))]
+      ];
+      badge = { text: 'Frenagem · Derrapagem', cls: 'brake' };
+
+    } else if (t < T_PIVOT) {
+      // Ápice da parada + giro 3D de 180° (total 0.74 s < 0.8 s!)
+      const k = (t - T_SKID) / (T_PIVOT - T_SKID);
+      yaw = Math.PI * sm(0.06, 0.88, k);
+
+      const Hend = hh(0.30) - 3.0;
+      H = lerp(59.5, Hend, sm(0.28, 1, k)) - 2.0 * Math.sin(Math.PI * k);
+      hipC = [0, -H, 0];
+
+      const f0e = footRel(0.80);
+      const liftK = sm(0.45, 1, k);
+      const f0x = lerp(-26, -f0e[0] * 0.86, sm(0.25, 1, k));
+      const f0y = lerp(0, -Hend + f0e[1] + 2.0, liftK);
+      const f1x = lerp(78, 67, sm(0, 1, k));
+
+      const rz = Math.cos(yaw);
+      legsTarget = [
+        [[f0x, f0y,  C.HIP_Z * rz], liftK > 0.25 ? 'sprint' : 'support', 0.80, 0],
+        [[f1x, 0,   -C.HIP_Z * rz], 'push', 0.30, 0]
+      ];
+
+      lean = lerp(-31 * DEG, -55 * DEG, sm(0.12, 1, k));
+      const iwe = Math.cos(2 * TAU * (0.30 - 0.16));
+      const hae = -55 * DEG - (11 + 8.5 * iwe) * DEG;
+      headAng = lerp(-14 * DEG, hae, sm(0.10, 0.95, k));
+      headDrop = lerp(1.5, 3.2 * iwe, sm(0.2, 1, k));
+      headTilt = lerp(-14, -(22 + 7 * iwe), sm(0.15, 0.95, k));
+
+      const c1e = Math.cos(TAU * (0.30 - 0.90)), c0e = Math.cos(TAU * (0.80 - 0.90));
+      armParams = [
+        [lerp( 58 * DEG, -(-51 - 67 * c0e) * DEG, sm(0.10, 1, k)), lerp(36 * DEG, -(79 - 2 * c0e) * DEG, sm(0.10, 1, k))],
+        [lerp(-84 * DEG, -(-51 - 67 * c1e) * DEG, sm(0.10, 1, k)), lerp(48 * DEG, -(79 - 2 * c1e) * DEG, sm(0.10, 1, k))]
+      ];
+      badge = { text: 'Giro 3D · Disparo Esq.', cls: 'pivot' };
+
+    } else if (t < T_ACCEL) {
+      // Arrancada e aceleração para a esquerda até 100% da velocidade e ritmo
+      const k = (t - T_PIVOT) / (T_ACCEL - T_PIVOT);
+      yaw = Math.PI;
+      const u1 = getAccelU(k) % 1;
+      const u0 = (u1 + 0.50) % 1;
+      const ramp = sm(0, 0.78, k);
+      const hipOff = 3.0 * (1 - ramp);
+      const strideScale = lerp(0.86, 1.0, ramp);
+      H = hh(u1) - hipOff;
+      hipC = [0, -H, 0];
+
+      const f0 = footRel(u0), f1 = footRel(u1);
+      const pushExtra = 10.0 * (1 - sm(0, 0.14, k));
+      const f0x = -f0[0] * (u0 < C.s ? 1 : strideScale);
+      const f0y = u0 < C.s ? 0 : (-H + f0[1] + 2.0 * (1 - ramp));
+      const f1x = -f1[0] * (u1 < C.s ? 1 : strideScale) + (u1 < C.s + 0.04 ? pushExtra : 0);
+      const f1y = u1 < C.s ? 0 : (-H + f1[1] + 2.0 * (1 - ramp));
+
+      legsTarget = [
+        [[f0x, f0y, -C.HIP_Z], 'sprint', u0, 0],
+        [[f1x, f1y,  C.HIP_Z], 'sprint', u1, 0]
+      ];
+
+      const baseLean = lerp(55, 47, ramp);
+      lean = -(baseLean + 2.5 * Math.cos(2 * TAU * (u1 - C.s / 2))) * DEG;
+      const iw = Math.cos(2 * TAU * (u1 - 0.16));
+      headAng = lean - (11 + 8.5 * iw) * DEG;
+      headDrop = 3.2 * iw;
+      headTilt = -(22 + 7 * iw);
+
+      armParams = [u0, u1].map(ph => {
+        const c = Math.cos(TAU * (ph - 0.90));
+        return [-(-51 - 67 * c) * DEG, -(79 - 2 * c) * DEG];
+      });
+      badge = isSprintFlight(u1)
+        ? { text: 'Arrancada · Voo', cls: 'air' }
+        : { text: 'Arrancada / Aceleração', cls: 'pivot' };
+
+    } else {
+      // Sprint validado 100% para a esquerda (mesma velocidade e ritmo da Missão 1!)
+      const u1 = (U_ACCEL_END + (t - T_ACCEL) / CYCLE) % 1;
+      const u0 = (u1 + 0.50) % 1;
+      yaw = Math.PI;
+      H = hh(u1);
+      hipC = [0, -H, 0];
+      const f0 = footRel(u0), f1 = footRel(u1);
+      legsTarget = [
+        [[-f0[0], -H + f0[1], -C.HIP_Z], 'sprint', u0, 0],
+        [[-f1[0], -H + f1[1],  C.HIP_Z], 'sprint', u1, 0]
+      ];
+      lean = -(47 + 2.5 * Math.cos(2 * TAU * (u1 - C.s / 2))) * DEG;
+      const iw = Math.cos(2 * TAU * (u1 - 0.16));
+      headAng = lean - (11 + 8.5 * iw) * DEG;
+      headDrop = 3.2 * iw;
+      headTilt = -(22 + 7 * iw);
+      armParams = [u0, u1].map(ph => {
+        const c = Math.cos(TAU * (ph - 0.90));
+        return [-(-51 - 67 * c) * DEG, -(79 - 2 * c) * DEG];
+      });
+      badge = isSprintFlight(u1)
+        ? { text: 'Sprint Esquerda · Voo', cls: 'air' }
+        : { text: 'Sprint Esquerda (100%)', cls: 'air' };
+    }
+
+    const rz = Math.cos(yaw), rx = -Math.sin(yaw);
+    const hipSockets = [
+      [hipC[0] + C.HIP_Z * rx, hipC[1], hipC[2] + C.HIP_Z * rz],
+      [hipC[0] - C.HIP_Z * rx, hipC[1], hipC[2] - C.HIP_Z * rz]
+    ];
+
+    const legs = [0, 1].map(idx => {
+      const [tgt, mode, uX, btilt] = legsTarget[idx];
+      const hs = hipSockets[idx];
+      const r = ik3d(hs, tgt, yaw);
+      return { idx, hip: hs, knee: r.knee, ankle: r.ankle, toe: toe3d(r.knee, r.ankle, yaw, mode, uX, btilt), z: hs[2] };
+    });
+
+    const dxT = Math.sin(lean), dyT = -Math.cos(lean);
+    const neck = [hipC[0] + dxT * C.TORSO, hipC[1] + dyT * C.TORSO, 0];
+    const shC  = [hipC[0] + dxT * C.TORSO * 0.92, hipC[1] + dyT * C.TORSO * 0.92, 0];
+    const shSockets = [
+      [shC[0] + C.SH_Z * rx, shC[1], shC[2] + C.SH_Z * rz],
+      [shC[0] - C.SH_Z * rx, shC[1], shC[2] - C.SH_Z * rz]
+    ];
+
+    const head = [neck[0] + Math.sin(headAng) * 21, neck[1] - Math.cos(headAng) * 21 + headDrop, 0];
+
+    const arms = [0, 1].map(idx => {
+      const sh = shSockets[idx];
+      const [a, fl] = armParams[idx];
+      const zSw = Math.sin(yaw) * (idx === 0 ? 1 : -1) * 10;
+      const el = [sh[0] + Math.sin(a) * C.UA, sh[1] + Math.cos(a) * C.UA, sh[2] + zSw];
+      const hand = [el[0] + Math.sin(a + fl) * C.FA, el[1] + Math.cos(a + fl) * C.FA, el[2] + zSw * 0.5];
+      return { idx, sh, el, hand, z: sh[2] };
+    });
+
+    return { hip: hipC, H, yaw, neck, head, headTilt, legs, arms, badge };
+  }
+
+  // Fragmentos determinísticos do solo: voam para a DIREITA (+x, mesmo sentido da corrida) na derrapagem,
+  // e pequeno jato para a direita no empurrão da arrancada para a esquerda!
+  const FRAGS = [
+    // [t0, x0, vx, vy, size, life, rotSpeed]
+    [0.50,  66, 235, -135, 3.8, 0.40,  420],
+    [0.52,  70, 145, -245, 4.4, 0.46, -360],
+    [0.54,  72, 265, -195, 3.0, 0.42,  520],
+    [0.55, -28, 120, -105, 2.8, 0.34,  280],
+    [0.57,  75, 115, -265, 4.8, 0.48, -410],
+    [0.59,  77, 250, -110, 3.2, 0.38,  480],
+    [0.62,  79, 175, -215, 4.0, 0.44, -330],
+    [0.64, -26,  95, -145, 2.6, 0.34,  310],
+    [0.66,  80, 215, -155, 3.6, 0.42,  390],
+    [0.69,  81, 130, -230, 4.5, 0.45, -450],
+    [0.73,  81, 185, -125, 3.2, 0.38,  340],
+    [0.77,  80, 105, -175, 3.8, 0.40, -290],
+    [0.81,  79, 140, -100, 2.8, 0.34,  370],
+    [0.85,  78,  85, -125, 2.4, 0.32, -260],
+    // Jato do disparo para a esquerda (empurrão do pé de trás)
+    [1.18,  62, 210, -130, 3.6, 0.36,  420],
+    [1.20,  63, 145, -225, 4.2, 0.42, -380],
+    [1.23,  62, 240, -170, 3.0, 0.38,  460],
+    [1.26,  61, 125, -150, 2.8, 0.34, -300]
+  ];
+
+  const f1 = n => n.toFixed(1);
+  const P = (...pts) => 'M' + pts.map(q => f1(q[0]) + ' ' + f1(q[1])).join('L');
+
+  function fragmentsSVG(t) {
+    let o = '';
+    const G = 620;
+    // Riscos rápidos de raspagem no solo durante a frenagem
+    if (t >= T_RUN_R + 0.02 && t <= T_SKID - 0.04) {
+      const k = (t - T_RUN_R) / (T_SKID - T_RUN_R);
+      const op = (0.55 * Math.sin(Math.PI * k)).toFixed(2);
+      const xBase = lerp(55, 81, sm(0, 0.48, k));
+      o += `<path class="streak" opacity="${op}" d="M${f1(xBase - 4)} -2 L${f1(xBase + 22)} -7 M${f1(xBase + 4)} -1 L${f1(xBase + 34)} -3 M${f1(xBase - 98)} -1 L${f1(xBase - 74)} -4"/>`;
+    }
+    for (const [t0, x0, vx, vy, sz, life, rotSpd] of FRAGS) {
+      const dt = t - t0;
+      if (dt < 0 || dt > life) continue;
+      const x = x0 + vx * dt;
+      const y = Math.min(0, vy * dt + 0.5 * G * dt * dt);
+      const op = (1 - sm(life * 0.55, life, dt)).toFixed(2);
+      const ang = (rotSpd * dt).toFixed(0);
+      const s1 = sz, s2 = sz * 0.72;
+      o += `<polygon class="deb" opacity="${op}" points="0,${f1(-s1)} ${f1(s1)},0 0,${f1(s2)} ${f1(-s2)},0" transform="translate(${f1(x)} ${f1(y)}) rotate(${ang})"/>`;
+    }
+    return o;
+  }
+
+  function figure(t, view, depth3D, showFrags, showHip) {
+    const p = poseAt(t);
+    const farCls = depth3D ? 'ln far' : 'ln';
+    let o = '';
+
+    // Sombra de chão dinâmica (expande na frenagem baixa, encolhe no voo!)
+    if (depth3D && view !== 'tronco') {
+      const lift = clamp((p.H - 58) / 34, 0, 1);
+      const rx = 50 - 18 * lift;
+      const ry = 4.8 - 1.7 * lift;
+      const op = (1 - 0.45 * lift).toFixed(2);
+      const sx = p.yaw < Math.PI / 2 ? 12 * Math.cos(p.yaw) : 12 * Math.cos(p.yaw);
+      o += `<ellipse class="sh" cx="${f1(sx)}" cy="1.5" rx="${f1(rx)}" ry="${f1(ry)}" opacity="${op}"/>`;
+    }
+
+    // Ordena pernas e braços por profundidade Z real (troca suave no meio do giro 3D!)
+    const legsZ = [...p.legs].sort((a, b) => a.z - b.z);
+    const armsZ = [...p.arms].sort((a, b) => a.z - b.z);
+
+    // Camada traseira
+    if (view !== 'tronco') {
+      const l = legsZ[0];
+      o += `<path class="${farCls}" d="${P(l.hip, l.knee, l.ankle, l.toe)}"/>`;
+    }
+    if (view !== 'pernas') {
+      const a = armsZ[0];
+      o += `<path class="${farCls}" d="${P(a.sh, a.el, a.hand)}"/>`;
+    }
+
+    // Tronco e cabeça (camada central)
+    if (view !== 'pernas') {
+      o += `<path class="ln" d="${P(p.hip, p.neck)}"/>`;
+      o += `<ellipse class="ln head" cx="${f1(p.head[0])}" cy="${f1(p.head[1])}" rx="${C.HX}" ry="${C.HY}" transform="rotate(${f1(p.headTilt)} ${f1(p.head[0])} ${f1(p.head[1])})"/>`;
+    }
+
+    // Camada frontal
+    if (view !== 'tronco') {
+      const l = legsZ[1];
+      o += `<path class="ln" d="${P(l.hip, l.knee, l.ankle, l.toe)}"/>`;
+    }
+    if (view !== 'pernas') {
+      const a = armsZ[1];
+      o += `<path class="ln" d="${P(a.sh, a.el, a.hand)}"/>`;
+    }
+
+    if (showHip || view !== 'juntos') {
+      o += `<circle class="jn" cx="${f1(p.hip[0])}" cy="${f1(p.hip[1])}" r="4.8"/>`;
+    }
+
+    // Fragmentos de solo por cima do chão
+    if (showFrags && view !== 'tronco') {
+      o += fragmentsSVG(t);
+    }
+
+    return o;
+  }
+
+  const NOTES = {
+    pernas: 'Só as pernas: veja o pé da frente travando na derrapagem, o pé de trás apoiando baixo, o giro 3D sem cruzar as pernas e o empurrão reto para a esquerda.',
+    tronco: 'Só tronco, cabeça e braços: transição da inclinação de +47° (sprint dir.) para -31° (frenagem), giro 3D dos ombros e mergulho de -55° → -47° na arrancada.',
+    juntos: 'Sequência completa (D → A): frenagem + fragmentos no sentido do deslocamento + giro 3D em 0,74 s e disparo até o sprint validado à esquerda.'
+  };
+
+  const KEY_META = [
+    ['Sprint Dir.', ''],
+    ['Voo Dir.', 'air'],
+    ['Impulso Dir.', ''],
+    ['D → A (Início)', 'brake'],
+    ['Derrapagem', 'brake'],
+    ['Freio Máx.', 'brake'],
+    ['Parada / Giro', 'pivot'],
+    ['Giro 3D (90°)', 'pivot'],
+    ['Disparo Esq!', 'pivot'],
+    ['1ª Passada', 'pivot'],
+    ['Acelerando', 'pivot'],
+    ['Ritmo 95%', 'air'],
+    ['Sprint Esq.', 'air'],
+    ['Voo Esq.', 'air'],
+    ['Sprint 100%', 'air']
+  ];
+
+  const $ = id => document.getElementById(id);
+  const fig = $('fig'), ticks = $('ticks'), strip = $('strip'), scrub = $('scrub'),
+        fr = $('fr'), playBtn = $('play'), note = $('note'),
+        depthBtn = $('depthBtn'), fragBtn = $('fragBtn'), hipBtn = $('hipBtn'),
+        phaseBadge = $('phaseBadge'), timeHud = $('timeHud'), velHud = $('velHud');
+
+  let view = 'juntos', speed = 1, depth3D = true, showFrags = true, showHip = true;
+  let tNow = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lastFrame = -1, lastKey = -1;
+
+  function buildStrip() {
+    strip.innerHTML = '';
+    for (let k = 0; k < FRAMES / KEY; k++) {
+      const frame = k * KEY, t = (frame / FRAMES) * T_TOTAL;
+      const [label, cls] = KEY_META[k];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'key' + (cls ? ' ' + cls : '');
+      b.setAttribute('aria-label', `Desenho ${k + 1}, frame ${frame}, ${label}`);
+      b.innerHTML = `<svg viewBox="-132 -185 264 202" aria-hidden="true"><line class="gr" x1="-132" y1="0" x2="132" y2="0"/>${figure(t, view, depth3D, showFrags, showHip)}</svg><span class="cap"><b>${k + 1}</b> · f${frame} · ${label}</span>`;
+      b.addEventListener('click', () => { playing = false; syncPlay(); tNow = t; draw(); });
+      strip.appendChild(b);
+    }
+    lastKey = -1;
+    updateActiveKey(Math.max(0, lastFrame));
+  }
+
+  function updateActiveKey(frame) {
+    const k = Math.floor(frame / KEY);
+    if (k !== lastKey) {
+      if (strip.children[lastKey]) strip.children[lastKey].classList.remove('on');
+      if (strip.children[k]) strip.children[k].classList.add('on');
+      lastKey = k;
+    }
+  }
+
+  function draw() {
+    const t = ((tNow % T_TOTAL) + T_TOTAL) % T_TOTAL;
+    fig.innerHTML = figure(t, view, depth3D, showFrags, showHip);
+
+    const gx = getGroundX(t);
+    const o = (((-gx) % 55) + 55) % 55;
+    let d = '';
+    for (let x = o - 275; x <= 230; x += 55) d += `M${f1(x)} 6L${f1(x)} 14`;
+    ticks.setAttribute('d', d);
+
+    const p = poseAt(t);
+    phaseBadge.textContent = p.badge.text;
+    phaseBadge.className = 'badge' + (p.badge.cls ? ' ' + p.badge.cls : '');
+
+    const vPct = Math.round((runnerVx(t) / V_SEC) * 100);
+    const arrow = vPct > 2 ? '→' : (vPct < -2 ? '←' : '•');
+    timeHud.textContent = `${t.toFixed(2)} s`;
+    velHud.textContent = `v: ${vPct > 0 ? '+' : ''}${vPct}% ${arrow}`;
+
+    const frame = Math.min(FRAMES - 1, Math.floor((t / T_TOTAL) * FRAMES + 1e-6));
+    if (frame !== lastFrame) {
+      lastFrame = frame;
+      scrub.value = frame;
+      fr.textContent = `Frame ${frame} / ${FRAMES}`;
+      updateActiveKey(frame);
+    }
+  }
+
+  function syncPlay() { playBtn.textContent = playing ? 'Pausar' : 'Reproduzir'; }
+  function setPressed(group, attr, val) {
+    group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
+  }
+
+  $('views').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    view = b.dataset.view; setPressed($('views'), 'view', view);
+    note.textContent = NOTES[view]; buildStrip(); draw();
+  });
+  $('speeds').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    speed = parseFloat(b.dataset.speed); setPressed($('speeds'), 'speed', b.dataset.speed);
+  });
+  depthBtn.addEventListener('click', () => {
+    depth3D = !depth3D; depthBtn.setAttribute('aria-pressed', String(depth3D));
+    buildStrip(); draw();
+  });
+  fragBtn.addEventListener('click', () => {
+    showFrags = !showFrags; fragBtn.setAttribute('aria-pressed', String(showFrags));
+    buildStrip(); draw();
+  });
+  hipBtn.addEventListener('click', () => {
+    showHip = !showHip; hipBtn.setAttribute('aria-pressed', String(showHip));
+    buildStrip(); draw();
+  });
+  playBtn.addEventListener('click', () => { playing = !playing; syncPlay(); });
+  scrub.addEventListener('input', () => { playing = false; syncPlay(); tNow = (parseInt(scrub.value, 10) / FRAMES) * T_TOTAL; draw(); });
+
+  window.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.code === 'Space') { e.preventDefault(); playing = !playing; syncPlay(); }
+    if (e.code === 'ArrowRight') { e.preventDefault(); playing = false; syncPlay(); tNow = (((lastFrame + 1) % FRAMES) / FRAMES) * T_TOTAL; draw(); }
+    if (e.code === 'ArrowLeft')  { e.preventDefault(); playing = false; syncPlay(); tNow = (((lastFrame - 1 + FRAMES) % FRAMES) / FRAMES) * T_TOTAL; draw(); }
+  });
+
+  let last = 0;
+  function tick(ts) {
+    const dt = Math.min((ts - last) / 1000, 0.05); last = ts;
+    if (playing) { tNow = (tNow + dt * speed) % T_TOTAL; draw(); }
+    requestAnimationFrame(tick);
+  }
+
+  note.textContent = NOTES[view];
+  syncPlay(); buildStrip(); draw();
+  requestAnimationFrame(tick);
+})();
+</script>
+
+</body></html>

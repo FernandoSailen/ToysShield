@@ -1,0 +1,108 @@
+# ToysShield — Documento Vivo de Design (GDD)
+
+> Este é o documento central do projeto **ToysShield**. Ele evolui junto com o desenvolvimento para que todas as regras, mecânicas e decisões fiquem claras e acessíveis para nós dois.
+
+---
+
+## 1. Visão Geral e Público-Alvo
+
+* **Gênero:** RPG de Ação 2D focado em habilidade (*skill-based*).
+* **Público-alvo:** Jogadores que buscam domínio técnico real, especialmente **precisão e destreza com o mouse** (controle independente dos botões esquerdo e direito).
+* **Regra de Ouro — Tempo Real Absoluto:**
+  O jogo é arquitetado desde a raiz para funcionar em **multiplayer online**. Por isso, **nada pausa o mundo diretamente**: abrir o inventário (`E`), abrir o menu (`ESC`) ou ajustar configurações durante a partida acontece em **tempo real**, sobreposto ao mundo vivo.
+
+---
+
+## 2. Identidade Visual e Câmera
+
+* **Perspectiva:** Visão **3/4 (top-down inclinado)** e distante, acompanhando o personagem no plano 2D (`W` sobe, `S` desce, `A` esquerda, `D` direita). O boneco aparece de **corpo inteiro** para dar total leitura aos braços, postura de caminhada, escudo e espada.
+* **Estilo Artístico:** Traço minimalista e artesanal (*hand-drawn*).
+  * Personagem: **Boneco de palito articulado** (cabeça, tronco, ombros, cotovelos, mãos, quadril, joelhos e pés).
+  * Cenário inicial: Campo pequeno em **verde suave**, povoado por hastes de **grama reativa** (que se curvam com a passagem dos corpos e com rajadas de vento em direções variadas pelo mapa) e **flores** espalhadas.
+  * Pós-processamento leve e opcional (faíscas, vibração de tela, vento visual), priorizando leveza extrema em 2D.
+* **Referência do Campo e Personagem:** `docs/referencias/Ambiente/Gemini_Generated_Image_kq9p8mkq9p8mkq9p.jpg` (câmera distante, campo verde suave, boneco de palito preto pequeno cercado por grama desenhada à mão).
+
+---
+
+## 3. Controles Fundamentais
+
+| Entrada | Função | Observação Técnica |
+| :--- | :--- | :--- |
+| `W` `A` `S` `D` | Movimentação no mapa 2D | Vetor **normalizado** nas diagonais (velocidade idêntica em linha reta e diagonal). |
+| **Mouse + Botão Esquerdo** | Controla a **Mão Esquerda** | Sensibilidade ajustável independentemente nas Configurações. |
+| **Mouse + Botão Direito** | Controla a **Mão Direita** | Sensibilidade ajustável independentemente nas Configurações. |
+| `E` | Abre / fecha o **Inventário** | Sobreposição em **tempo real** (não pausa o jogo). |
+| `Q` | **Dropa** item no chão | Dropa o item da mão cujo botão do mouse estiver ativo/acionado. |
+| `ESC` | Abre / fecha o **Menu em Jogo** | Sobreposição em **tempo real** com opções tradicionais e retorno à Tela Inicial. |
+
+---
+
+## 4. Sistema de Combate e Física
+
+O duelo (contra entidades do mundo ou outros jogadores online) é baseado em **física, precisão e economia de stamina**:
+
+### 4.1 Corpos Sólidos (Não Atravessáveis)
+* Os personagens possuem presença física real e **não podem se atravessar**.
+* Se um boneco se aproximar por trás/por baixo encostando em outro, o contato pode **perturbar levemente os passos/equilíbrio** de quem está à frente.
+
+### 4.2 Movimento das Mãos, Velocidade e Stamina
+* **Controle fino (baixo gasto):** Movimentos lentos, medidos e posicionamento estratégico mantêm a **stamina** preservada.
+* **Estocada Linear ("Facada / Espadada Direta"):** Movimentos curtos e retos com a espada fazem o golpe seguir uma trajetória linear direta, sem girar a lâmina.
+* **Giro / Corte Amplo:** Movimentos circulares ou velozes com o mouse giram a arma acompanhando o impulso, gastando mais stamina.
+* **Choque de Espadas (Clash):** Se dois combatentes girarem o mouse freneticamente e as lâminas se chocarem, as espadas **rebatem fisicamente**, gerando **tremida de tela (*screen shake*)** e **faíscas de fogo**. A estratégia recompensa precisão em vez de girar sem controle.
+
+### 4.3 Função Tática do Escudo
+* O escudo é **pequeno e portátil**.
+* Ao ativá-lo com o clique da mão correspondente, o boneco o firma com força à frente do corpo, bloqueando a maioria dos golpes com **muito menos gasto de stamina** do que tentar aparar usando a espada.
+
+---
+
+## 5. Inventário (Bolsa de Mantimentos)
+
+* **Referências do Inventário:**
+  * Conceito base: `docs/referencias/Inventário/01_inventario_bolsa_e_maos.png`
+  * Arte refinada (pedra, pergaminho, bolsa de couro com fivelas, mão palito preta e 4 slots extras): `docs/referencias/Inventário/Gemini_Generated_Image_68q5fh68q5fh68q5.jpg`
+* **Layout:**
+  * **Coluna Esquerda:** Dois slots grandes — **Mão Esquerda** (superior) e **Mão Direita** (inferior).
+  * **Área Principal:** **Bolsa de Mantimentos** orgânica, onde os itens (poções coloridas, armas, escudos, utilitários) ficam acomodados livremente lá dentro, sem grade rígida.
+  * **Mão do Personagem na Tela:** O braço/mão preta aparece entrando na tela e acompanha o cursor para pegar e arrastar os itens rapidamente.
+* **Troca Rápida Tática:** Arrastar qualquer item da bolsa para o slot da Mão Esquerda ou Mão Direita faz a substituição imediata (o item anterior volta automaticamente para a bolsa), permitindo trocas rápidas até no meio de um duelo.
+
+---
+
+## 6. Telas do Jogo
+
+O jogo **não possui tela de "fim de jogo" definitivo** — o mundo é contínuo, e o jogador gerencia sua sessão entre a Tela Inicial e o Mundo.
+
+### 6.1 Tela Inicial (Menu Principal)
+1. **Botão Play (Validação de Acessibilidade):**
+   * Regra arquitetural: só permite iniciar o jogo quando **ambos os botões do mouse (esquerdo e direito)** atuam sobre o botão, confirmando que o jogador tem acesso completo aos controles principais.
+2. **Botão Online (Tempo Real):**
+   * Realiza carregamento em tempo real dos jogadores online disponíveis para jogar em um mundo compartilhado (será integrado ao servidor comum em etapa futura).
+3. **Botão Configurações:**
+   * Sensibilidade do botão/mão **Esquerda** (independente).
+   * Sensibilidade do botão/mão **Direita** (independente).
+   * Volume dos efeitos sonoros (SFX).
+   * Volume da música (trilha criada posteriormente).
+   * Opções visuais individuais (ligar/desligar):
+     * Movimento das folhas/grama;
+     * Vibração da tela (*screen shake*);
+     * Efeitos visuais do vento;
+     * Faíscas de colisão.
+4. **Botão Sair do Jogo:**
+   * Salva automaticamente o estado mais recente do jogador e encerra a execução do jogo (retornando à área de trabalho no modo `.exe`).
+
+### 6.2 Tela de Jogo (Mundo)
+* Campo jogável em tempo real, com câmera seguindo o boneco, inventário acionável via `E` e menu de opções acionável via `ESC`.
+
+---
+
+## 7. Diretriz de Animações (Protótipos Validados)
+
+* **Motor Biomecânico Híbrido (Cinemática 3D projetada em 2D + Braços Livres pelo Mouse):**
+  * As animações de locomoção já possuem matemática biomecânica validada em `docs/referencias/Animações-3-de-4-sentidos-corridas/`:
+    1. **Sprint Horizontal (`A` / `D`):** 60 frames (`0,48 s`), inclinação `47°`, 20% de voo pleno, curva Hermite C¹ sem deslizamento (*no-slip*) e IK de 2 ossos.
+    2. **Frenagem, Derrapagem e Giro 3D (`D → A` / `A → D`):** 150 frames (`2,40 s`), 5 atos (`SPRINT → SKID_TURN → PIVOT_3D → ACCEL → SPRINT`), IK 3D de 2 ossos acompanhando `yaw: 0° → 180°` em `0,74 s` e fragmentos do solo.
+    3. **Sprint Vertical pelas Costas (`W`):** Projeção perspectiva 3D (`CAM_D = 430`, `pitch = 26°`), ordenação Z segmento a segmento, torção de ombros, balanço da cabeça e nuvens de poeira.
+  * **Pendentes para etapas futuras:** Sprint vertical de frente (`S`) e ciclo de caminhada/trote (`Animacoes-0-de-4-sentidos-andar/`).
+  * **Braços em Combate:** Quando o jogador aciona os botões do mouse, os braços desacoplam do ciclo de corrida para obedecer a Cinemática Inversa (IK) em direção ao cursor.

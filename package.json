@@ -1,0 +1,17 @@
+{
+  "name": "toysshield",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RPG 2D skill-based focado em controle independente das duas mãos com o mouse.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}
