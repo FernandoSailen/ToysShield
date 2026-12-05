@@ -20,6 +20,7 @@
 import './styles/main.css';
 
 import { GameSettings } from './core/settings/GameSettings.ts';
+import { InputManager } from './infrastructure/input/InputManager.ts';
 import { OnlineDirectoryService } from './infrastructure/network/OnlineDirectoryService.ts';
 import { AppLifecycle } from './infrastructure/platform/AppLifecycle.ts';
 import { StorageManager } from './infrastructure/storage/StorageManager.ts';
@@ -72,6 +73,7 @@ function bootstrap(): void {
     storage.saveSettings(snapshot);
   });
 
+  const input = new InputManager();
   const appLifecycle = new AppLifecycle(storage, settings);
   const onlineDirectory = new OnlineDirectoryService();
   const menuBackground = new MenuBackgroundRenderer(settings);
@@ -83,7 +85,9 @@ function bootstrap(): void {
   );
   stateMachine.register(new SettingsScreen(settings, menuBackground));
   stateMachine.register(new OnlineScreen(menuBackground, onlineDirectory));
-  stateMachine.register(new PlayingScreen(settings, menuBackground, appLifecycle));
+  stateMachine.register(
+    new PlayingScreen(settings, input, storage, appLifecycle),
+  );
 
   // Inicia sempre na Tela Inicial
   stateMachine.transitionTo('MAIN_MENU', false);

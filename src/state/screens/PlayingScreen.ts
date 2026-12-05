@@ -2,25 +2,39 @@
  * ============================================================================
  * ARQUIVO: src/state/screens/PlayingScreen.ts
  * CAMADA: state/screens (Tela do Mundo em Tempo Real)
- * RESPONSABILIDADE: Hospedar o mundo jogável contínuo (sem fim de jogo) e o
- *                   Menu ESC em tempo real (NUNCA pausa o mundo atrás).
- *                   Nesta Etapa 1B apresenta o campo verde suave + boneco de
- *                   palito na escala da arte de referência, pronto para
- *                   receber movimento WASD e as 3 animações validadas na Etapa 2.
+ * RESPONSABILIDADE: Orquestrar a simulação do WorldMap e do Player com
+ *                   movimento WASD normalizado, câmera 2D suave, os 3 motores
+ *                   biomecânicos validados (Sprint Horizontal, Frenagem/Giro 3D
+ *                   e Sprint Vertical W), persistência da posição no save e o
+ *                   Menu ESC em tempo real (sem nunca pausar o mundo).
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
- * - Depende de: src/core/settings/GameSettings.ts,
+ * - Depende de: src/core/entities/Player.ts,
+ *               src/core/math/Vector2.ts,
+ *               src/core/settings/GameSettings.ts,
+ *               src/core/world/WorldMap.ts,
+ *               src/infrastructure/input/InputManager.ts,
  *               src/infrastructure/platform/AppLifecycle.ts,
- *               src/presentation/renderer/MenuBackgroundRenderer.ts,
+ *               src/infrastructure/storage/StorageManager.ts,
+ *               src/presentation/renderer/Camera2D.ts,
+ *               src/presentation/renderer/StickmanRenderer.ts,
+ *               src/presentation/renderer/WorldRenderer.ts,
  *               src/state/ScreenState.ts,
  *               src/state/screens/SettingsScreen.ts
  * - Usado por: src/main.ts
  * ============================================================================
  */
 
+import { LOCOMOTION_CONSTANTS, Player } from '../../core/entities/Player.ts';
+import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
+import { WorldMap } from '../../core/world/WorldMap.ts';
+import type { InputManager } from '../../infrastructure/input/InputManager.ts';
 import type { AppLifecycle } from '../../infrastructure/platform/AppLifecycle.ts';
-import type { MenuBackgroundRenderer } from '../../presentation/renderer/MenuBackgroundRenderer.ts';
+import type { StorageManager } from '../../infrastructure/storage/StorageManager.ts';
+import { Camera2D } from '../../presentation/renderer/Camera2D.ts';
+import { StickmanRenderer } from '../../presentation/renderer/StickmanRenderer.ts';
+import { WorldRenderer } from '../../presentation/renderer/WorldRenderer.ts';
 import type { ScreenContext, ScreenId, ScreenState } from '../ScreenState.ts';
 import { mountSettingsControls } from './SettingsScreen.ts';
 
@@ -30,38 +44,77 @@ export class PlayingScreen implements ScreenState {
   public readonly id: ScreenId = 'PLAYING';
 
   private readonly settings: GameSettings;
-  private readonly background: MenuBackgroundRenderer;
+  private readonly input: InputManager;
+  private readonly storage: StorageManager;
   private readonly appLifecycle: AppLifecycle;
+
+  // Objetos de simulação (core/) e apresentação (presentation/) da sessão
+  private readonly world: WorldMap;
+  private readonly player: Player;
+  private readonly camera: Camera2D;
+  private readonly worldRenderer: WorldRenderer;
+  private readonly stickmanRenderer: StickmanRenderer;
 
   private overlayMode: EscOverlayMode = 'CLOSED';
   private overlayRoot: HTMLDivElement | null = null;
+  private hudStatusPill: HTMLSpanElement | null = null;
   private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
-  private elapsed = 0;
+  private hudSyncAccumulator = 0;
 
   constructor(
     settings: GameSettings,
-    background: MenuBackgroundRenderer,
+    input: InputManager,
+    storage: StorageManager,
     appLifecycle: AppLifecycle,
   ) {
     this.settings = settings;
-    this.background = background;
+    this.input = input;
+    this.storage = storage;
     this.appLifecycle = appLifecycle;
+
+    this.world = new WorldMap(1800, 1350);
+    this.player = new Player(0, 0);
+    this.camera = new Camera2D();
+    this.worldRenderer = new WorldRenderer(settings, this.world);
+    this.stickmanRenderer = new StickmanRenderer();
   }
 
   public enter(context: ScreenContext): void {
     this.overlayMode = 'CLOSED';
-    this.elapsed = 0;
+    this.hudSyncAccumulator = 0;
 
-    // Barra superior discreta para sinalizar os atalhos ativos em tempo real
+    // Restaura a última posição salva do jogador dentro dos limites do campo
+    const lastSave = this.storage.loadPlayerSave();
+    if (lastSave?.playerPosition) {
+      this.player.position.set(lastSave.playerPosition.x, lastSave.playerPosition.y);
+      this.world.clampPosition(this.player.position);
+    } else {
+      this.player.position.set(0, 0);
+    }
+    this.player.velocity.set(0, 0);
+    this.player.locomotionState = 'IDLE';
+    this.camera.snapTo(this.player.position);
+
+    // Conecta o provedor real de save ao AppLifecycle (botão Sair salva a posição atual!)
+    this.appLifecycle.setSaveDataProvider(() => ({
+      playerPosition: {
+        x: Math.round(this.player.position.x),
+        y: Math.round(this.player.position.y),
+      },
+      dualMouseValidated: true,
+    }));
+
+    // Barra superior discreta com leitura ao vivo de estado e velocidade (útil para validar normalização)
     const hud = document.createElement('div');
     hud.className = 'hud-top-bar';
     hud.innerHTML = `
-      <span class="hud-pill">ToysShield · Mundo em Tempo Real</span>
-      <span class="hud-pill">ESC: Menu · (Etapa 2: WASD + Animações)</span>
+      <span class="hud-pill" id="hud-locomotion">Parado (Idle) · 0%</span>
+      <span class="hud-pill">WASD: Mover · D↔A: Derrapar/Girar 3D · ESC: Menu</span>
     `;
     context.uiLayer.appendChild(hud);
+    this.hudStatusPill = hud.querySelector<HTMLSpanElement>('#hud-locomotion');
 
-    // Container dedicado ao overlay do Menu ESC (fica oculto quando fechado)
+    // Container dedicado ao overlay do Menu ESC em tempo real
     this.overlayRoot = document.createElement('div');
     context.uiLayer.appendChild(this.overlayRoot);
 
@@ -70,7 +123,6 @@ export class PlayingScreen implements ScreenState {
         return;
       }
 
-      // Alterna o Menu ESC em tempo real sem nunca pausar update() ou render()
       if (this.overlayMode === 'CLOSED') {
         this.setOverlayMode('MENU', context);
       } else if (this.overlayMode === 'SETTINGS') {
@@ -84,21 +136,62 @@ export class PlayingScreen implements ScreenState {
   }
 
   public exit(_context: ScreenContext): void {
+    // Salva automaticamente a posição ao voltar para a Tela Inicial
+    this.storage.savePlayerData({
+      playerPosition: {
+        x: Math.round(this.player.position.x),
+        y: Math.round(this.player.position.y),
+      },
+      dualMouseValidated: true,
+    });
+
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;
     }
     this.overlayRoot = null;
+    this.hudStatusPill = null;
     this.overlayMode = 'CLOSED';
   }
 
   /**
    * Regra de Ouro (Tempo Real Absoluto):
-   * Mesmo com o Menu ESC ou Configurações abertos, a simulação continua viva!
+   * Mesmo com o Menu ESC aberto, o mundo, a desaceleração física e a câmera
+   * continuam atualizando normalmente sem pausar!
    */
-  public update(dt: number, _context: ScreenContext): void {
-    this.elapsed += dt;
-    this.background.update(dt);
+  public update(dt: number, context: ScreenContext): void {
+    const intent =
+      this.overlayMode === 'CLOSED'
+        ? this.input.getMovementIntent()
+        : new Vector2(0, 0);
+
+    // 1. Atualiza simulação pura do jogador
+    this.player.update(dt, intent, this.world);
+
+    // 2. Atualiza câmera suave acompanhando o boneco
+    this.camera.follow(
+      this.player.position,
+      dt,
+      context.canvas.clientWidth,
+      context.canvas.clientHeight,
+      this.world,
+    );
+
+    // 3. Atualiza vento visual do campo
+    this.worldRenderer.update(dt, this.world);
+
+    // 4. Atualiza texto do HUD a cada ~80ms para manter zero custo de DOM
+    this.hudSyncAccumulator += dt;
+    if (this.hudSyncAccumulator >= 0.08 && this.hudStatusPill) {
+      this.hudSyncAccumulator = 0;
+      const speedPct = Math.round(
+        (this.player.velocity.length() / LOCOMOTION_CONSTANTS.MAX_SPEED) * 100,
+      );
+      const px = Math.round(this.player.position.x);
+      const py = Math.round(this.player.position.y);
+      this.hudStatusPill.textContent =
+        `${this.player.getStateLabel()} · ${speedPct}% · (${px}, ${py})`;
+    }
   }
 
   public render(context: ScreenContext): void {
@@ -106,74 +199,13 @@ export class PlayingScreen implements ScreenState {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
 
-    // 1. Campo verde suave com grama e vento vivos
-    this.background.render(ctx, width, height);
+    // 1. Campo verde suave, flores, bordas e vento em espaço do mundo
+    this.worldRenderer.render(ctx, width, height, this.camera, this.world);
 
-    // 2. Bonequinho de palito preto no centro (escala distante fiel à arte de Ambiente)
-    this.renderPlaceholderStickman(ctx, width * 0.5, height * 0.52);
+    // 2. Boneco articulado com os 3 motores biomecânicos validados
+    this.stickmanRenderer.render(ctx, width, height, this.camera, this.player);
   }
 
-  /**
-   * Desenha o boneco de palito na escala distante da arte de referência
-   * até substituirmos pelo motor completo de movimento e animações na Etapa 2.
-   */
-  private renderPlaceholderStickman(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-  ): void {
-    const breath = Math.sin(this.elapsed * 2.6) * 1.1;
-
-    ctx.save();
-    ctx.translate(x, y);
-
-    // Sombra suave no chão
-    ctx.fillStyle = 'rgba(22, 36, 20, 0.25)';
-    ctx.beginPath();
-    ctx.ellipse(0, 2, 11, 3.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#111111';
-    ctx.fillStyle = '#111111';
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    // Pernas
-    ctx.beginPath();
-    ctx.moveTo(0, -14 + breath * 0.4);
-    ctx.lineTo(-5, -1);
-    ctx.lineTo(-8, 0);
-    ctx.moveTo(0, -14 + breath * 0.4);
-    ctx.lineTo(5, -1);
-    ctx.lineTo(8, 0);
-    ctx.stroke();
-
-    // Tronco
-    ctx.beginPath();
-    ctx.moveTo(0, -14 + breath * 0.4);
-    ctx.lineTo(0, -30 + breath);
-    ctx.stroke();
-
-    // Braços relaxados em guarda neutra
-    ctx.beginPath();
-    ctx.moveTo(0, -28 + breath);
-    ctx.lineTo(-9, -15 + breath * 0.8);
-    ctx.moveTo(0, -28 + breath);
-    ctx.lineTo(9, -15 + breath * 0.8);
-    ctx.stroke();
-
-    // Cabeça preta preenchida como na arte distante do Ambiente
-    ctx.beginPath();
-    ctx.arc(0, -36 + breath, 5.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-  }
-
-  /**
-   * Monta ou limpa o overlay do Menu ESC em tempo real.
-   */
   private setOverlayMode(mode: EscOverlayMode, context: ScreenContext): void {
     this.overlayMode = mode;
     if (!this.overlayRoot) {
@@ -181,7 +213,6 @@ export class PlayingScreen implements ScreenState {
     }
 
     this.overlayRoot.innerHTML = '';
-
     if (mode === 'CLOSED') {
       return;
     }
@@ -207,7 +238,7 @@ export class PlayingScreen implements ScreenState {
             </button>
             <button type="button" class="btn" id="esc-main-menu">
               <span>Voltar à Tela Inicial</span>
-              <span>Menu Principal</span>
+              <span>Salvar e sair para o menu</span>
             </button>
             <button type="button" class="btn btn-danger" id="esc-exit">
               <span>Sair do Jogo</span>
