@@ -1,20 +1,29 @@
 /**
  * ============================================================================
  * ARQUIVO: src/presentation/renderer/StickmanRenderer.ts
- * CAMADA: presentation/renderer (Renderizador do Personagem Articulado 3D->2D)
- * RESPONSABILIDADE: Ler o estado puro do Player (core/entities/Player.ts),
- *                   obter a pose 3D projetada de StickmanBiomechanics e
- *                   desenhar sombra dinâmica, riscos no solo, poeira, membros
- *                   e fragmentos 3D ordenados por profundidade Z no Canvas 2D.
+ * CAMADA: presentation/renderer (Renderizador do Personagem, Braços IK e Armas)
+ * RESPONSABILIDADE: Ler o estado puro do Player e do DualHandController,
+ *                   obter a pose 3D projetada com IK das mãos e desenhar
+ *                   sombra, riscos no solo, poeira, membros com profundidade
+ *                   3D, fragmentos, Espada (com rastro de estocada/corte) e
+ *                   Escudo portátil (com arco de guarda ativa).
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
- * - Depende de: src/core/entities/Player.ts,
+ * - Depende de: src/core/combat/DualHandController.ts,
+ *               src/core/entities/Hand.ts,
+ *               src/core/entities/Player.ts,
  *               src/presentation/animation/StickmanBiomechanics.ts,
  *               src/presentation/renderer/Camera2D.ts
  * - Usado por: PlayingScreen.ts
  * ============================================================================
  */
 
+import type { DualHandController } from '../../core/combat/DualHandController.ts';
+import type {
+  EquippedItemKind,
+  Hand,
+  HandMotionMode,
+} from '../../core/entities/Hand.ts';
 import {
   LOCOMOTION_CONSTANTS,
   type Player,
@@ -23,15 +32,11 @@ import {
   computeSkid360Pose,
   computeSprint360Pose,
   computeStopAndIdlePose,
+  type DualHandPoseOverride,
   type RenderableStickmanPose,
 } from '../animation/StickmanBiomechanics.ts';
 import type { Camera2D } from './Camera2D.ts';
 
-/**
- * Interpola a cor do traço entre preto absoluto (perto da câmera) e um
- * grafite-esverdeado suave (longe da câmera) para criar impressão 3D nítida
- * sobre o campo verde suave.
- */
 function strokeColorForDepth(farFactor: number): string {
   const t = Math.min(1, Math.max(0, farFactor));
   const r = Math.round(17 + (82 - 17) * t);
@@ -47,8 +52,14 @@ export class StickmanRenderer {
     viewportHeight: number,
     camera: Camera2D,
     player: Player,
+    dualHands: DualHandController,
   ): void {
-    const pose = this.resolvePose(player);
+    const handsOverride: DualHandPoseOverride = {
+      leftHand: dualHands.leftHand,
+      rightHand: dualHands.rightHand,
+    };
+
+    const pose = this.resolvePose(player, handsOverride);
     const screenPos = camera.worldToScreen(
       player.position.x,
       player.position.y,
@@ -61,7 +72,7 @@ export class StickmanRenderer {
     ctx.translate(screenPos.x, screenPos.y);
     ctx.scale(scale, scale);
 
-    // 1. Sombra dinâmica no chão (encolhe no voo, expande na frenagem)
+    // 1. Sombra dinâmica no chão
     ctx.fillStyle = `rgba(22, 34, 20, ${pose.shadow.opacity.toFixed(3)})`;
     ctx.beginPath();
     ctx.ellipse(
@@ -75,7 +86,7 @@ export class StickmanRenderer {
     );
     ctx.fill();
 
-    // 2. Riscos de raspagem no solo (projetados em 3D durante derrapagem/parada)
+    // 2. Riscos de raspagem no solo
     ctx.lineCap = 'round';
     for (const streak of pose.streaks) {
       ctx.strokeStyle = `rgba(58, 48, 36, ${streak.opacity.toFixed(3)})`;
@@ -86,7 +97,7 @@ export class StickmanRenderer {
       ctx.stroke();
     }
 
-    // 3. Poeira leve das pisadas (Sprint 360°)
+    // 3. Poeira leve das pisadas
     for (const puff of pose.dust) {
       ctx.fillStyle = `rgba(226, 236, 214, ${puff.opacity.toFixed(3)})`;
       ctx.beginPath();
@@ -94,7 +105,11 @@ export class StickmanRenderer {
       ctx.fill();
     }
 
-    // 4. Corpo articulado + fragmentos 3D ordenados em Z real (de trás para frente)
+    // 4. Rastro metálico da lâmina (atrás/junto da arma para leitura imediata de estocada vs giro)
+    this.drawHandTrail(ctx, dualHands.leftHand);
+    this.drawHandTrail(ctx, dualHands.rightHand);
+
+    // 5. Corpo articulado + armas/escudo + fragmentos 3D ordenados em Z real
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -121,6 +136,17 @@ export class StickmanRenderer {
         ctx.lineWidth = item.lineWidth;
         ctx.stroke();
         ctx.restore();
+      } else if (item.kind === 'equippedItem') {
+        this.drawEquippedItem(
+          ctx,
+          item.item,
+          item.handX,
+          item.handY,
+          item.angle,
+          item.scale,
+          item.motionMode,
+          item.activeBlend,
+        );
       } else if (item.kind === 'frag') {
         ctx.save();
         ctx.translate(item.x, item.y);
@@ -142,25 +168,196 @@ export class StickmanRenderer {
     ctx.restore();
   }
 
-  private resolvePose(player: Player): RenderableStickmanPose {
+  /**
+   * Desenha o rastro de golpe da espada:
+   * - Estocada Linear (THRUST): risco reto prateado brilhante;
+   * - Corte / Giro (SWING): arco prateado-azulado;
+   * - Giro Frenético (FRENETIC): brilho âmbar/quente sinalizando alto gasto de stamina.
+   */
+  private drawHandTrail(ctx: CanvasRenderingContext2D, hand: Hand): void {
+    const pts = hand.trail;
+    if (pts.length < 2) return;
+
+    ctx.lineCap = 'round';
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const lifeRatio = 1 - b.age / 0.14;
+      if (lifeRatio <= 0) continue;
+
+      let rgb = '235, 244, 250';
+      let baseWidth = 6.5;
+      if (b.mode === 'THRUST') {
+        rgb = '250, 255, 255';
+        baseWidth = 7.5;
+      } else if (b.mode === 'FRENETIC') {
+        rgb = '255, 168, 76';
+        baseWidth = 9.0;
+      }
+
+      ctx.strokeStyle = `rgba(${rgb}, ${(0.55 * lifeRatio).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.5, baseWidth * lifeRatio);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+  }
+
+  /**
+   * Desenha a Espada medieval ou o Escudo portátil fiel às artes conceituais do Inventário.
+   */
+  private drawEquippedItem(
+    ctx: CanvasRenderingContext2D,
+    item: EquippedItemKind,
+    handX: number,
+    handY: number,
+    angle: number,
+    scale: number,
+    motionMode: HandMotionMode,
+    activeBlend: number,
+  ): void {
+    ctx.save();
+    ctx.translate(handX, handY);
+    ctx.rotate(angle);
+    ctx.scale(scale, scale);
+
+    if (item === 'SWORD') {
+      // Cabo de couro + pomo metálico
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 2.6;
+
+      ctx.fillStyle = '#6f4529';
+      ctx.fillRect(-13, -3.2, 14, 6.4);
+      ctx.strokeRect(-13, -3.2, 14, 6.4);
+
+      ctx.fillStyle = '#a3a8ae';
+      ctx.beginPath();
+      ctx.arc(-15.5, 0, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Lâmina medieval (aponta ao longo de +X no espaço rotacionado)
+      ctx.beginPath();
+      ctx.moveTo(3, -5.2);
+      ctx.lineTo(48, -3.8);
+      ctx.lineTo(60, 0);
+      ctx.lineTo(48, 3.8);
+      ctx.lineTo(3, 5.2);
+      ctx.closePath();
+      ctx.fillStyle = motionMode === 'THRUST' ? '#d8e2ea' : '#aeb5bc';
+      ctx.fill();
+      ctx.stroke();
+
+      // Fio central iluminado da lâmina
+      ctx.beginPath();
+      ctx.moveTo(6, 0);
+      ctx.lineTo(54, 0);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Guarda-mão transversal metálico
+      ctx.fillStyle = '#9aa0a6';
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.roundRect(0, -13.5, 6.2, 27, 2.5);
+      ctx.fill();
+      ctx.stroke();
+    } else if (item === 'SHIELD') {
+      // Escudo portátil de madeira com borda metálica (fiel à arte do Inventário!)
+      // Orientado perpendicularmente ao braço (+X = face externa voltada para o perigo!)
+      ctx.save();
+      ctx.translate(7 + activeBlend * 4, 0);
+
+      // Arco sutil de guarda quando o jogador ativa o escudo com o clique
+      if (motionMode === 'GUARD_ACTIVE' && activeBlend > 0.25) {
+        ctx.beginPath();
+        ctx.arc(4, 0, 25, -Math.PI * 0.42, Math.PI * 0.42);
+        ctx.strokeStyle = `rgba(255, 246, 210, ${(0.58 * activeBlend).toFixed(2)})`;
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+      }
+
+      // Corpo do escudo (face curva protegendo para +X)
+      ctx.beginPath();
+      ctx.moveTo(-7, -18);
+      ctx.quadraticCurveTo(10, -15, 13, 0);
+      ctx.quadraticCurveTo(10, 15, -7, 18);
+      ctx.lineTo(-10, 12);
+      ctx.lineTo(-10, -12);
+      ctx.closePath();
+
+      ctx.fillStyle = '#7e5335';
+      ctx.fill();
+      ctx.strokeStyle = '#a5aab0';
+      ctx.lineWidth = 4.2;
+      ctx.stroke();
+
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // Veio sutil da madeira
+      ctx.beginPath();
+      ctx.moveTo(1, -11);
+      ctx.lineTo(3, 11);
+      ctx.strokeStyle = 'rgba(42, 24, 12, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  private resolvePose(
+    player: Player,
+    handsOverride: DualHandPoseOverride,
+  ): RenderableStickmanPose {
     switch (player.locomotionState) {
       case 'IDLE':
-        return computeStopAndIdlePose('IDLE', player.stopTime, player.yaw, player.idleTime);
+        return computeStopAndIdlePose(
+          'IDLE',
+          player.stopTime,
+          player.yaw,
+          player.idleTime,
+          handsOverride,
+        );
       case 'STOP_DECEL':
-        return computeStopAndIdlePose('STOP_DECEL', player.stopTime, player.yaw, player.idleTime);
+        return computeStopAndIdlePose(
+          'STOP_DECEL',
+          player.stopTime,
+          player.yaw,
+          player.idleTime,
+          handsOverride,
+        );
       case 'STOP_RECOVER':
-        return computeStopAndIdlePose('STOP_RECOVER', player.stopTime, player.yaw, player.idleTime);
+        return computeStopAndIdlePose(
+          'STOP_RECOVER',
+          player.stopTime,
+          player.yaw,
+          player.idleTime,
+          handsOverride,
+        );
       case 'SPRINT':
         return computeSprint360Pose(
           player.cycleU,
           player.yaw,
           player.bankDeg,
           player.turnDir,
+          handsOverride,
         );
       case 'SKID_TURN':
       case 'PIVOT_3D':
       case 'ACCEL':
-        return computeSkid360Pose(player.transitionTime, player.skidOriginYaw);
+        return computeSkid360Pose(
+          player.transitionTime,
+          player.skidOriginYaw,
+          handsOverride,
+        );
     }
   }
 }

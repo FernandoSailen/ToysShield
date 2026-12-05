@@ -2,10 +2,11 @@
  * ============================================================================
  * ARQUIVO: src/infrastructure/input/InputManager.ts
  * CAMADA: infrastructure/input (Ponte com Teclado e Mouse)
- * RESPONSABILIDADE: Capturar o estado em tempo real do teclado (WASD e teclas
- *                   de ação) e do mouse (posição e botões esquerdo/direito),
- *                   entregando vetores de intenção já normalizados para a
- *                   camada de simulação (core/).
+ * RESPONSABILIDADE: Capturar o estado em tempo real do teclado (WASD e ações)
+ *                   e do mouse (posição na tela, deslocamento frame a frame
+ *                   deltaX/deltaY, estado contínuo e borda de subida dos
+ *                   botões esquerdo e direito), entregando dados limpos para
+ *                   a simulação.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/math/Vector2.ts
@@ -15,11 +16,29 @@
 
 import { Vector2 } from '../../core/math/Vector2.ts';
 
+export interface MouseFrameSnapshot {
+  screenX: number;
+  screenY: number;
+  deltaX: number;
+  deltaY: number;
+  leftDown: boolean;
+  rightDown: boolean;
+  leftJustPressed: boolean;
+  rightJustPressed: boolean;
+}
+
 export class InputManager {
   private readonly pressedCodes = new Set<string>();
   public readonly mouseScreenPos = new Vector2(0, 0);
   public leftMouseDown = false;
   public rightMouseDown = false;
+
+  /** Acumuladores de deslocamento do mouse entre dois ticks do Game Loop */
+  private accumulatedDeltaX = 0;
+  private accumulatedDeltaY = 0;
+  private hasPreviousMousePos = false;
+  private leftJustPressedFlag = false;
+  private rightJustPressedFlag = false;
 
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private readonly onKeyUp: (e: KeyboardEvent) => void;
@@ -30,8 +49,6 @@ export class InputManager {
 
   constructor() {
     this.onKeyDown = (event: KeyboardEvent) => {
-      // Usa event.code (posição física da tecla: KeyW, KeyA, KeyS, KeyD),
-      // evitando problemas com CapsLock ou layouts de teclado diferentes.
       this.pressedCodes.add(event.code);
     };
 
@@ -40,12 +57,26 @@ export class InputManager {
     };
 
     this.onMouseMove = (event: MouseEvent) => {
+      if (this.hasPreviousMousePos) {
+        this.accumulatedDeltaX += event.clientX - this.mouseScreenPos.x;
+        this.accumulatedDeltaY += event.clientY - this.mouseScreenPos.y;
+      } else {
+        this.hasPreviousMousePos = true;
+      }
       this.mouseScreenPos.set(event.clientX, event.clientY);
     };
 
     this.onMouseDown = (event: MouseEvent) => {
-      if (event.button === 0) this.leftMouseDown = true;
-      if (event.button === 2) this.rightMouseDown = true;
+      this.mouseScreenPos.set(event.clientX, event.clientY);
+      this.hasPreviousMousePos = true;
+      if (event.button === 0) {
+        if (!this.leftMouseDown) this.leftJustPressedFlag = true;
+        this.leftMouseDown = true;
+      }
+      if (event.button === 2) {
+        if (!this.rightMouseDown) this.rightJustPressedFlag = true;
+        this.rightMouseDown = true;
+      }
     };
 
     this.onMouseUp = (event: MouseEvent) => {
@@ -53,8 +84,6 @@ export class InputManager {
       if (event.button === 2) this.rightMouseDown = false;
     };
 
-    // Limpeza de segurança: se o jogador der Alt+Tab segurando W/D,
-    // limpamos tudo para o boneco nunca ficar preso andando sozinho.
     this.onWindowBlur = () => {
       this.clearAll();
     };
@@ -73,10 +102,6 @@ export class InputManager {
 
   /**
    * Lê W/A/S/D (e setas como apoio) e retorna o vetor de direção NORMALIZADO.
-   * - W (cima): y = -1
-   * - S (baixo): y = +1
-   * - A (esquerda): x = -1
-   * - D (direita): x = +1
    */
   public getMovementIntent(): Vector2 {
     let x = 0;
@@ -90,10 +115,38 @@ export class InputManager {
     return new Vector2(x, y).normalized();
   }
 
+  /**
+   * Consome o deslocamento acumulado do mouse e os gatilhos de clique deste frame,
+   * zerando os acumuladores para o próximo frame.
+   */
+  public consumeMouseFrame(): MouseFrameSnapshot {
+    const snapshot: MouseFrameSnapshot = {
+      screenX: this.mouseScreenPos.x,
+      screenY: this.mouseScreenPos.y,
+      deltaX: this.accumulatedDeltaX,
+      deltaY: this.accumulatedDeltaY,
+      leftDown: this.leftMouseDown,
+      rightDown: this.rightMouseDown,
+      leftJustPressed: this.leftJustPressedFlag,
+      rightJustPressed: this.rightJustPressedFlag,
+    };
+
+    this.accumulatedDeltaX = 0;
+    this.accumulatedDeltaY = 0;
+    this.leftJustPressedFlag = false;
+    this.rightJustPressedFlag = false;
+
+    return snapshot;
+  }
+
   public clearAll(): void {
     this.pressedCodes.clear();
     this.leftMouseDown = false;
     this.rightMouseDown = false;
+    this.accumulatedDeltaX = 0;
+    this.accumulatedDeltaY = 0;
+    this.leftJustPressedFlag = false;
+    this.rightJustPressedFlag = false;
   }
 
   public dispose(): void {

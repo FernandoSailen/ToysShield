@@ -1,0 +1,333 @@
+/**
+ * ============================================================================
+ * ARQUIVO: src/core/entities/Hand.ts
+ * CAMADA: core/entities (Simulação Pura — Entidade Mão e Item Equipado)
+ * RESPONSABILIDADE: Representar uma das duas mãos do personagem (LEFT ou RIGHT),
+ *                   seu item equipado (Espada, Escudo, Poção ou Vazia), posição
+ *                   física relativa ao ombro, velocidade linear/angular, ângulo
+ *                   da arma/escudo, classificação tática do movimento e rastro
+ *                   visual curto da lâmina.
+ *
+ * VERTICALIDADE DE DEPENDÊNCIAS:
+ * - Depende de: src/core/math/MathUtils.ts
+ * - Usado por: DualHandController.ts, StickmanBiomechanics.ts,
+ *              StickmanRenderer.ts, PlayingScreen.ts
+ * ============================================================================
+ */
+
+import { clamp, shortestAngleDelta } from '../math/MathUtils.ts';
+
+export type HandSide = 'LEFT' | 'RIGHT';
+
+/**
+ * Tipos de item que uma mão pode segurar.
+ * Na Etapa 5 (Inventário/Bolsa), o jogador poderá trocar livremente qualquer
+ * item entre a bolsa e os slots da Mão Esquerda e Mão Direita.
+ */
+export type EquippedItemKind = 'EMPTY' | 'SWORD' | 'SHIELD' | 'POTION';
+
+/**
+ * Classificação biomecânica e tática do movimento atual da mão:
+ * - RELAXED: botão solto, braço segue a animação natural do corpo;
+ * - CONTROLLED: movimento lento/estratégico -> ZERO gasto de stamina;
+ * - THRUST: movimento curto e reto para frente -> "estocada linear" sem girar;
+ * - SWING: corte em arco com velocidade angular moderada/alta;
+ * - FRENETIC: giro frenético de alta intensidade -> dreno alto de stamina;
+ * - GUARD_ACTIVE: escudo firmado ativamente à frente do corpo.
+ */
+export type HandMotionMode =
+  | 'RELAXED'
+  | 'CONTROLLED'
+  | 'THRUST'
+  | 'SWING'
+  | 'FRENETIC'
+  | 'GUARD_ACTIVE';
+
+export interface WeaponTrailPoint {
+  /** Posição relativa ao centro do quadril/chão do boneco (unidades do protótipo) */
+  x: number;
+  y: number;
+  /** Idade do ponto em segundos */
+  age: number;
+  /** Modo de ataque que originou este ponto (muda cor/estilo do rastro) */
+  mode: 'THRUST' | 'SWING' | 'FRENETIC';
+}
+
+/** Alcance máximo anatômico do braço em unidades do protótipo (UA=40 + FA=32 -> 71) */
+export const HAND_MAX_REACH = 71;
+/** Distância mínima do ombro para evitar dobra invertida brusca no cotovelo */
+export const HAND_MIN_REACH = 16;
+
+export class Hand {
+  public readonly side: HandSide;
+  public equippedItem: EquippedItemKind;
+
+  /** True enquanto o botão do mouse desta mão estiver pressionado */
+  public isActive = false;
+
+  /**
+   * Fator de mistura (0 = 100% animação de corrida/idle, 1 = 100% controle do mouse).
+   * Garante transição suave sem "teleporte" ao apertar ou soltar o clique!
+   */
+  public controlBlend = 0;
+
+  /** Alvo desejado relativo ao ombro (unidades do protótipo, +x direita, +y baixo) */
+  public targetX: number;
+  public targetY: number;
+
+  /** Posição física atual suavizada da mão relativa ao ombro */
+  public currentX: number;
+  public currentY: number;
+
+  /** Velocidade instantânea da mão (unidades do protótipo / segundo) */
+  public vx = 0;
+  public vy = 0;
+
+  /** Velocidade escalar filtrada (para evitar ruído de 1 frame do mouse) */
+  public smoothedSpeed = 0;
+
+  /** Velocidade angular em torno do ombro (rad/s) */
+  public angularSpeed = 0;
+
+  /** Ângulo atual da arma/escudo em radianos (0 = direita, +π/2 = baixo) */
+  public itemAngle = 0;
+
+  /** Estado tático atual detectado pela física de movimento */
+  public motionMode: HandMotionMode = 'RELAXED';
+
+  /** Intensidade de esforço (0..1) usada para feedback visual e stamina */
+  public intensity = 0;
+
+  /** Rastro curto da ponta da arma (para leitura cristalina de estocada vs. giro) */
+  public readonly trail: WeaponTrailPoint[] = [];
+
+  /** Posição anterior da polar do ombro para calcular velocidade angular */
+  private prevPolarAngle = 0;
+  private hasPrevAngle = false;
+
+  constructor(side: HandSide, initialItem: EquippedItemKind) {
+    this.side = side;
+    this.equippedItem = initialItem;
+
+    // Postura inicial neutra (esquerda levemente à frente-esquerda, direita à direita)
+    const dir = side === 'LEFT' ? -1 : 1;
+    this.targetX = dir * 32;
+    this.targetY = 18;
+    this.currentX = this.targetX;
+    this.currentY = this.targetY;
+    this.itemAngle = Math.atan2(this.targetY, this.targetX);
+  }
+
+  /**
+   * Define o alvo imediato da mão (ex: no instante do clique inicial),
+   * já respeitando o alcance anatômico [HAND_MIN_REACH, HAND_MAX_REACH].
+   */
+  public setTargetClamped(x: number, y: number): void {
+    const dist = Math.hypot(x, y);
+    if (dist < 1e-4) {
+      this.targetX = this.side === 'LEFT' ? -HAND_MIN_REACH : HAND_MIN_REACH;
+      this.targetY = 0;
+      return;
+    }
+
+    const clamped = clamp(dist, HAND_MIN_REACH, HAND_MAX_REACH);
+    const scale = clamped / dist;
+    this.targetX = x * scale;
+    this.targetY = y * scale;
+  }
+
+  /**
+   * Desloca o alvo atual pelo delta do mouse multiplicado pela sensibilidade
+   * independente desta mão.
+   */
+  public moveTargetBy(dx: number, dy: number): void {
+    this.setTargetClamped(this.targetX + dx, this.targetY + dy);
+  }
+
+  /**
+   * Integra a física da mão em direção ao alvo, calcula velocidades radial,
+   * tangencial e angular, classifica o golpe (CONTROLLED / THRUST / SWING /
+   * FRENETIC / GUARD_ACTIVE) e orienta o ângulo da espada ou do escudo.
+   *
+   * Retorna o custo de stamina calculado para este frame (0 em movimento lento!).
+   */
+  public stepPhysics(dt: number, powerFactor: number): number {
+    const safeDt = Math.max(dt, 1e-4);
+
+    // 1. Transição suave de controle (blend sobe rápido ao ativar e desce suave ao soltar)
+    const blendRate = this.isActive ? 14 : 7.5;
+    const blendTarget = this.isActive ? 1 : 0;
+    this.controlBlend += (blendTarget - this.controlBlend) * (1 - Math.exp(-blendRate * safeDt));
+    if (!this.isActive && this.controlBlend < 0.01) {
+      this.controlBlend = 0;
+    }
+
+    // 2. Atualiza rastro existente (fade out rápido em 0.14s)
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      this.trail[i].age += safeDt;
+      if (this.trail[i].age > 0.14) {
+        this.trail.splice(i, 1);
+      }
+    }
+
+    if (!this.isActive) {
+      this.vx *= Math.exp(-12 * safeDt);
+      this.vy *= Math.exp(-12 * safeDt);
+      this.smoothedSpeed *= Math.exp(-12 * safeDt);
+      this.angularSpeed = 0;
+      this.intensity = 0;
+      this.motionMode = 'RELAXED';
+      this.hasPrevAngle = false;
+      return 0;
+    }
+
+    // 3. Acompanhamento físico do alvo (escudo é levemente mais firme/pesado que espada)
+    const baseFollow = this.equippedItem === 'SHIELD' ? 22 : 28;
+    const followRate = baseFollow * powerFactor;
+    const alpha = 1 - Math.exp(-followRate * safeDt);
+
+    const prevX = this.currentX;
+    const prevY = this.currentY;
+    this.currentX += (this.targetX - this.currentX) * alpha;
+    this.currentY += (this.targetY - this.currentY) * alpha;
+
+    this.vx = (this.currentX - prevX) / safeDt;
+    this.vy = (this.currentY - prevY) / safeDt;
+
+    const instantSpeed = Math.hypot(this.vx, this.vy);
+    this.smoothedSpeed += (instantSpeed - this.smoothedSpeed) * (1 - Math.exp(-18 * safeDt));
+
+    // 4. Decomposição física: componente RADIAL (estocada) vs TANGENCIAL (giro)
+    const radius = Math.hypot(this.currentX, this.currentY) || 1;
+    const radX = this.currentX / radius;
+    const radY = this.currentY / radius;
+    const tanX = -radY;
+    const tanY = radX;
+
+    // Velocidade radial positiva = empurrando para fora (estocada direta!)
+    const radialSpeed = this.vx * radX + this.vy * radY;
+    const tangentialSpeed = this.vx * tanX + this.vy * tanY;
+
+    const polarAngle = Math.atan2(this.currentY, this.currentX);
+    if (this.hasPrevAngle) {
+      const dAng = shortestAngleDelta(this.prevPolarAngle, polarAngle);
+      const instAngSpeed = dAng / safeDt;
+      this.angularSpeed += (instAngSpeed - this.angularSpeed) * (1 - Math.exp(-16 * safeDt));
+    } else {
+      this.angularSpeed = 0;
+      this.hasPrevAngle = true;
+    }
+    this.prevPolarAngle = polarAngle;
+
+    const absAngSpeed = Math.abs(this.angularSpeed);
+    const absTanSpeed = Math.abs(tangentialSpeed);
+
+    // 5. Classificação tática + orientação da arma/escudo + custo de stamina
+    let staminaCost = 0;
+
+    if (this.equippedItem === 'SHIELD') {
+      // Escudo portátil: ao ativar com o clique, firma à frente do corpo protegendo
+      // perpendicularmente ao vetor ombro->mão, com custo zero em movimento estratégico!
+      this.motionMode = 'GUARD_ACTIVE';
+      const targetAngle = polarAngle;
+      const dItem = shortestAngleDelta(this.itemAngle, targetAngle);
+      this.itemAngle += dItem * (1 - Math.exp(-20 * safeDt));
+
+      this.intensity = clamp(this.smoothedSpeed / 420, 0.15, 1);
+      // Só gasta um mínimo de stamina se o jogador chacoalhar o escudo freneticamente
+      if (this.smoothedSpeed > 440) {
+        staminaCost = ((this.smoothedSpeed - 440) / 140) * 9 * safeDt;
+      }
+      return staminaCost;
+    }
+
+    // Regras para Espada (ou mão livre / outros itens):
+    const isLinearThrust =
+      radialSpeed > 185 &&
+      absTanSpeed < radialSpeed * 0.7 &&
+      absAngSpeed < 4.2;
+
+    const isFrenetic = absAngSpeed > 10.5 || this.smoothedSpeed > 660;
+    const isSwing = !isLinearThrust && (absTanSpeed > 210 || absAngSpeed > 4.6);
+
+    if (isFrenetic) {
+      this.motionMode = 'FRENETIC';
+      // No giro frenético, a lâmina inclina seguindo o impulso tangencial do giro
+      const swingLead = clamp(this.angularSpeed * 0.06, -0.78, 0.78);
+      const targetAngle = polarAngle + swingLead;
+      this.itemAngle += shortestAngleDelta(this.itemAngle, targetAngle) * (1 - Math.exp(-22 * safeDt));
+
+      this.intensity = 1.0;
+      const excess = Math.max(0, this.smoothedSpeed - 300) / 100;
+      staminaCost = (14 + excess * excess * 4.5) * safeDt;
+    } else if (isLinearThrust) {
+      // REGRA DO DESIGN: movimento curto e direto -> espada NÃO gira, segue linha reta ("facada/espadada direta")!
+      this.motionMode = 'THRUST';
+      const thrustAngle = Math.atan2(this.vy, this.vx);
+      this.itemAngle += shortestAngleDelta(this.itemAngle, thrustAngle) * (1 - Math.exp(-26 * safeDt));
+
+      this.intensity = clamp((radialSpeed - 150) / 360, 0.35, 0.9);
+      // Estocada precisa consome pouca stamina (recompensa precisão!)
+      staminaCost = (5.5 + (radialSpeed - 185) * 0.015) * safeDt;
+    } else if (isSwing) {
+      this.motionMode = 'SWING';
+      const swingLead = clamp(this.angularSpeed * 0.055, -0.58, 0.58);
+      const targetAngle = polarAngle + swingLead;
+      this.itemAngle += shortestAngleDelta(this.itemAngle, targetAngle) * (1 - Math.exp(-20 * safeDt));
+
+      this.intensity = clamp(this.smoothedSpeed / 560, 0.4, 0.88);
+      const excess = Math.max(0, this.smoothedSpeed - 220) / 110;
+      staminaCost = (8 + excess * 7.5) * safeDt;
+    } else {
+      // REGRA DO DESIGN: movimento lento/estratégico -> stamina permanece preservada (0 gasto!)
+      this.motionMode = 'CONTROLLED';
+      this.itemAngle += shortestAngleDelta(this.itemAngle, polarAngle) * (1 - Math.exp(-16 * safeDt));
+      this.intensity = clamp(this.smoothedSpeed / 260, 0, 0.3);
+      staminaCost = 0;
+    }
+
+    return staminaCost;
+  }
+
+  /**
+   * Registra a posição atual da ponta da espada no rastro quando em golpe ativo.
+   */
+  public pushTrailTip(tipLocalX: number, tipLocalY: number): void {
+    if (
+      this.equippedItem !== 'SWORD' ||
+      (this.motionMode !== 'THRUST' &&
+        this.motionMode !== 'SWING' &&
+        this.motionMode !== 'FRENETIC')
+    ) {
+      return;
+    }
+
+    this.trail.push({
+      x: tipLocalX,
+      y: tipLocalY,
+      age: 0,
+      mode: this.motionMode,
+    });
+
+    if (this.trail.length > 10) {
+      this.trail.shift();
+    }
+  }
+
+  public getModeLabel(): string {
+    switch (this.motionMode) {
+      case 'RELAXED':
+        return 'Livre';
+      case 'CONTROLLED':
+        return 'Controlado (0 stamina)';
+      case 'THRUST':
+        return 'Estocada Linear';
+      case 'SWING':
+        return 'Corte / Giro';
+      case 'FRENETIC':
+        return 'Giro Frenético!';
+      case 'GUARD_ACTIVE':
+        return 'Escudo Firme';
+    }
+  }
+}

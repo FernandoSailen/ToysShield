@@ -2,16 +2,19 @@
  * ============================================================================
  * ARQUIVO: src/state/screens/PlayingScreen.ts
  * CAMADA: state/screens (Tela do Mundo em Tempo Real)
- * RESPONSABILIDADE: Orquestrar a simulação completa do mundo vivo:
+ * RESPONSABILIDADE: Orquestrar toda a simulação jogável em tempo real:
  *                   - Player (movimentação 360° 5/5 + WASD normalizado);
- *                   - WindField (brisa + rajadas em locais e direções variadas);
- *                   - GrassSimulation (grama e flores com física de mola
- *                     reagindo ao vento e à passagem do jogador);
- *                   - Renderização em 2 camadas de profundidade (atrás e à
- *                     frente dos pés do boneco) + Menu ESC em tempo real.
+ *                   - DualHandController + StaminaSystem (controle independente
+ *                     da Mão Esquerda e Mão Direita pelo mouse, sensibilidades,
+ *                     estocada linear vs. giro e guarda com escudo);
+ *                   - WindField + GrassSimulation (vento dinâmico e grama
+ *                     reativa com física de mola em 2 camadas);
+ *                   - HUD de telemetria + Stamina + Menu ESC em tempo real.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
- * - Depende de: src/core/entities/Player.ts,
+ * - Depende de: src/core/combat/DualHandController.ts,
+ *               src/core/combat/StaminaSystem.ts,
+ *               src/core/entities/Player.ts,
  *               src/core/math/Vector2.ts,
  *               src/core/settings/GameSettings.ts,
  *               src/core/world/GrassSimulation.ts,
@@ -29,6 +32,8 @@
  * ============================================================================
  */
 
+import { DualHandController } from '../../core/combat/DualHandController.ts';
+import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
 import { LOCOMOTION_CONSTANTS, Player } from '../../core/entities/Player.ts';
 import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
@@ -62,13 +67,14 @@ export class PlayingScreen implements ScreenState {
   private readonly windField: WindField;
   private readonly grassSimulation: GrassSimulation;
   private readonly player: Player;
+  private readonly stamina: StaminaSystem;
+  private readonly dualHands: DualHandController;
 
   // Camada presentation/ (Renderização)
   private readonly camera: Camera2D;
   private readonly worldRenderer: WorldRenderer;
   private readonly stickmanRenderer: StickmanRenderer;
 
-  /** Array reutilizável de corpos que perturbam a grama (zero alocação por frame) */
   private readonly grassDisturbers: GrassDisturber[] = [
     { x: 0, y: 0, vx: 0, vy: 0, radius: 34, intensity: 1 },
   ];
@@ -76,6 +82,10 @@ export class PlayingScreen implements ScreenState {
   private overlayMode: EscOverlayMode = 'CLOSED';
   private overlayRoot: HTMLDivElement | null = null;
   private hudStatusPill: HTMLSpanElement | null = null;
+  private staminaFillEl: HTMLDivElement | null = null;
+  private staminaTextEl: HTMLSpanElement | null = null;
+  private leftHandChipEl: HTMLSpanElement | null = null;
+  private rightHandChipEl: HTMLSpanElement | null = null;
   private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private hudSyncAccumulator = 0;
 
@@ -94,6 +104,8 @@ export class PlayingScreen implements ScreenState {
     this.windField = new WindField();
     this.grassSimulation = new GrassSimulation();
     this.player = new Player(0, 0);
+    this.stamina = new StaminaSystem(100);
+    this.dualHands = new DualHandController(settings, this.stamina);
 
     this.camera = new Camera2D();
     this.worldRenderer = new WorldRenderer(settings);
@@ -114,7 +126,13 @@ export class PlayingScreen implements ScreenState {
     }
     this.player.velocity.set(0, 0);
     this.player.locomotionState = 'IDLE';
+    this.stamina.current = this.stamina.max;
+    this.stamina.exhausted = false;
+    this.dualHands.releaseHands();
     this.camera.snapTo(this.player.position);
+
+    // Descarta cliques residuais vindos do botão PLAY na Tela Inicial
+    this.input.consumeMouseFrame();
 
     // Conecta o provedor real de save ao AppLifecycle
     this.appLifecycle.setSaveDataProvider(() => ({
@@ -125,15 +143,39 @@ export class PlayingScreen implements ScreenState {
       dualMouseValidated: true,
     }));
 
+    // HUD Superior (movimentação e atalhos)
     const hud = document.createElement('div');
     hud.className = 'hud-top-bar';
     hud.innerHTML = `
       <span class="hud-pill" id="hud-locomotion">D → · 90° · Idle vivo · 0%</span>
-      <span class="hud-pill">WASD: 8 Direções + Curva 3D · Inversão: Derrapar/Girar 3D · ESC: Menu</span>
+      <span class="hud-pill">WASD: Mover · Clique Esq: Mão Esq (Escudo) · Clique Dir: Mão Dir (Espada) · ESC: Menu</span>
     `;
     context.uiLayer.appendChild(hud);
     this.hudStatusPill = hud.querySelector<HTMLSpanElement>('#hud-locomotion');
 
+    // HUD Inferior (Stamina + Estado em tempo real das Duas Mãos)
+    const bottomDock = document.createElement('div');
+    bottomDock.className = 'hud-bottom-dock';
+    bottomDock.innerHTML = `
+      <div class="hands-hud-row">
+        <span class="hand-chip" id="chip-left-hand">Mão Esq [Botão Esq]: Escudo · Livre</span>
+        <span class="hand-chip" id="chip-right-hand">Mão Dir [Botão Dir]: Espada · Livre</span>
+      </div>
+      <div class="stamina-shell" aria-label="Stamina">
+        <div class="stamina-track">
+          <div class="stamina-fill" id="stamina-fill"></div>
+          <span class="stamina-text" id="stamina-text">STAMINA 100%</span>
+        </div>
+      </div>
+    `;
+    context.uiLayer.appendChild(bottomDock);
+
+    this.staminaFillEl = bottomDock.querySelector<HTMLDivElement>('#stamina-fill');
+    this.staminaTextEl = bottomDock.querySelector<HTMLSpanElement>('#stamina-text');
+    this.leftHandChipEl = bottomDock.querySelector<HTMLSpanElement>('#chip-left-hand');
+    this.rightHandChipEl = bottomDock.querySelector<HTMLSpanElement>('#chip-right-hand');
+
+    // Overlay do Menu ESC em tempo real
     this.overlayRoot = document.createElement('div');
     context.uiLayer.appendChild(this.overlayRoot);
 
@@ -169,27 +211,70 @@ export class PlayingScreen implements ScreenState {
     }
     this.overlayRoot = null;
     this.hudStatusPill = null;
+    this.staminaFillEl = null;
+    this.staminaTextEl = null;
+    this.leftHandChipEl = null;
+    this.rightHandChipEl = null;
     this.overlayMode = 'CLOSED';
   }
 
   /**
    * Regra de Ouro (Tempo Real Absoluto):
-   * Mesmo com o Menu ESC aberto, vento, grama reativa, desaceleração física e
-   * câmera continuam vivos sem pausar!
+   * Mesmo com o Menu ESC aberto, vento, grama reativa, stamina e física
+   * continuam rodando vivos sem pausa!
    */
   public update(dt: number, context: ScreenContext): void {
-    const intent =
-      this.overlayMode === 'CLOSED'
-        ? this.input.getMovementIntent()
-        : new Vector2(0, 0);
+    const isPlayingActive = this.overlayMode === 'CLOSED';
+    const intent = isPlayingActive
+      ? this.input.getMovementIntent()
+      : new Vector2(0, 0);
 
-    // 1. Atualiza simulação do jogador
+    // 1. Atualiza simulação de locomoção do jogador
     this.player.update(dt, intent, this.world);
 
-    // 2. Atualiza vento dinâmico (rajadas em locais e sentidos variados do mapa)
+    // 2. Atualiza câmera suave (antes de calcular a posição relativa do mouse!)
+    const viewportW = context.canvas.clientWidth;
+    const viewportH = context.canvas.clientHeight;
+    this.camera.follow(this.player.position, dt, viewportW, viewportH, this.world);
+
+    // 3. Atualiza as Duas Mãos (Botão Esquerdo + Botão Direito) e a Stamina
+    const mouse = this.input.consumeMouseFrame();
+    const playerScreen = this.camera.worldToScreen(
+      this.player.position.x,
+      this.player.position.y,
+      viewportW,
+      viewportH,
+    );
+
+    if (isPlayingActive) {
+      this.dualHands.update(dt, {
+        cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
+        cursorRelPlayerScreenY: mouse.screenY - playerScreen.y,
+        mouseDeltaScreenX: mouse.deltaX,
+        mouseDeltaScreenY: mouse.deltaY,
+        leftDown: mouse.leftDown,
+        rightDown: mouse.rightDown,
+        leftJustPressed: mouse.leftJustPressed,
+        rightJustPressed: mouse.rightJustPressed,
+      });
+    } else {
+      // Menu ESC aberto: solta as mãos suavemente, mas o mundo e a regeneração continuam vivos!
+      this.dualHands.releaseHands();
+      this.dualHands.update(dt, {
+        cursorRelPlayerScreenX: 0,
+        cursorRelPlayerScreenY: 0,
+        mouseDeltaScreenX: 0,
+        mouseDeltaScreenY: 0,
+        leftDown: false,
+        rightDown: false,
+        leftJustPressed: false,
+        rightJustPressed: false,
+      });
+    }
+
+    // 4. Atualiza vento dinâmico e física da grama reativa
     this.windField.update(dt, this.world);
 
-    // 3. Atualiza física de mola da grama e flores reagindo ao jogador e ao vento
     const isSkidding =
       this.player.locomotionState === 'SKID_TURN' ||
       this.player.locomotionState === 'PIVOT_3D';
@@ -211,28 +296,13 @@ export class PlayingScreen implements ScreenState {
       visuals.grassMotion,
     );
 
-    // 4. Atualiza câmera suave e relógio visual do campo
-    this.camera.follow(
-      this.player.position,
-      dt,
-      context.canvas.clientWidth,
-      context.canvas.clientHeight,
-      this.world,
-    );
     this.worldRenderer.update(dt);
 
-    // 5. Sincroniza texto do HUD a cada ~80ms
+    // 5. Atualiza HUD de stamina, mãos e locomoção (~20Hz -> super leve)
     this.hudSyncAccumulator += dt;
-    if (this.hudSyncAccumulator >= 0.08 && this.hudStatusPill) {
+    if (this.hudSyncAccumulator >= 0.05) {
       this.hudSyncAccumulator = 0;
-      const speedPct = Math.round(
-        (this.player.velocity.length() / LOCOMOTION_CONSTANTS.MAX_SPEED) * 100,
-      );
-      const px = Math.round(this.player.position.x);
-      const py = Math.round(this.player.position.y);
-      const gustCount = this.windField.getActiveGusts().length;
-      this.hudStatusPill.textContent =
-        `${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}% · Vento: ${gustCount} rajada(s) · (${px}, ${py})`;
+      this.syncHud();
     }
   }
 
@@ -242,13 +312,20 @@ export class PlayingScreen implements ScreenState {
     const height = canvas.clientHeight;
     const splitY = this.player.position.y + 3;
 
-    // Camada 1: chão verde suave + grama e flores ATRÁS dos pés do boneco
+    // Camada 1: chão verde suave + grama e flores ATRÁS dos pés
     this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitY);
 
-    // Camada 2: boneco articulado 3D
-    this.stickmanRenderer.render(ctx, width, height, this.camera, this.player);
+    // Camada 2: boneco articulado 3D + braços IK controlados pelo mouse + Espada e Escudo
+    this.stickmanRenderer.render(
+      ctx,
+      width,
+      height,
+      this.camera,
+      this.player,
+      this.dualHands,
+    );
 
-    // Camada 3: grama e flores À FRENTE dos pés + fitas visuais das rajadas de vento
+    // Camada 3: grama e flores À FRENTE dos pés + rajadas de vento reais
     this.worldRenderer.renderForegroundLayer(
       ctx,
       width,
@@ -258,6 +335,45 @@ export class PlayingScreen implements ScreenState {
       this.windField,
       splitY,
     );
+  }
+
+  private syncHud(): void {
+    if (this.hudStatusPill) {
+      const speedPct = Math.round(
+        (this.player.velocity.length() / LOCOMOTION_CONSTANTS.MAX_SPEED) * 100,
+      );
+      const px = Math.round(this.player.position.x);
+      const py = Math.round(this.player.position.y);
+      this.hudStatusPill.textContent =
+        `${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}% · (${px}, ${py})`;
+    }
+
+    if (this.staminaFillEl && this.staminaTextEl) {
+      const pct = Math.round(this.stamina.getRatio() * 100);
+      this.staminaFillEl.style.width = `${pct}%`;
+      this.staminaFillEl.classList.toggle('exhausted', this.stamina.exhausted);
+      this.staminaFillEl.classList.toggle('low', !this.stamina.exhausted && pct < 30);
+      this.staminaTextEl.textContent = this.stamina.exhausted
+        ? `SEM FÔLEGO (${pct}%)`
+        : `STAMINA ${pct}%`;
+    }
+
+    if (this.leftHandChipEl) {
+      const lh = this.dualHands.leftHand;
+      this.leftHandChipEl.textContent = `Mão Esq [Esq]: Escudo · ${lh.getModeLabel()}`;
+      this.leftHandChipEl.className =
+        'hand-chip' + (lh.isActive ? ' active' : '');
+    }
+
+    if (this.rightHandChipEl) {
+      const rh = this.dualHands.rightHand;
+      this.rightHandChipEl.textContent = `Mão Dir [Dir]: Espada · ${rh.getModeLabel()}`;
+      let extra = '';
+      if (rh.motionMode === 'THRUST') extra = ' thrust';
+      else if (rh.motionMode === 'FRENETIC') extra = ' frenetic';
+      else if (rh.isActive) extra = ' active';
+      this.rightHandChipEl.className = 'hand-chip' + extra;
+    }
   }
 
   private setOverlayMode(mode: EscOverlayMode, context: ScreenContext): void {

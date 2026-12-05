@@ -1,0 +1,923 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Sessão Ataque — Guarda, Clique à Frente e Rotação 360° (Espada &amp; Escudo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  :root {
+    --bg: #ffffff;
+    --ink: #141414;
+    --ink-far: #9898a2;
+    --mute: #66666b;
+    --line: #e2e2e5;
+    --rule: #d0d0d6;
+    --accent: #1f5fd6;
+    --accent-soft: #e9f0fd;
+    --atk: #c96212;
+    --atk-soft: #fff2e6;
+    --orb: #7b3fe4;
+    --orb-soft: #f2ebff;
+    --ok: #0f8a5f;
+    --ok-soft: #e6f7f0;
+    --shadow: rgba(20, 20, 24, 0.16);
+    --f-display: "Space Grotesk", system-ui, sans-serif;
+    --f-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101012;
+      --ink: #f1f1f2;
+      --ink-far: #6d6d78;
+      --mute: #9c9ca3;
+      --line: #2b2b30;
+      --rule: #34343c;
+      --accent: #7ea6ff;
+      --accent-soft: #1a2340;
+      --atk: #ff9c4d;
+      --atk-soft: #2e1e11;
+      --orb: #c09bff;
+      --orb-soft: #251a3a;
+      --ok: #4de0a5;
+      --ok-soft: #122a22;
+      --shadow: rgba(240, 240, 250, 0.14);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101012;
+    --ink: #f1f1f2;
+    --ink-far: #6d6d78;
+    --mute: #9c9ca3;
+    --line: #2b2b30;
+    --rule: #34343c;
+    --accent: #7ea6ff;
+    --accent-soft: #1a2340;
+    --atk: #ff9c4d;
+    --atk-soft: #2e1e11;
+    --orb: #c09bff;
+    --orb-soft: #251a3a;
+    --ok: #4de0a5;
+    --ok-soft: #122a22;
+    --shadow: rgba(240, 240, 250, 0.14);
+    color-scheme: dark;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 var(--f-body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 20px 36px;
+  }
+  .wrap { max-width: 940px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font: 700 24px/1.2 var(--f-display); letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+  h2 { font: 700 16px/1.3 var(--f-display); margin: 0; }
+  .sub { margin: 4px 0 0; color: var(--mute); max-width: 78ch; }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+  .tabs button {
+    font: 600 14px var(--f-body); padding: 9px 14px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: transparent; color: var(--ink);
+  }
+  .tabs button[aria-selected="true"] { border-color: var(--accent); background: var(--accent); color: var(--bg); }
+
+  .row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button, .tog {
+    font: 500 13.5px var(--f-body); padding: 7px 12px; background: transparent; color: var(--ink);
+    border: 0; cursor: pointer; font-variant-numeric: tabular-nums;
+  }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .tog { border: 1px solid var(--line); border-radius: 8px; }
+  .tog[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .play {
+    font: 600 14px var(--f-body); padding: 8px 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: var(--bg); min-width: 112px;
+  }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .compass { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .compass button {
+    font: 600 12.5px var(--f-body); padding: 5px 10px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--line); background: transparent; color: var(--mute); font-variant-numeric: tabular-nums;
+  }
+  .compass button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+
+  .stage-wrap { position: relative; }
+  .stage { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); user-select: none; }
+  .stage.live { cursor: crosshair; }
+
+  .hud-left {
+    position: absolute; top: 12px; left: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    font: 600 12px/1 var(--f-body); color: var(--mute); font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  .pill { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); }
+  .pill.on { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+  .badge {
+    position: absolute; top: 12px; right: 12px;
+    font: 600 12px/1 var(--f-body); padding: 6px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--mute);
+    font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  .badge.atk { border-color: var(--atk); background: var(--atk-soft); color: var(--atk); }
+  .badge.orb { border-color: var(--orb); background: var(--orb-soft); color: var(--orb); }
+  .badge.ok  { border-color: var(--ok);  background: var(--ok-soft);  color: var(--ok); }
+
+  .gr { stroke: var(--rule); stroke-width: 1.25; fill: none; }
+  .jn { fill: var(--bg); stroke: var(--accent); stroke-width: 2.5; }
+  .sh { fill: var(--shadow); }
+
+  .note { margin: 0; color: var(--mute); min-height: 1.5em; }
+  .scrub { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 220px; }
+  .scrub input { flex: 1; min-width: 0; accent-color: var(--accent); }
+  .num { font-variant-numeric: tabular-nums; color: var(--mute); white-space: nowrap; }
+
+  .strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  @media (min-width: 580px) { .strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .key {
+    display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 8px; cursor: pointer;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: inherit;
+  }
+  .key svg { display: block; width: 100%; height: auto; }
+  .key .cap { font-size: 11.5px; color: var(--mute); text-align: center; font-variant-numeric: tabular-nums; }
+  .key .cap b { color: var(--ink); font-weight: 600; }
+  .key.atk .cap b { color: var(--atk); }
+  .key.orb .cap b { color: var(--orb); }
+  .key.on { border-color: var(--accent); background: var(--accent-soft); }
+</style>
+
+<main class="wrap">
+  <header>
+    <h1>Sessão Ataque — Guarda, Clique à Frente e Rotação 360°</h1>
+    <p class="sub">Mesmo corpo 3D validado da movimentação, agora ativando a <b>base de guarda</b> (pé da frente avançado, pé de trás apoiado) com <b>Escudo (Mão Esq)</b>, <b>Espada (Mão Dir)</b> e <b>Os Dois Juntos</b> sem colisão entre os itens.</p>
+  </header>
+
+  <nav class="tabs" role="tablist" id="tabs">
+    <button type="button" role="tab" data-tab="guarda" aria-selected="true">1 · Guarda Parado</button>
+    <button type="button" role="tab" data-tab="frente" aria-selected="false">2 · Clique à Frente</button>
+    <button type="button" role="tab" data-tab="circular" aria-selected="false">3 · Mouse Circular 360°</button>
+    <button type="button" role="tab" data-tab="live" aria-selected="false">4 · Testar Mouse (Ao Vivo)</button>
+  </nav>
+
+  <div class="row">
+    <div class="seg" role="group" aria-label="Equipamento ativo" id="equips">
+      <button type="button" data-equip="escudo" aria-pressed="false">Escudo (Esq)</button>
+      <button type="button" data-equip="espada" aria-pressed="false">Espada (Dir)</button>
+      <button type="button" data-equip="ambos" aria-pressed="true">Escudo + Espada</button>
+    </div>
+    <div class="seg" role="group" aria-label="Parte do boneco" id="views">
+      <button type="button" data-view="pernas" aria-pressed="false">Pernas</button>
+      <button type="button" data-view="tronco" aria-pressed="false">Tronco</button>
+      <button type="button" data-view="juntos" aria-pressed="true">Juntos</button>
+    </div>
+    <div class="seg" role="group" aria-label="Velocidade" id="speeds">
+      <button type="button" data-speed="0.25" aria-pressed="false">¼×</button>
+      <button type="button" data-speed="0.5" aria-pressed="false">½×</button>
+      <button type="button" data-speed="1" aria-pressed="true">1×</button>
+    </div>
+    <button type="button" class="tog" id="depthBtn" aria-pressed="true">Profundidade 3D</button>
+    <button type="button" class="tog" id="hipBtn" aria-pressed="true">Quadril</button>
+  </div>
+
+  <div class="compass" id="compass" aria-label="Direção da guarda"></div>
+
+  <div class="row" id="liveBar" hidden>
+    <button type="button" class="tog" id="holdLBtn" aria-pressed="false">Travar Mão Esq (Escudo)</button>
+    <button type="button" class="tog" id="holdRBtn" aria-pressed="false">Travar Mão Dir (Espada)</button>
+    <span class="num">Mova o mouse sobre o palco e segure Clique Esq, Clique Dir ou os dois juntos!</span>
+  </div>
+
+  <div class="stage-wrap">
+    <svg class="stage" id="stage" viewBox="-215 -168 430 278" role="img" aria-label="Boneco de palito em posição de guarda com espada e escudo">
+      <g id="ground"></g>
+      <g id="fig"></g>
+      <g id="cursorLayer"></g>
+    </svg>
+    <div class="hud-left">
+      <span class="pill" id="leftHandHud">Mão Esq [Esq]: Escudo</span>
+      <span class="pill" id="rightHandHud">Mão Dir [Dir]: Espada</span>
+      <span class="pill" id="angHud">D → · 90°</span>
+    </div>
+    <span class="badge" id="phaseBadge">Base de Guarda</span>
+  </div>
+
+  <p class="note" id="note"></p>
+
+  <div class="row" id="timelineRow">
+    <button type="button" class="play" id="play">Pausar</button>
+    <label class="scrub">
+      <span class="num" id="fr">Frame 0 / 90</span>
+      <input type="range" id="scrub" min="0" max="89" step="1" value="0" aria-label="Frame da animação">
+    </label>
+  </div>
+
+  <section id="stripSection">
+    <h2 id="stripTitle">Desenhos-chave</h2>
+    <p class="sub" style="margin-bottom:10px" id="stripSub">Toque em qualquer pose para inspecionar quadro a quadro (atalhos ← / → e Espaço).</p>
+    <div class="strip" id="strip"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+
+  // EXATAMENTE os mesmos parâmetros de corpo e câmera 3D validados na movimentação!
+  const C = {
+    L1: 53, L2: 51, FOOT: 14,
+    TORSO: 64, HX: 21, HY: 20, UA: 40, FA: 32,
+    HIP_W: 14, SH_W: 21,
+    CAM_D: 430, CAM_PITCH: 26 * DEG, Y_FOCUS: 68,
+    H_IDLE: 98.0, H_GUARD: 86.5
+  };
+
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  const vAdd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const vSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const vMul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const vDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const vCross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const vLen = a => Math.hypot(a[0], a[1], a[2]);
+  const vNorm = a => { const l = vLen(a); return l > 1e-6 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0]; };
+  const vLerp = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+
+  // IK 3D genérica de 2 ossos (pernas e braços!)
+  function ik2(root, target, l1, l2, poleHint) {
+    const diff = vSub(target, root);
+    const d = vLen(diff) || 1;
+    const dc = clamp(d, Math.abs(l1 - l2) + 0.5, l1 + l2 - 0.05);
+    const u = vMul(diff, 1 / d);
+    const a = (l1 * l1 - l2 * l2 + dc * dc) / (2 * dc);
+    const hg = Math.sqrt(Math.max(l1 * l1 - a * a, 0));
+
+    let p = vSub(poleHint, vMul(u, vDot(poleHint, u)));
+    const pl = vLen(p);
+    if (pl < 1e-4) {
+      p = vCross(u, [0, 1, 0]);
+      p = vLen(p) < 1e-4 ? [1, 0, 0] : vNorm(p);
+    } else {
+      p = vMul(p, 1 / pl);
+    }
+    return {
+      mid: vAdd(root, vAdd(vMul(u, a), vMul(p, hg))),
+      end: vAdd(root, vMul(u, dc))
+    };
+  }
+
+  function toeFlat(ankle, yaw, side) {
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const toeOut = side * 4.2 * Math.abs(cy);
+    return [ankle[0] + C.FOOT * sy + toeOut * cy, Math.max(0, ankle[1]), ankle[2] + C.FOOT * cy - toeOut * sy];
+  }
+
+  // Modelo unificado de Guarda e Ataque Estático (Parado com base ativa!)
+  // aimYaw: ângulo do mouse no plano XZ; aimElev: altura relativa [-0.5..+0.6]
+  // shieldOn / swordOn: ativação independente das mãos (Clique Esq = Escudo, Clique Dir = Espada)
+  // activeAmt: 0 = Idle relaxado -> 1 = Base de Guarda ativada
+  // thrustAmt: 0 = Guarda pronta -> 1 = Mão e ponta da espada projetadas à frente!
+  function combatPose({ aimYaw, aimElev = 0, shieldOn, swordOn, activeAmt = 1, thrustAmt = 0, breathU = 0, footStep = 0 }) {
+    const breath = 0.5 - 0.5 * Math.cos(breathU * TAU);
+    const bothOn = shieldOn && swordOn;
+
+    // Ângulo natural da base de combate (um pé à frente e outro atrás!)
+    let stanceOff = 0, shTwist = 0;
+    if (swordOn && !shieldOn) {
+      stanceOff = (-14 - 12 * thrustAmt) * DEG * activeAmt;
+      shTwist   = (-10 - 18 * thrustAmt) * DEG * activeAmt;
+    } else if (shieldOn && !swordOn) {
+      stanceOff = (22 + 6 * thrustAmt) * DEG * activeAmt;
+      shTwist   = (16 + 8 * thrustAmt) * DEG * activeAmt;
+    } else if (bothOn) {
+      stanceOff = (14 - 10 * thrustAmt) * DEG * activeAmt;
+      shTwist   = (8  - 14 * thrustAmt) * DEG * activeAmt;
+    }
+
+    const bodyYaw = aimYaw + stanceOff;
+    const sy = Math.sin(bodyYaw), cy = Math.cos(bodyYaw);
+    const asy = Math.sin(aimYaw), acy = Math.cos(aimYaw);
+
+    const aimF = [asy, 0, acy];
+    const aimR = [acy, 0, -asy];
+    const bodyR = [cy, 0, -sy];
+
+    const H = lerp(C.H_IDLE, C.H_GUARD, activeAmt) - 4.5 * thrustAmt + 1.4 * breath;
+    const lunge = 11.0 * thrustAmt * activeAmt;
+    const hipC = [aimF[0] * lunge, H, aimF[2] * lunge];
+
+    // Pés da guarda: pé esquerdo à frente (+29), pé direito atrás (-27), com micro passo suave no giro 360°
+    const liftL = footStep ? Math.max(0, Math.sin(footStep * TAU)) * 5.0 : 0;
+    const liftR = footStep ? Math.max(0, -Math.sin(footStep * TAU)) * 5.0 : 0;
+    const aimPt = (lat, up, fwd) => [aimR[0] * lat + aimF[0] * fwd, up, aimR[2] * lat + aimF[2] * fwd];
+
+    const footRTgt = aimPt(lerp(15, 18, activeAmt), liftR, lerp(-5, -27, activeAmt));
+    const footLTgt = aimPt(lerp(-15, -17, activeAmt), liftL, lerp(6, 29, activeAmt));
+
+    const hipR = vAdd(hipC, vMul(bodyR,  C.HIP_W));
+    const hipL = vAdd(hipC, vMul(bodyR, -C.HIP_W));
+
+    const poleR = vNorm(vAdd(aimF, vMul(aimR,  0.32)));
+    const poleL = vNorm(vAdd(aimF, vMul(aimR, -0.28)));
+
+    const legR = ik2(hipR, footRTgt, C.L1, C.L2, poleR);
+    const legL = ik2(hipL, footLTgt, C.L1, C.L2, poleL);
+
+    const legs = [
+      { hip: hipR, knee: legR.mid, ankle: legR.end, toe: toeFlat(legR.end, aimYaw + 15 * DEG * activeAmt,  1) },
+      { hip: hipL, knee: legL.mid, ankle: legL.end, toe: toeFlat(legL.end, aimYaw -  6 * DEG * activeAmt, -1) }
+    ];
+
+    // Tronco firme em postura de combate (avança no clique à frente!)
+    const frontW = sm(0.08, -0.78, acy);
+    const baseLean = lerp(3, 14 - 4 * frontW, activeAmt) + (9 - 3 * frontW) * thrustAmt - 1.5 * breath;
+    const leanRad = baseLean * DEG;
+
+    const neck = vAdd(hipC, vAdd(vMul(aimF, Math.sin(leanRad) * C.TORSO), [0, Math.cos(leanRad) * C.TORSO, 0]));
+    const shC  = vAdd(hipC, vAdd(vMul(aimF, Math.sin(leanRad) * C.TORSO * 0.92), [0, Math.cos(leanRad) * C.TORSO * 0.92 + 1.6 * breath, 0]));
+
+    const shYaw = aimYaw + shTwist;
+    const shRDir = [Math.cos(shYaw), 0, -Math.sin(shYaw)];
+    const shR = vAdd(shC, vMul(shRDir,  C.SH_W));
+    const shL = vAdd(shC, vMul(shRDir, -C.SH_W));
+
+    const headLean = baseLean * 0.65 * DEG;
+    const head = vAdd(neck, vAdd(vMul(aimF, Math.sin(headLean) * 20), [0, Math.cos(headLean) * 20 - 1.0 * activeAmt + aimElev * 4, 0]));
+
+    // Alvos das mãos com separação tática 3D (NUNCA grudam uma em cima da outra!)
+    const elevY = aimElev * 32;
+    const idleR = vAdd(shR, vAdd(vMul(aimR,  6), vAdd(vMul(aimF, 5), [0, -56, 0])));
+    const idleL = vAdd(shL, vAdd(vMul(aimR, -6), vAdd(vMul(aimF, 5), [0, -56, 0])));
+
+    let tgtR;
+    if (swordOn) {
+      const gR = bothOn
+        ? vAdd(shC, vAdd(vMul(aimR, 26), vAdd(vMul(aimF, 36), [0, -14 + 2.0 * breath + elevY * 0.7, 0])))
+        : vAdd(shC, vAdd(vMul(aimR, 22), vAdd(vMul(aimF, 40), [0, -16 + 2.0 * breath + elevY * 0.7, 0])));
+      const tR = bothOn
+        ? vAdd(shC, vAdd(vMul(aimR, 18), vAdd(vMul(aimF, 68), [0, -4 + elevY, 0])))
+        : vAdd(shC, vAdd(vMul(aimR, 12), vAdd(vMul(aimF, 70), [0, -4 + elevY, 0])));
+      tgtR = vLerp(idleR, vLerp(gR, tR, thrustAmt), activeAmt);
+    } else {
+      const lowR = vAdd(shC, vAdd(vMul(aimR, 28), vAdd(vMul(aimF, -12), [0, -44 + 1.5 * breath, 0])));
+      tgtR = vLerp(idleR, lowR, activeAmt);
+    }
+
+    let tgtL;
+    if (shieldOn) {
+      const gL = bothOn
+        ? vAdd(shC, vAdd(vMul(aimR, -16), vAdd(vMul(aimF, 42), [0, -8 + 1.8 * breath + elevY * 0.65, 0])))
+        : vAdd(shC, vAdd(vMul(aimR, -10), vAdd(vMul(aimF, 46), [0, -8 + 1.8 * breath + elevY * 0.75, 0])));
+      const tL = bothOn
+        ? vAdd(shC, vAdd(vMul(aimR, -20), vAdd(vMul(aimF, 50), [0, -4 + elevY * 0.75, 0])))
+        : vAdd(shC, vAdd(vMul(aimR, -6),  vAdd(vMul(aimF, 62), [0, -3 + elevY * 0.85, 0])));
+      tgtL = vLerp(idleL, vLerp(gL, tL, thrustAmt), activeAmt);
+    } else {
+      const lowL = vAdd(shC, vAdd(vMul(aimR, -28), vAdd(vMul(aimF, -8), [0, -42 + 1.5 * breath, 0])));
+      tgtL = vLerp(idleL, lowL, activeAmt);
+    }
+
+    const elPoleR = vNorm(vAdd(vMul(aimR,  0.55), vAdd(vMul(aimF, -0.35), [0, -0.75, 0])));
+    const elPoleL = vNorm(vAdd(vMul(aimR, -0.60), vAdd(vMul(aimF, -0.25), [0, -0.75, 0])));
+
+    const armR = ik2(shR, tgtR, C.UA, C.FA, elPoleR);
+    const armL = ik2(shL, tgtL, C.UA, C.FA, elPoleL);
+
+    const arms = [
+      { sh: shR, el: armR.mid, hand: armR.end },
+      { sh: shL, el: armL.mid, hand: armL.end }
+    ];
+
+    // Orientação 3D da Espada (ponta alinha direto com o mouse no avanço!)
+    let swDir;
+    const swRest = vNorm(vAdd(vMul(aimF, 0.15), [0, -0.98, 0]));
+    if (swordOn) {
+      const swUp = lerp(0.55, 0.08, thrustAmt) + aimElev * 0.75;
+      const swIn = lerp(-0.18, -0.05, thrustAmt);
+      const swAim = vNorm(vAdd(aimF, vAdd([0, swUp, 0], vMul(aimR, swIn))));
+      swDir = vNorm(vLerp(swRest, swAim, activeAmt));
+    } else {
+      swDir = vNorm(vLerp(swRest, vNorm(vAdd(vMul(aimF, -0.15), vAdd(vMul(aimR, 0.15), [0, -0.96, 0]))), activeAmt));
+    }
+
+    // Orientação 3D do Escudo (face frontal voltada para o mouse quando erguido!)
+    const shRest = vNorm(vAdd(vMul(aimR, -0.85), vMul(aimF, 0.35)));
+    let shNorm = shRest;
+    if (shieldOn) {
+      const shAim = vNorm(vAdd(aimF, vAdd(vMul(aimR, -0.22 * (1 - thrustAmt)), [0, aimElev * 0.35, 0])));
+      shNorm = vNorm(vLerp(shRest, shAim, activeAmt));
+    }
+
+    return {
+      hipC, H, neck, head, legs, arms,
+      sword: { hand: armR.end, dir: swDir, active: swordOn && activeAmt > 0.25 },
+      shield: { hand: armL.end, norm: shNorm, active: shieldOn && activeAmt > 0.25 }
+    };
+  }
+
+  const CP = Math.cos(C.CAM_PITCH), SP = Math.sin(C.CAM_PITCH);
+  function proj(pt) {
+    const [x, y, z] = pt;
+    const yc = (y - C.Y_FOCUS) * CP + z * SP;
+    const zc = z * CP - (y - C.Y_FOCUS) * SP;
+    const depth = C.CAM_D + zc;
+    const sc = C.CAM_D / Math.max(depth, 80);
+    return [x * sc, -yc * sc, sc, depth];
+  }
+
+  const f1 = n => n.toFixed(1);
+  function depthStroke(depth, depth3D) {
+    if (!depth3D) return 'var(--ink)';
+    const pctFar = Math.round(clamp((depth - 385) / 115, 0, 1) * 100);
+    return `color-mix(in srgb, var(--ink-far) ${pctFar}%, var(--ink))`;
+  }
+
+  const HEATER_2D = [[-12, 13], [0, 15], [12, 13], [11, -1], [6, -11], [0, -16], [-6, -11], [-11, -1]];
+
+  function groundRingSVG(aimYaw, showOrbit) {
+    let o = '';
+    // Anel sutil de base de guarda no chão
+    let pts = [];
+    for (let i = 0; i <= 40; i++) {
+      const a = (i / 40) * TAU;
+      const pr = proj([64 * Math.cos(a), 0, 64 * Math.sin(a)]);
+      pts.push(`${f1(pr[0])},${f1(pr[1])}`);
+    }
+    o += `<polyline class="gr" opacity="0.5" points="${pts.join(' ')}"/>`;
+
+    if (showOrbit) {
+      let opt = [];
+      for (let i = 0; i <= 48; i++) {
+        const a = (i / 48) * TAU;
+        const pr = proj([118 * Math.sin(a), 0, 118 * Math.cos(a)]);
+        opt.push(`${f1(pr[0])},${f1(pr[1])}`);
+      }
+      o += `<polyline class="gr" opacity="0.4" stroke-dasharray="4 4" points="${opt.join(' ')}"/>`;
+    }
+
+    // Seta suave de direção da mira no chão
+    const sy = Math.sin(aimYaw), cy = Math.cos(aimYaw);
+    const a1 = proj([sy * 48, 0, cy * 48]), a2 = proj([sy * 82, 0, cy * 82]);
+    o += `<line class="gr" opacity="0.55" x1="${f1(a1[0])}" y1="${f1(a1[1])}" x2="${f1(a2[0])}" y2="${f1(a2[1])}"/>`;
+    return o;
+  }
+
+  function renderPoseSVG(p, view, depth3D, showHip) {
+    let o = '';
+    if (depth3D && view !== 'tronco') {
+      const shP = proj([p.hipC[0], 0, p.hipC[2]]);
+      o += `<ellipse class="sh" cx="${f1(shP[0])}" cy="${f1(shP[1])}" rx="${f1(38 * shP[2])}" ry="${f1(10 * shP[2])}" opacity="0.82"/>`;
+    }
+
+    const items = [];
+    const hipP = proj(p.hipC), neckP = proj(p.neck);
+
+    if (view !== 'pernas') {
+      const headP = proj(p.head);
+      items.push({ depth: headP[3], kind: 'head', data: headP });
+      items.push({
+        depth: (hipP[3] + neckP[3]) * 0.5,
+        kind: 'torso',
+        data: [hipP, neckP, proj(p.arms[0].sh), proj(p.arms[1].sh), proj(p.legs[0].hip), proj(p.legs[1].hip)]
+      });
+      for (const A of p.arms) {
+        const ps = proj(A.sh), pe = proj(A.el), ph = proj(A.hand);
+        items.push({ depth: (ps[3] + pe[3]) * 0.5, kind: 'seg', data: [ps, pe] });
+        items.push({ depth: (pe[3] + ph[3]) * 0.5, kind: 'seg', data: [pe, ph] });
+      }
+
+      // Espada 3D (empunhadura marrom + guarda metálica + lâmina prateada com vinco central)
+      const sw = p.sword;
+      let cgAxis = vCross(sw.dir, [0, 1, 0]);
+      cgAxis = vLen(cgAxis) < 0.1 ? [1, 0, 0] : vNorm(cgAxis);
+      const pommel = vAdd(sw.hand, vMul(sw.dir, -12));
+      const guardC = vAdd(sw.hand, vMul(sw.dir, 6));
+      const guardL = vAdd(guardC, vMul(cgAxis, -9));
+      const guardR = vAdd(guardC, vMul(cgAxis,  9));
+      const tip    = vAdd(guardC, vMul(sw.dir, 45));
+      const bladeL = vAdd(guardC, vMul(cgAxis, -3.6));
+      const bladeR = vAdd(guardC, vMul(cgAxis,  3.6));
+      const midSw  = vAdd(guardC, vMul(sw.dir, 20));
+      items.push({
+        depth: proj(midSw)[3] - 2.0,
+        kind: 'sword',
+        data: [proj(pommel), proj(guardC), proj(guardL), proj(guardR), proj(bladeL), proj(bladeR), proj(tip), sw.active]
+      });
+
+      // Escudo 3D (madeira quente + borda metálica + umbo central, como no print do jogo!)
+      const shd = p.shield;
+      const shCenter = vAdd(shd.hand, vMul(shd.norm, 5));
+      let tSh = vCross([0, 1, 0], shd.norm);
+      tSh = vLen(tSh) < 0.1 ? [1, 0, 0] : vNorm(tSh);
+      const uSh = vNorm(vCross(shd.norm, tSh));
+      const poly = HEATER_2D.map(([ux, uy]) => proj(vAdd(shCenter, vAdd(vMul(tSh, ux), vMul(uSh, uy)))));
+      const boss = proj(vAdd(shCenter, vMul(shd.norm, 2)));
+      items.push({
+        depth: proj(shCenter)[3] - 3.0,
+        kind: 'shield',
+        data: [poly, boss, shd.active]
+      });
+    }
+
+    if (view !== 'tronco') {
+      if (view === 'pernas') {
+        items.push({ depth: hipP[3], kind: 'pelvis', data: [proj(p.legs[0].hip), proj(p.legs[1].hip)] });
+      }
+      for (const L of p.legs) {
+        const ph = proj(L.hip), pk = proj(L.knee), pa = proj(L.ankle), pt = proj(L.toe);
+        items.push({ depth: (ph[3] + pk[3]) * 0.5, kind: 'seg', data: [ph, pk] });
+        items.push({ depth: (pk[3] + pa[3]) * 0.5, kind: 'shin', data: [pk, pa, pt] });
+      }
+    }
+
+    items.sort((a, b) => b.depth - a.depth);
+
+    for (const it of items) {
+      const col = depthStroke(it.depth, depth3D);
+      if (it.kind === 'head') {
+        const [hx, hy, sc] = it.data;
+        o += `<ellipse cx="${f1(hx)}" cy="${f1(hy)}" rx="${f1(C.HX * sc)}" ry="${f1(C.HY * sc)}" fill="var(--bg)" stroke="var(--ink)" stroke-width="${f1(Math.max(2.2, 3.2 * sc))}"/>`;
+      } else if (it.kind === 'torso') {
+        const [hp2, np2, s0, s1, h0, h1] = it.data;
+        const scT = (hp2[2] + np2[2]) * 0.5;
+        o += `<line x1="${f1(h0[0])}" y1="${f1(h0[1])}" x2="${f1(h1[0])}" y2="${f1(h1[1])}" stroke="var(--ink)" stroke-width="${f1(2.8 * hp2[2])}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(hp2[0])}" y1="${f1(hp2[1])}" x2="${f1(np2[0])}" y2="${f1(np2[1])}" stroke="var(--ink)" stroke-width="${f1(3.6 * scT)}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(s0[0])}" y1="${f1(s0[1])}" x2="${f1(s1[0])}" y2="${f1(s1[1])}" stroke="var(--ink)" stroke-width="${f1(3.0 * np2[2])}" stroke-linecap="round"/>`;
+      } else if (it.kind === 'pelvis') {
+        const [h0, h1] = it.data;
+        o += `<line x1="${f1(h0[0])}" y1="${f1(h0[1])}" x2="${f1(h1[0])}" y2="${f1(h1[1])}" stroke="var(--ink)" stroke-width="${f1(2.8 * hipP[2])}" stroke-linecap="round"/>`;
+      } else if (it.kind === 'seg') {
+        const [a, b] = it.data;
+        o += `<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${col}" stroke-width="${f1(Math.max(2.1, 3.3 * (a[2] + b[2]) * 0.5))}" stroke-linecap="round"/>`;
+      } else if (it.kind === 'shin') {
+        const [pk, pa, pt] = it.data;
+        o += `<path d="M${f1(pk[0])} ${f1(pk[1])}L${f1(pa[0])} ${f1(pa[1])}L${f1(pt[0])} ${f1(pt[1])}" fill="none" stroke="${col}" stroke-width="${f1(Math.max(2.1, 3.3 * (pk[2] + pa[2]) * 0.5))}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      } else if (it.kind === 'sword') {
+        const [pm, gc, gl, gr, bl, br, tp, active] = it.data;
+        const op = active ? '1' : '0.82';
+        o += `<g opacity="${op}">`;
+        o += `<line x1="${f1(pm[0])}" y1="${f1(pm[1])}" x2="${f1(gc[0])}" y2="${f1(gc[1])}" stroke="#945b2f" stroke-width="${f1(3.6 * gc[2])}" stroke-linecap="round"/>`;
+        o += `<polygon points="${f1(bl[0])},${f1(bl[1])} ${f1(tp[0])},${f1(tp[1])} ${f1(br[0])},${f1(br[1])}" fill="#dfe5ee" stroke="#7d8796" stroke-width="1.2" stroke-linejoin="round"/>`;
+        o += `<line x1="${f1(gc[0])}" y1="${f1(gc[1])}" x2="${f1(tp[0])}" y2="${f1(tp[1])}" stroke="#ffffff" stroke-width="0.9" opacity="0.65"/>`;
+        o += `<line x1="${f1(gl[0])}" y1="${f1(gl[1])}" x2="${f1(gr[0])}" y2="${f1(gr[1])}" stroke="#aeb6c4" stroke-width="${f1(3.4 * gc[2])}" stroke-linecap="round"/>`;
+        o += `</g>`;
+      } else if (it.kind === 'shield') {
+        const [poly, bp, active] = it.data;
+        const pts = poly.map(q => `${f1(q[0])},${f1(q[1])}`).join(' ');
+        const op = active ? '1' : '0.82';
+        o += `<g opacity="${op}">`;
+        o += `<polygon points="${pts}" fill="#8e582c" stroke="#b5bcc8" stroke-width="${f1(2.2 * bp[2])}" stroke-linejoin="round"/>`;
+        o += `<circle cx="${f1(bp[0])}" cy="${f1(bp[1])}" r="${f1(3.2 * bp[2])}" fill="#cfd6e2" stroke="#6f7785" stroke-width="0.9"/>`;
+        o += `</g>`;
+      }
+    }
+
+    if (showHip || view !== 'juntos') {
+      o += `<circle class="jn" cx="${f1(hipP[0])}" cy="${f1(hipP[1])}" r="${f1(4.4 * hipP[2])}"/>`;
+    }
+    return o;
+  }
+
+  function cursorSVG(pt3D, clicked) {
+    if (!pt3D) return '';
+    const cp = proj(pt3D);
+    const x = cp[0], y = cp[1];
+    let o = '';
+    if (clicked) {
+      o += `<circle cx="${f1(x)}" cy="${f1(y)}" r="12" fill="none" stroke="var(--atk)" stroke-width="1.8" opacity="0.55"/>`;
+    }
+    o += `<circle cx="${f1(x)}" cy="${f1(y)}" r="5" fill="${clicked ? 'var(--atk)' : 'var(--orb)'}" opacity="0.85"/>`;
+    o += `<path d="M${f1(x)} ${f1(y)} L${f1(x + 11)} ${f1(y + 11)} L${f1(x + 5)} ${f1(y + 12)} L${f1(x + 2)} ${f1(y + 17)} Z" fill="var(--ink)" stroke="var(--bg)" stroke-width="1"/>`;
+    return o;
+  }
+
+  const COMPASS_8 = [
+    { key: 'W',  deg: 0,   label: 'W ↑' },
+    { key: 'WD', deg: 45,  label: 'WD ↗' },
+    { key: 'D',  deg: 90,  label: 'D →' },
+    { key: 'SD', deg: 135, label: 'SD ↘' },
+    { key: 'S',  deg: 180, label: 'S ↓' },
+    { key: 'SA', deg: 225, label: 'SA ↙' },
+    { key: 'A',  deg: 270, label: 'A ←' },
+    { key: 'WA', deg: 315, label: 'WA ↖' }
+  ];
+
+  const TAB_CFG = {
+    guarda:   { frames: 90,  dur: 1.5, keyStep: 11, label: 'Guarda Parado (Idle → Base de Guarda)' },
+    frente:   { frames: 90,  dur: 1.5, keyStep: 11, label: 'Clique à Frente (Estocada / Projeção)' },
+    circular: { frames: 180, dur: 3.0, keyStep: 22, label: 'Mouse Circular 360° (Rotação em Guarda)' },
+    live:     { frames: 1,   dur: 1.0, keyStep: 1,  label: 'Teste Interativo com Mouse Real' }
+  };
+
+  function evalTab(tab, tNorm, baseYaw, equip) {
+    const shieldOn = equip === 'escudo' || equip === 'ambos';
+    const swordOn  = equip === 'espada' || equip === 'ambos';
+
+    if (tab === 'guarda') {
+      // 0.00 -> 0.28: ativa a base de guarda (Idle -> Guarda); 0.28 -> 1.00: guarda alerta respirando
+      const activeAmt = sm(0.0, 0.28, tNorm);
+      const breathU = tNorm * 1.5;
+      const p = combatPose({ aimYaw: baseYaw, shieldOn, swordOn, activeAmt, thrustAmt: 0, breathU });
+      const badge = activeAmt < 0.95 ? { text: 'Ativando Base', cls: '' } : { text: 'Posição de Guarda', cls: 'ok' };
+      return { p, aimYaw: baseYaw, cursor: null, clicked: false, badge, showOrbit: false };
+    }
+
+    if (tab === 'frente') {
+      // 0.00 -> 0.16: alerta; 0.16 -> 0.34: clique à frente (avanço + espada à frente!); 0.34 -> 0.68: mantém; 0.68 -> 1.00: recolhe
+      const thrustAmt = sm(0.16, 0.32, tNorm) * (1 - sm(0.68, 0.94, tNorm));
+      const clicked = tNorm >= 0.16 && tNorm <= 0.68;
+      const p = combatPose({ aimYaw: baseYaw, shieldOn, swordOn, activeAmt: 1, thrustAmt, breathU: tNorm });
+      const sy = Math.sin(baseYaw), cy = Math.cos(baseYaw);
+      const curDist = lerp(92, 126, thrustAmt);
+      const cursor = [sy * curDist, 114, cy * curDist];
+      const badge = clicked
+        ? { text: 'Clique à Frente · Ataque', cls: 'atk' }
+        : { text: 'Base de Guarda', cls: 'ok' };
+      return { p, aimYaw: baseYaw, cursor, clicked, badge, showOrbit: false };
+    }
+
+    // circular: mouse orbita 360° contínuos ao redor do boneco!
+    const aimYaw = (baseYaw + tNorm * TAU) % TAU;
+    const p = combatPose({
+      aimYaw,
+      aimElev: 0.14 * Math.sin(tNorm * 2 * TAU),
+      shieldOn,
+      swordOn,
+      activeAmt: 1,
+      thrustAmt: 0.52,
+      breathU: tNorm * 2,
+      footStep: tNorm * 4
+    });
+    const sy = Math.sin(aimYaw), cy = Math.cos(aimYaw);
+    const cursor = [sy * 118, 114 + 14 * Math.sin(tNorm * 2 * TAU), cy * 118];
+    const badge = { text: 'Mouse Circular · 360°', cls: 'orb' };
+    return { p, aimYaw, cursor, clicked: true, badge, showOrbit: true };
+  }
+
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), ground = $('ground'), fig = $('fig'), cursorLayer = $('cursorLayer'),
+        strip = $('strip'), scrub = $('scrub'), fr = $('fr'), playBtn = $('play'), note = $('note'),
+        compassEl = $('compass'), liveBar = $('liveBar'), timelineRow = $('timelineRow'), stripSection = $('stripSection'),
+        depthBtn = $('depthBtn'), hipBtn = $('hipBtn'), holdLBtn = $('holdLBtn'), holdRBtn = $('holdRBtn'),
+        leftHandHud = $('leftHandHud'), rightHandHud = $('rightHandHud'), angHud = $('angHud'), phaseBadge = $('phaseBadge');
+
+  let tab = 'guarda', equip = 'ambos', view = 'juntos', speed = 1;
+  let depth3D = true, showHip = true;
+  let curDir = COMPASS_8[2]; // D → 90°
+  let T = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lastFrame = -1, lastKey = -1;
+
+  // Estado interativo da Aba 4 (Testar Mouse)
+  let liveTargetYaw = 90 * DEG, liveCurYaw = 90 * DEG;
+  let liveTargetElev = 0, liveCurElev = 0;
+  let liveBtnL = false, liveBtnR = false, holdL = false, holdR = false;
+  let liveActive = 0, liveThrust = 0, liveTime = 0;
+  let liveCursorPt = [110, 112, 0];
+
+  const NOTES = {
+    guarda: 'Aba 1: O boneco sai do Idle relaxado, avança o pé da frente, apoia o pé de trás e ergue Escudo, Espada ou os dois juntos em base de guarda.',
+    frente: 'Aba 2: O cursor virtual clica à frente — o quadril avança o peso para o pé dianteiro e a mão projeta a ponta da espada (e/ou escudo) direto na mira.',
+    circular: 'Aba 3: O cursor orbita 360° ao redor do personagem — os braços, espada e escudo rotacionam 360° continuamente obedecendo a posição de guarda.',
+    live: 'Aba 4 (Ao Vivo): Mova o mouse sobre o palco e segure Clique Esquerdo (Escudo), Clique Direito (Espada) ou os dois juntos para sentir a resposta real!'
+  };
+
+  function buildCompass() {
+    compassEl.innerHTML = '';
+    for (const c of COMPASS_8) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.key = c.key;
+      b.textContent = `${c.label} · ${c.deg}°`;
+      b.classList.toggle('active', c.key === curDir.key);
+      b.addEventListener('click', () => {
+        curDir = c;
+        compassEl.querySelectorAll('button').forEach(x => x.classList.toggle('active', x.dataset.key === c.key));
+        buildStrip(); draw();
+      });
+      compassEl.appendChild(b);
+    }
+  }
+
+  function buildStrip() {
+    if (tab === 'live') return;
+    strip.innerHTML = '';
+    const cfg = TAB_CFG[tab];
+    const count = 8;
+    for (let k = 0; k < count; k++) {
+      const tn = k / count;
+      const frame = Math.round(tn * cfg.frames);
+      const ev = evalTab(tab, tn, curDir.deg * DEG, equip);
+      const deg = Math.round((((ev.aimYaw / DEG) % 360) + 360) % 360) % 360;
+      const cIdx = Math.round(deg / 45) % 8;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'key' + (ev.badge.cls ? ' ' + ev.badge.cls : '');
+      const cap = tab === 'circular'
+        ? `<b>${COMPASS_8[cIdx].label}</b> · ${deg}° · f${frame}`
+        : `<b>#${k + 1}</b> · f${frame} · ${ev.badge.text.split(' · ')[0]}`;
+      b.innerHTML = `<svg viewBox="-146 -148 292 254" aria-hidden="true">${groundRingSVG(ev.aimYaw, ev.showOrbit)}${renderPoseSVG(ev.p, view, depth3D, showHip)}${cursorSVG(ev.cursor, ev.clicked)}</svg><span class="cap">${cap}</span>`;
+      b.addEventListener('click', () => { playing = false; syncPlay(); T = tn; draw(); });
+      strip.appendChild(b);
+    }
+    lastKey = -1;
+  }
+
+  function syncTabUI() {
+    const isLive = tab === 'live';
+    stage.classList.toggle('live', isLive);
+    liveBar.hidden = !isLive;
+    timelineRow.hidden = isLive;
+    stripSection.hidden = isLive;
+    compassEl.hidden = isLive || tab === 'circular';
+    const cfg = TAB_CFG[tab];
+    scrub.max = String(cfg.frames - 1);
+    note.textContent = NOTES[tab];
+    lastFrame = -1; lastKey = -1;
+    buildStrip();
+    draw();
+  }
+
+  function updateHudHands(shOn, swOn, aimYaw) {
+    leftHandHud.textContent = `Mão Esq [Esq]: Escudo · ${shOn ? 'Ativo' : 'Livre'}`;
+    rightHandHud.textContent = `Mão Dir [Dir]: Espada · ${swOn ? 'Ativa' : 'Livre'}`;
+    leftHandHud.classList.toggle('on', shOn);
+    rightHandHud.classList.toggle('on', swOn);
+    const deg = Math.round((((aimYaw / DEG) % 360) + 360) % 360) % 360;
+    const comp = COMPASS_8[Math.round(deg / 45) % 8];
+    angHud.textContent = `${comp.label} · ${deg}°`;
+  }
+
+  function draw() {
+    if (tab === 'live') {
+      const shOn = liveBtnL || holdL;
+      const swOn = liveBtnR || holdR;
+      const p = combatPose({
+        aimYaw: liveCurYaw,
+        aimElev: liveCurElev,
+        shieldOn: shOn,
+        swordOn: swOn,
+        activeAmt: liveActive,
+        thrustAmt: liveThrust,
+        breathU: liveTime * 0.7
+      });
+      ground.innerHTML = groundRingSVG(liveCurYaw, true);
+      fig.innerHTML = renderPoseSVG(p, view, depth3D, showHip);
+      cursorLayer.innerHTML = cursorSVG(liveCursorPt, shOn || swOn);
+      updateHudHands(shOn, swOn, liveCurYaw);
+      const txt = shOn && swOn ? 'Guarda Dupla (Esq+Dir)' : (swOn ? 'Estocada / Espada' : (shOn ? 'Bloqueio / Escudo' : 'Idle · Mova & Clique'));
+      phaseBadge.textContent = txt;
+      phaseBadge.className = 'badge' + (shOn && swOn ? ' orb' : (swOn ? ' atk' : (shOn ? ' ok' : '')));
+      return;
+    }
+
+    const cfg = TAB_CFG[tab];
+    const tn = ((T % 1) + 1) % 1;
+    const ev = evalTab(tab, tn, curDir.deg * DEG, equip);
+
+    ground.innerHTML = groundRingSVG(ev.aimYaw, ev.showOrbit);
+    fig.innerHTML = renderPoseSVG(ev.p, view, depth3D, showHip);
+    cursorLayer.innerHTML = cursorSVG(ev.cursor, ev.clicked);
+
+    const shOn = (equip === 'escudo' || equip === 'ambos') && (tab !== 'guarda' || tn > 0.1);
+    const swOn = (equip === 'espada' || equip === 'ambos') && (tab !== 'guarda' || tn > 0.1);
+    updateHudHands(shOn, swOn, ev.aimYaw);
+
+    phaseBadge.textContent = ev.badge.text;
+    phaseBadge.className = 'badge' + (ev.badge.cls ? ' ' + ev.badge.cls : '');
+
+    const frame = Math.min(cfg.frames - 1, Math.floor(tn * cfg.frames + 1e-6));
+    if (frame !== lastFrame) {
+      lastFrame = frame;
+      scrub.value = frame;
+      fr.textContent = `Frame ${frame} / ${cfg.frames}`;
+      const k = Math.min(7, Math.floor(tn * 8));
+      if (k !== lastKey) {
+        if (strip.children[lastKey]) strip.children[lastKey].classList.remove('on');
+        if (strip.children[k]) strip.children[k].classList.add('on');
+        lastKey = k;
+      }
+    }
+  }
+
+  function syncPlay() { playBtn.textContent = playing ? 'Pausar' : 'Reproduzir'; }
+  function setPressed(group, attr, val) {
+    group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
+  }
+
+  $('tabs').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    tab = b.dataset.tab;
+    $('tabs').querySelectorAll('button').forEach(x => x.setAttribute('aria-selected', String(x.dataset.tab === tab)));
+    T = 0; syncTabUI();
+  });
+  $('equips').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    equip = b.dataset.equip; setPressed($('equips'), 'equip', equip);
+    if (tab === 'live') {
+      holdL = equip === 'escudo' || equip === 'ambos';
+      holdR = equip === 'espada' || equip === 'ambos';
+      holdLBtn.setAttribute('aria-pressed', String(holdL));
+      holdRBtn.setAttribute('aria-pressed', String(holdR));
+    }
+    buildStrip(); draw();
+  });
+  $('views').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    view = b.dataset.view; setPressed($('views'), 'view', view);
+    buildStrip(); draw();
+  });
+  $('speeds').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    speed = parseFloat(b.dataset.speed); setPressed($('speeds'), 'speed', b.dataset.speed);
+  });
+  depthBtn.addEventListener('click', () => {
+    depth3D = !depth3D; depthBtn.setAttribute('aria-pressed', String(depth3D));
+    buildStrip(); draw();
+  });
+  hipBtn.addEventListener('click', () => {
+    showHip = !showHip; hipBtn.setAttribute('aria-pressed', String(showHip));
+    buildStrip(); draw();
+  });
+  holdLBtn.addEventListener('click', () => { holdL = !holdL; holdLBtn.setAttribute('aria-pressed', String(holdL)); });
+  holdRBtn.addEventListener('click', () => { holdR = !holdR; holdRBtn.setAttribute('aria-pressed', String(holdR)); });
+  playBtn.addEventListener('click', () => { playing = !playing; syncPlay(); });
+  scrub.addEventListener('input', () => {
+    playing = false; syncPlay();
+    T = parseInt(scrub.value, 10) / TAB_CFG[tab].frames;
+    draw();
+  });
+
+  // Eventos de mouse ao vivo na Aba 4
+  function updateLiveMouse(e) {
+    const rect = stage.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 430 - 215;
+    const ny = ((e.clientY - rect.top) / rect.height) * 278 - 168;
+    // Converte ponto 2D do mouse no palco em direção 3D (x=nx, z=-ny/sin(26°))!
+    const zEst = -(ny + 44) / Math.max(0.35, SP);
+    liveTargetYaw = Math.atan2(nx, zEst);
+    liveTargetElev = clamp((-ny - 44) / 140, -0.45, 0.55);
+    const sy = Math.sin(liveTargetYaw), cy = Math.cos(liveTargetYaw);
+    liveCursorPt = [sy * 116, 110 + liveTargetElev * 36, cy * 116];
+  }
+  stage.addEventListener('pointermove', e => { if (tab === 'live') updateLiveMouse(e); });
+  stage.addEventListener('pointerdown', e => {
+    if (tab !== 'live') return;
+    e.preventDefault();
+    updateLiveMouse(e);
+    if (e.button === 0) liveBtnL = true;
+    if (e.button === 2) liveBtnR = true;
+  });
+  window.addEventListener('pointerup', e => {
+    if (e.button === 0) liveBtnL = false;
+    if (e.button === 2) liveBtnR = false;
+  });
+  stage.addEventListener('contextmenu', e => { if (tab === 'live') e.preventDefault(); });
+
+  window.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT' || tab === 'live') return;
+    const fMax = TAB_CFG[tab].frames;
+    if (e.code === 'Space') { e.preventDefault(); playing = !playing; syncPlay(); }
+    if (e.code === 'ArrowRight') { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame + 1) % fMax) / fMax; draw(); }
+    if (e.code === 'ArrowLeft')  { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame - 1 + fMax) % fMax) / fMax; draw(); }
+  });
+
+  function shortestAngleDiff(a, b) {
+    let d = ((b - a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+    return d;
+  }
+
+  let last = 0;
+  function tick(ts) {
+    const dt = Math.min((ts - last) / 1000, 0.05); last = ts;
+    if (tab === 'live') {
+      liveTime += dt;
+      const engaged = liveBtnL || liveBtnR || holdL || holdR;
+      liveCurYaw += shortestAngleDiff(liveCurYaw, liveTargetYaw) * Math.min(1, dt * 12);
+      liveCurElev += (liveTargetElev - liveCurElev) * Math.min(1, dt * 12);
+      liveActive += ((engaged ? 1 : 0.65) - liveActive) * Math.min(1, dt * 10);
+      liveThrust += ((engaged ? 0.85 : 0) - liveThrust) * Math.min(1, dt * 11);
+      draw();
+    } else if (playing) {
+      const cfg = TAB_CFG[tab];
+      T = (T + dt / (cfg.dur / speed)) % 1;
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  buildCompass();
+  syncPlay();
+  syncTabUI();
+  requestAnimationFrame(tick);
+})();
+</script>
+
+</body></html>

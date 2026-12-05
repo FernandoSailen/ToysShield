@@ -20,11 +20,18 @@
  * ============================================================================
  */
 
+import type {
+  EquippedItemKind,
+  Hand,
+  HandMotionMode,
+  HandSide,
+} from '../../core/entities/Hand.ts';
 import {
   clamp,
   DEG,
   lerp,
   positiveMod,
+  shortestAngleDelta,
   smoothstep,
   TAU,
 } from '../../core/math/MathUtils.ts';
@@ -97,6 +104,11 @@ export interface DustPuff {
   opacity: number;
 }
 
+export interface DualHandPoseOverride {
+  leftHand: Hand;
+  rightHand: Hand;
+}
+
 export type StickmanDrawItem =
   | {
       kind: 'polyline';
@@ -121,6 +133,17 @@ export type StickmanDrawItem =
       size: number;
       rotationDeg: number;
       opacity: number;
+    }
+  | {
+      kind: 'equippedItem';
+      side: HandSide;
+      item: EquippedItemKind;
+      handX: number;
+      handY: number;
+      angle: number;
+      scale: number;
+      motionMode: HandMotionMode;
+      activeBlend: number;
     };
 
 export interface RenderableStickmanPose {
@@ -380,6 +403,44 @@ interface ExtraZFrag {
   rotationDeg: number;
 }
 
+/**
+ * Cinemática Inversa (IK) 2D de 2 ossos para os braços controlados pelo mouse:
+ * calcula a posição natural do cotovelo entre ombro e mão respeitando os
+ * comprimentos exatos do braço (UA) e antebraço (FA).
+ */
+function solveArmIK2D(
+  shoulder: Vec2,
+  targetHand: Vec2,
+  upperLen: number,
+  foreLen: number,
+  bendPreference: 1 | -1,
+): { elbow: Vec2; hand: Vec2 } {
+  const dx = targetHand[0] - shoulder[0];
+  const dy = targetHand[1] - shoulder[1];
+  const rawDist = Math.hypot(dx, dy) || 1;
+  const maxDist = upperLen + foreLen - 0.1;
+  const minDist = Math.abs(upperLen - foreLen) + 1.0;
+  const d = clamp(rawDist, minDist, maxDist);
+
+  const ux = dx / rawDist;
+  const uy = dy / rawDist;
+  const a = (upperLen * upperLen - foreLen * foreLen + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(upperLen * upperLen - a * a, 0));
+
+  // Duas soluções possíveis de cotovelo; escolhemos a que dobra naturalmente para baixo/fora
+  const e1: Vec2 = [shoulder[0] + ux * a - uy * h, shoulder[1] + uy * a + ux * h];
+  const e2: Vec2 = [shoulder[0] + ux * a + uy * h, shoulder[1] + uy * a - ux * h];
+
+  // Prefere o cotovelo mais baixo (+y) e coerente com o lado do braço (bendPreference)
+  const score1 = e1[1] + e1[0] * 0.18 * bendPreference;
+  const score2 = e2[1] + e2[0] * 0.18 * bendPreference;
+
+  return {
+    elbow: score1 >= score2 ? e1 : e2,
+    hand: [shoulder[0] + ux * d, shoulder[1] + uy * d],
+  };
+}
+
 function projectSkeletonToPose(
   sk: Skeleton3D,
   shadowBaseRx: number,
@@ -390,6 +451,7 @@ function projectSkeletonToPose(
   streaks: GroundStreak[],
   dust: DustPuff[],
   frags3d: ExtraZFrag[],
+  handsOverride?: DualHandPoseOverride,
 ): RenderableStickmanPose {
   const shP = proj([sk.hipC[0], 0, sk.hipC[2]]);
   const lift = clamp((sk.H - shadowLiftMinH) / shadowLiftSpan, 0, 1);
@@ -467,12 +529,86 @@ function projectSkeletonToPose(
     },
   );
 
-  for (const A of sk.arms) {
+  // arms[0] = lado Direito (+1), arms[1] = lado Esquerdo (-1)
+  for (let armIdx = 0; armIdx < sk.arms.length; armIdx++) {
+    const A = sk.arms[armIdx];
     const ps = proj(A.sh);
-    const pe = proj(A.el);
-    const ph = proj(A.hand);
-    const d1 = (ps[3] + pe[3]) * 0.5;
-    const d2 = (pe[3] + ph[3]) * 0.5;
+    let pe: ProjPt = proj(A.el);
+    let ph: ProjPt = proj(A.hand);
+
+    const controlledHand =
+      handsOverride && (armIdx === 0 ? handsOverride.rightHand : handsOverride.leftHand);
+
+    let depthBoost = 0;
+    let itemAngle = Math.atan2(ph[1] - pe[1], ph[0] - pe[0]);
+
+    if (controlledHand) {
+      const blend = controlledHand.controlBlend;
+
+      if (blend > 0.005) {
+        const sc = ps[2];
+        const mouseHandX = ps[0] + controlledHand.currentX * sc;
+        const mouseHandY = ps[1] + controlledHand.currentY * sc;
+
+        // Blend suave entre a posição da animação de corrida/idle e o alvo do mouse
+        const blendedHand: Vec2 = [
+          lerp(ph[0], mouseHandX, blend),
+          lerp(ph[1], mouseHandY, blend),
+        ];
+
+        const bendSide: 1 | -1 = armIdx === 0 ? 1 : -1;
+        const solved = solveArmIK2D(
+          [ps[0], ps[1]],
+          blendedHand,
+          C.UA * sc,
+          C.FA * sc,
+          bendSide,
+        );
+
+        // Suaviza o cotovelo também para evitar salto no início do blend
+        pe = [
+          lerp(pe[0], solved.elbow[0], blend),
+          lerp(pe[1], solved.elbow[1], blend),
+          sc,
+          ps[3] - 12 * blend,
+        ];
+        ph = [solved.hand[0], solved.hand[1], sc, ps[3] - 24 * blend];
+        depthBoost = 28 * blend;
+
+        const naturalAngle = Math.atan2(ph[1] - pe[1], ph[0] - pe[0]);
+        itemAngle =
+          naturalAngle + shortestAngleDelta(naturalAngle, controlledHand.itemAngle) * blend;
+      }
+
+      // Registra rastro da ponta da espada em ataques ativos (Estocada / Corte / Giro)
+      if (controlledHand.equippedItem === 'SWORD' && controlledHand.controlBlend > 0.35) {
+        const swordLen = 58 * ph[2];
+        const tipX = ph[0] + Math.cos(itemAngle) * swordLen;
+        const tipY = ph[1] + Math.sin(itemAngle) * swordLen;
+        controlledHand.pushTrailTip(tipX, tipY);
+      }
+
+      // Item equipado (Espada, Escudo ou Poção) acompanha a mão no Z-sort real!
+      if (controlledHand.equippedItem !== 'EMPTY') {
+        zItems.push({
+          depth: ph[3] - depthBoost - 2,
+          item: {
+            kind: 'equippedItem',
+            side: controlledHand.side,
+            item: controlledHand.equippedItem,
+            handX: ph[0],
+            handY: ph[1],
+            angle: itemAngle,
+            scale: ph[2],
+            motionMode: controlledHand.motionMode,
+            activeBlend: controlledHand.controlBlend,
+          },
+        });
+      }
+    }
+
+    const d1 = (ps[3] + pe[3]) * 0.5 - depthBoost * 0.6;
+    const d2 = (pe[3] + ph[3]) * 0.5 - depthBoost;
     zItems.push(
       {
         depth: d1,
@@ -571,6 +707,7 @@ export function computeSprint360Pose(
   yaw: number,
   bankDeg: number,
   turnDir: 1 | -1,
+  handsOverride?: DualHandPoseOverride,
 ): RenderableStickmanPose {
   const u0 = positiveMod(uRaw, 1);
   const u1 = positiveMod(u0 + 0.5, 1);
@@ -729,6 +866,7 @@ export function computeSprint360Pose(
     [],
     dust,
     [],
+    handsOverride,
   );
 }
 
@@ -766,6 +904,7 @@ const SKID_FRAGS_3D: ReadonlyArray<
 export function computeSkid360Pose(
   tRaw: number,
   originYaw: number,
+  handsOverride?: DualHandPoseOverride,
 ): RenderableStickmanPose {
   const t = clamp(tRaw, T_SKID_START, T_ACCEL_END);
 
@@ -1143,6 +1282,7 @@ export function computeSkid360Pose(
     streaks,
     [],
     frags3d,
+    handsOverride,
   );
 }
 
@@ -1170,6 +1310,7 @@ export function computeStopAndIdlePose(
   stopTime: number,
   yaw: number,
   idleElapsed: number,
+  handsOverride?: DualHandPoseOverride,
 ): RenderableStickmanPose {
   const cy = Math.cos(yaw);
   const sy = Math.sin(yaw);
@@ -1487,5 +1628,6 @@ export function computeStopAndIdlePose(
     streaks,
     [],
     frags3d,
+    handsOverride,
   );
 }

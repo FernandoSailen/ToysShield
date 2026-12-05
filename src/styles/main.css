@@ -406,3 +406,97 @@ body {
   pointer-events: auto;
   padding: 20px;
 }
+
+/* ==================== HUD INFERIOR: STAMINA E DUAS MÃOS ==================== */
+.hud-bottom-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  width: min(560px, 94vw);
+}
+
+.stamina-shell {
+  width: min(320px, 86vw);
+  background: rgba(239, 229, 207, 0.92);
+  border: 2.5px solid var(--stone-border);
+  border-radius: 999px;
+  padding: 4px;
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.22);
+}
+
+.stamina-track {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(45, 39, 32, 0.22);
+  overflow: hidden;
+}
+
+.stamina-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3a8b4d 0%, #72b85b 100%);
+  transition: width 0.05s linear, background 0.15s ease;
+}
+
+.stamina-fill.low {
+  background: linear-gradient(90deg, #b96e1c 0%, #e09c32 100%);
+}
+
+.stamina-fill.exhausted {
+  background: linear-gradient(90deg, #8e2c26 0%, #c64b42 100%);
+}
+
+.stamina-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #191612;
+  text-shadow: 0 1px 0 rgba(255, 250, 238, 0.65);
+}
+
+.hands-hud-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.hand-chip {
+  background: rgba(239, 229, 207, 0.9);
+  border: 2px solid var(--stone-border);
+  border-radius: 10px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.hand-chip.active {
+  border-color: var(--accent-green);
+  background: rgba(226, 245, 228, 0.95);
+}
+
+.hand-chip.thrust {
+  border-color: #1f5fd6;
+  background: rgba(232, 241, 255, 0.96);
+}
+
+.hand-chip.frenetic {
+  border-color: var(--accent-amber);
+  background: rgba(255, 236, 214, 0.96);
+}
