@@ -1,16 +1,15 @@
 /**
  * ============================================================================
  * ARQUIVO: src/presentation/renderer/StickmanRenderer.ts
- * CAMADA: presentation/renderer (Renderizador do Personagem, Braços IK e Itens)
- * RESPONSABILIDADE: Ler o estado puro do Player e do DualHandController e
- *                   desenhar sombra, poeira, membros com profundidade 3D,
- *                   fragmentos e os itens equipados (Espada, Escudo portátil e
- *                   Poções coloridas) com visual 100% unificado em todos os
- *                   estados (Idle, Guarda Parado, Andar, Correr e Frenada).
+ * CAMADA: presentation/renderer (Renderizador Universal de Personagens)
+ * RESPONSABILIDADE: Renderizar QUALQUER personagem articulado do mundo (Player,
+ *                   DuelOpponent ou futuros jogadores online), desenhando sombra,
+ *                   poeira, membros com profundidade 3D, itens unificados nas
+ *                   mãos (Espada, Escudo, Poção), flash de dano e barra discreta
+ *                   de integridade quando em duelo.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
- * - Depende de: src/core/combat/DualHandController.ts,
- *               src/core/entities/Hand.ts,
+ * - Depende de: src/core/entities/Hand.ts,
  *               src/core/entities/Item.ts,
  *               src/core/entities/Player.ts,
  *               src/presentation/animation/StickmanBiomechanics.ts,
@@ -19,7 +18,6 @@
  * ============================================================================
  */
 
-import type { DualHandController } from '../../core/combat/DualHandController.ts';
 import type {
   EquippedItemKind,
   Hand,
@@ -41,12 +39,39 @@ import {
 } from '../animation/StickmanBiomechanics.ts';
 import type { Camera2D } from './Camera2D.ts';
 
-function strokeColorForDepth(farFactor: number): string {
+export interface StickmanVisualStyle {
+  /** Cor base RGB do boneco (padrão preto [17, 17, 19]; oponente tom carmesim escuro) */
+  baseRgb: [number, number, number];
+  /** Intensidade de flash de impacto (0..1) */
+  damageFlash: number;
+  /** Razão de vida (0..1) para exibir barra minimalista acima quando ferido */
+  healthRatio?: number;
+  /** Exibir faixa/bandana carmesim discreta para identificar o oponente no duelo */
+  isOpponent?: boolean;
+}
+
+const DEFAULT_STYLE: StickmanVisualStyle = {
+  baseRgb: [17, 17, 19],
+  damageFlash: 0,
+};
+
+function strokeColorForDepth(
+  farFactor: number,
+  baseRgb: [number, number, number],
+  damageFlash: number,
+): string {
   const t = Math.min(1, Math.max(0, farFactor));
-  const r = Math.round(17 + (82 - 17) * t);
-  const g = Math.round(17 + (98 - 17) * t);
-  const b = Math.round(19 + (78 - 19) * t);
-  return `rgb(${r}, ${g}, ${b})`;
+  let r = baseRgb[0] + (82 - baseRgb[0]) * t;
+  let g = baseRgb[1] + (98 - baseRgb[1]) * t;
+  let b = baseRgb[2] + (78 - baseRgb[2]) * t;
+
+  if (damageFlash > 0.01) {
+    r = r + (215 - r) * damageFlash * 0.75;
+    g = g + (48 - g) * damageFlash * 0.75;
+    b = b + (42 - b) * damageFlash * 0.75;
+  }
+
+  return `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
 }
 
 export class StickmanRenderer {
@@ -56,14 +81,10 @@ export class StickmanRenderer {
     viewportHeight: number,
     camera: Camera2D,
     player: Player,
-    dualHands: DualHandController,
+    hands: DualHandPoseOverride,
+    style: StickmanVisualStyle = DEFAULT_STYLE,
   ): void {
-    const handsOverride: DualHandPoseOverride = {
-      leftHand: dualHands.leftHand,
-      rightHand: dualHands.rightHand,
-    };
-
-    const pose = this.resolvePose(player, handsOverride);
+    const pose = this.resolvePose(player, hands);
     const screenPos = camera.worldToScreen(
       player.position.x,
       player.position.y,
@@ -110,12 +131,15 @@ export class StickmanRenderer {
     }
 
     // 4. Rastro metálico da lâmina
-    this.drawHandTrail(ctx, dualHands.leftHand);
-    this.drawHandTrail(ctx, dualHands.rightHand);
+    this.drawHandTrail(ctx, hands.leftHand);
+    this.drawHandTrail(ctx, hands.rightHand);
 
     // 5. Corpo articulado + itens equipados + fragmentos ordenados em Z real
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    const mainHeadColor = strokeColorForDepth(0, style.baseRgb, style.damageFlash);
+    let headTopY = -180;
 
     for (const item of pose.items) {
       if (item.kind === 'polyline') {
@@ -125,20 +149,35 @@ export class StickmanRenderer {
         for (let i = 1; i < item.points.length; i++) {
           ctx.lineTo(item.points[i][0], item.points[i][1]);
         }
-        ctx.strokeStyle = strokeColorForDepth(item.farFactor);
+        ctx.strokeStyle = strokeColorForDepth(
+          item.farFactor,
+          style.baseRgb,
+          style.damageFlash,
+        );
         ctx.lineWidth = item.lineWidth;
         ctx.stroke();
       } else if (item.kind === 'head') {
+        headTopY = item.cy - item.ry;
         ctx.save();
         ctx.translate(item.cx, item.cy);
         ctx.rotate((item.rotationDeg * Math.PI) / 180);
         ctx.beginPath();
         ctx.ellipse(0, 0, item.rx, item.ry, 0, 0, Math.PI * 2);
-        ctx.fillStyle = '#111111';
+        ctx.fillStyle = mainHeadColor;
         ctx.fill();
-        ctx.strokeStyle = '#111111';
+        ctx.strokeStyle = mainHeadColor;
         ctx.lineWidth = item.lineWidth;
         ctx.stroke();
+
+        // Bandana carmesim discreta para identificar o oponente instantaneamente no duelo
+        if (style.isOpponent) {
+          ctx.strokeStyle = '#c9382e';
+          ctx.lineWidth = 4.6;
+          ctx.beginPath();
+          ctx.moveTo(-item.rx * 0.92, -item.ry * 0.18);
+          ctx.lineTo(item.rx * 0.92, -item.ry * 0.18);
+          ctx.stroke();
+        }
         ctx.restore();
       } else if (item.kind === 'equippedItem') {
         this.drawEquippedItem(
@@ -168,6 +207,24 @@ export class StickmanRenderer {
         ctx.fill();
         ctx.restore();
       }
+    }
+
+    // Barra minimalista de integridade (aparece discretamente quando ferido em duelo)
+    if (style.healthRatio !== undefined && style.healthRatio < 0.995) {
+      const barW = 74;
+      const barH = 9;
+      const bx = -barW * 0.5;
+      const by = headTopY - 26;
+
+      ctx.fillStyle = 'rgba(29, 26, 22, 0.65)';
+      ctx.beginPath();
+      ctx.roundRect(bx - 2, by - 2, barW + 4, barH + 4, 5);
+      ctx.fill();
+
+      ctx.fillStyle = style.isOpponent ? '#cf4238' : '#3a9c52';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, barW * Math.max(0, style.healthRatio), barH, 3.5);
+      ctx.fill();
     }
 
     ctx.restore();
@@ -203,10 +260,6 @@ export class StickmanRenderer {
     }
   }
 
-  /**
-   * Desenho artesanal unificado da Espada, Escudo e Poção colorida nas mãos
-   * (consistente em Idle, Guarda Parado, Andar, Correr e Frenada!).
-   */
   private drawEquippedItem(
     ctx: CanvasRenderingContext2D,
     item: EquippedItemKind,
@@ -301,13 +354,10 @@ export class StickmanRenderer {
 
       ctx.restore();
     } else if (item === 'POTION') {
-      // Frasco de poção colorido fiel à arte da Bolsa de Mantimentos!
       const palette = POTION_HEX[potionColor ?? 'green'];
       ctx.save();
-      // Mantém a poção levemente verticalizada na mão
       ctx.rotate(-angle * 0.55);
 
-      // Corpo bulboso do frasco
       ctx.beginPath();
       ctx.arc(0, 6, 10.5, 0, Math.PI * 2);
       ctx.fillStyle = palette.fill;
@@ -316,17 +366,14 @@ export class StickmanRenderer {
       ctx.lineWidth = 2.2;
       ctx.stroke();
 
-      // Pescoço do frasco
       ctx.fillStyle = palette.fill;
       ctx.fillRect(-3.8, -10, 7.6, 8);
       ctx.strokeRect(-3.8, -10, 7.6, 8);
 
-      // Rolha de cortiça
       ctx.fillStyle = '#c58f5c';
       ctx.fillRect(-4.6, -15, 9.2, 5.5);
       ctx.strokeRect(-4.6, -15, 9.2, 5.5);
 
-      // Brilho vítreo
       ctx.beginPath();
       ctx.arc(4, 4, 2.8, 0, Math.PI * 2);
       ctx.fillStyle = palette.highlight;

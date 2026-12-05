@@ -1,45 +1,38 @@
 /**
  * ============================================================================
  * ARQUIVO: src/state/screens/PlayingScreen.ts
- * CAMADA: state/screens (Tela do Mundo em Tempo Real)
+ * CAMADA: state/screens (Tela do Mundo e Duelo em Tempo Real)
  * RESPONSABILIDADE: Orquestrar toda a simulação jogável em tempo real:
- *                   - Clique único em Shift alternando ANDAR <-> CORRER;
- *                   - Player (Caminhada 360°, Corrida 360°, Frenagem 3D,
- *                     Parada Suave e Base de Guarda 3D Parado com o mouse);
- *                   - DualHandController + StaminaSystem + InventorySystem;
- *                   - Tecla E: abre/fecha Bolsa de Mantimentos em tempo real
- *                     (com Mão Preta e 4 slots rápidos, SEM pausar o mundo);
- *                   - Tecla Q: dropa no chão o item da mão cujo clique estiver
- *                     ativo; Tecla F: recolhe item caído no chão;
- *                   - WindField + GrassSimulation + Menu ESC em tempo real.
+ *                   - Player + DuelOpponent (oponente articulado no campo);
+ *                   - BodyCollisionPhysics (corpos sólidos não atravessáveis +
+ *                     perturbação de passos por trás/por baixo);
+ *                   - CombatPhysics (choque Espada×Espada, bloqueio de Escudo
+ *                     econômico em stamina e acertos diretos);
+ *                   - SparkSystem (faíscas de fogo), ScreenShake e SoundEffects
+ *                     obedecendo ao vivo às Configurações;
+ *                   - Inventário orgânico (E), Drop (Q), Coleta (F), Stamina
+ *                     vertical à esquerda e UI do sistema ocultável.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
- * - Depende de: src/core/combat/DualHandController.ts,
- *               src/core/combat/StaminaSystem.ts,
- *               src/core/entities/Player.ts,
- *               src/core/inventory/InventorySystem.ts,
- *               src/core/math/MathUtils.ts,
- *               src/core/math/Vector2.ts,
- *               src/core/settings/GameSettings.ts,
- *               src/core/world/DroppedItem.ts,
- *               src/core/world/GrassSimulation.ts,
- *               src/core/world/WindField.ts,
- *               src/core/world/WorldMap.ts,
- *               src/infrastructure/input/InputManager.ts,
- *               src/infrastructure/platform/AppLifecycle.ts,
- *               src/infrastructure/storage/StorageManager.ts,
- *               src/presentation/renderer/Camera2D.ts,
- *               src/presentation/renderer/StickmanRenderer.ts,
- *               src/presentation/renderer/WorldRenderer.ts,
- *               src/presentation/ui/InventoryOverlay.ts,
- *               src/state/ScreenState.ts,
- *               src/state/screens/SettingsScreen.ts
+ * - Depende de: core/combat (BodyCollisionPhysics, CombatPhysics,
+ *               DualHandController, StaminaSystem), core/entities (Player,
+ *               DuelOpponent), core/inventory (InventorySystem), core/world
+ *               (WorldMap, WindField, GrassSimulation, DroppedItem),
+ *               infrastructure (InputManager, StorageManager, AppLifecycle),
+ *               presentation (Camera2D, WorldRenderer, StickmanRenderer,
+ *               SparkSystem, ScreenShake, SoundEffects, InventoryOverlay)
  * - Usado por: src/main.ts
  * ============================================================================
  */
 
+import { resolveSolidBodyCollision } from '../../core/combat/BodyCollisionPhysics.ts';
+import {
+  CombatPhysics,
+  type CombatantActor,
+} from '../../core/combat/CombatPhysics.ts';
 import { DualHandController } from '../../core/combat/DualHandController.ts';
 import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
+import { DuelOpponent } from '../../core/entities/DuelOpponent.ts';
 import {
   LOCOMOTION_CONSTANTS,
   Player,
@@ -59,6 +52,9 @@ import { WorldMap } from '../../core/world/WorldMap.ts';
 import type { InputManager } from '../../infrastructure/input/InputManager.ts';
 import type { AppLifecycle } from '../../infrastructure/platform/AppLifecycle.ts';
 import type { StorageManager } from '../../infrastructure/storage/StorageManager.ts';
+import { SoundEffects } from '../../presentation/audio/SoundEffects.ts';
+import { ScreenShake } from '../../presentation/effects/ScreenShake.ts';
+import { SparkSystem } from '../../presentation/effects/SparkSystem.ts';
 import { Camera2D } from '../../presentation/renderer/Camera2D.ts';
 import { StickmanRenderer } from '../../presentation/renderer/StickmanRenderer.ts';
 import { WorldRenderer } from '../../presentation/renderer/WorldRenderer.ts';
@@ -70,6 +66,7 @@ type OverlayMode = 'CLOSED' | 'INVENTORY' | 'ESC_MENU' | 'ESC_SETTINGS';
 
 const CAM_PITCH_SIN = Math.sin(26 * DEG);
 const PICKUP_RADIUS = 68;
+const SOLID_BODY_RADIUS = 16;
 
 export class PlayingScreen implements ScreenState {
   public readonly id: ScreenId = 'PLAYING';
@@ -84,19 +81,33 @@ export class PlayingScreen implements ScreenState {
   private readonly windField: WindField;
   private readonly grassSimulation: GrassSimulation;
   private readonly player: Player;
+  private readonly opponent: DuelOpponent;
   private readonly stamina: StaminaSystem;
   private readonly inventory: InventorySystem;
   private readonly dualHands: DualHandController;
+  private readonly combatPhysics: CombatPhysics;
   private readonly droppedItems: DroppedItem[] = [];
 
-  // Camada presentation/ (Renderização e UI do Inventário)
+  // Estado de integridade / feedback físico do jogador no duelo
+  private readonly playerMaxHealth = 100;
+  private playerHealth = 100;
+  private playerHitCooldown = 0;
+  private playerDamageFlash = 0;
+  private playerStumbleTimer = 0;
+
+  // Camada presentation/ (Renderização, Pós-Processamento, Áudio e UI)
   private readonly camera: Camera2D;
   private readonly worldRenderer: WorldRenderer;
   private readonly stickmanRenderer: StickmanRenderer;
+  private readonly sparkSystem: SparkSystem;
+  private readonly screenShake: ScreenShake;
+  private readonly soundEffects: SoundEffects;
   private readonly inventoryOverlay: InventoryOverlay;
 
+  /** Dois corpos perturbam a grama ao vivo: Player [0] e Oponente [1] */
   private readonly grassDisturbers: GrassDisturber[] = [
     { x: 0, y: 0, vx: 0, vy: 0, radius: 34, intensity: 1 },
+    { x: 240, y: -10, vx: 0, vy: 0, radius: 34, intensity: 1 },
   ];
 
   private overlayMode: OverlayMode = 'CLOSED';
@@ -128,6 +139,7 @@ export class PlayingScreen implements ScreenState {
     this.windField = new WindField();
     this.grassSimulation = new GrassSimulation();
     this.player = new Player(0, 0);
+    this.opponent = new DuelOpponent(230, -10);
     this.stamina = new StaminaSystem(100);
     this.inventory = new InventorySystem();
     this.dualHands = new DualHandController(settings, this.stamina);
@@ -135,10 +147,14 @@ export class PlayingScreen implements ScreenState {
       this.inventory.leftHandItem,
       this.inventory.rightHandItem,
     );
+    this.combatPhysics = new CombatPhysics();
 
     this.camera = new Camera2D();
     this.worldRenderer = new WorldRenderer(settings);
     this.stickmanRenderer = new StickmanRenderer();
+    this.sparkSystem = new SparkSystem(settings);
+    this.screenShake = new ScreenShake(settings);
+    this.soundEffects = new SoundEffects(settings);
     this.inventoryOverlay = new InventoryOverlay(this.inventory, () => {
       if (this.currentContext) {
         this.setOverlayMode('CLOSED', this.currentContext);
@@ -162,6 +178,10 @@ export class PlayingScreen implements ScreenState {
     this.player.velocity.set(0, 0);
     this.player.locomotionState = 'IDLE';
     this.player.sprintMode = false;
+    this.playerHealth = this.playerMaxHealth;
+    this.playerHitCooldown = 0;
+    this.playerDamageFlash = 0;
+    this.playerStumbleTimer = 0;
     this.stamina.current = this.stamina.max;
     this.stamina.exhausted = false;
     this.dualHands.releaseHands();
@@ -169,9 +189,17 @@ export class PlayingScreen implements ScreenState {
       this.inventory.leftHandItem,
       this.inventory.rightHandItem,
     );
+
+    // Posiciona o oponente próximo ao jogador (a ~220px à direita) para duelo imediato!
+    const oppStartX =
+      this.player.position.x + 220 < this.world.halfWidth - 90
+        ? this.player.position.x + 220
+        : this.player.position.x - 220;
+    this.opponent.body.position.set(oppStartX, this.player.position.y - 10);
+    this.opponent.health = this.opponent.maxHealth;
+
     this.camera.snapTo(this.player.position);
 
-    // Sempre que o inventário mudar (arrastar/trocar/dropar/pegar), atualiza as mãos ao vivo!
     this.unsubscribeInventory = this.inventory.subscribe(() => {
       this.dualHands.syncInventory(
         this.inventory.leftHandItem,
@@ -180,14 +208,12 @@ export class PlayingScreen implements ScreenState {
       this.syncHud();
     });
 
-    // Descarta cliques/teclas residuais vindos da Tela Inicial
     this.input.consumeMouseFrame();
     this.input.consumeShiftToggle();
     this.input.consumeInventoryToggle();
     this.input.consumeDropTrigger();
     this.input.consumePickupTrigger();
 
-    // Conecta o provedor real de save ao AppLifecycle
     this.appLifecycle.setSaveDataProvider(() => ({
       playerPosition: {
         x: Math.round(this.player.position.x),
@@ -235,7 +261,6 @@ export class PlayingScreen implements ScreenState {
     this.leftHandChipEl = bottomDock.querySelector<HTMLSpanElement>('#chip-left-hand');
     this.rightHandChipEl = bottomDock.querySelector<HTMLSpanElement>('#chip-right-hand');
 
-    // Aplica visibilidade inicial da UI do sistema e reage ao vivo às Configurações
     const applySystemUiVisibility = (visible: boolean): void => {
       this.topHudEl?.classList.toggle('system-ui-hidden', !visible);
       this.bottomSystemUiEl?.classList.toggle('system-ui-hidden', !visible);
@@ -247,7 +272,6 @@ export class PlayingScreen implements ScreenState {
 
     this.syncHud();
 
-    // Container de overlays (Inventário "E" e Menu "ESC" em tempo real)
     this.overlayRoot = document.createElement('div');
     context.uiLayer.appendChild(this.overlayRoot);
 
@@ -302,11 +326,9 @@ export class PlayingScreen implements ScreenState {
 
   /**
    * Regra de Ouro (Tempo Real Absoluto):
-   * Mesmo com a Bolsa (E) ou o Menu (ESC) abertos, TODO o mundo atrás
-   * continua vivo — vento, grama reativa, itens quicando, stamina e inércia!
+   * Tudo continua vivo atrás de qualquer overlay (inclusive o oponente!).
    */
   public update(dt: number, context: ScreenContext): void {
-    // 1. Alterna Inventário na tecla "E" (em tempo real, sem pausar!)
     if (this.input.consumeInventoryToggle()) {
       if (this.overlayMode === 'CLOSED') {
         this.setOverlayMode('INVENTORY', context);
@@ -316,11 +338,22 @@ export class PlayingScreen implements ScreenState {
     }
 
     const isPlayingActive = this.overlayMode === 'CLOSED';
-    const intent = isPlayingActive
+    let intent = isPlayingActive
       ? this.input.getMovementIntent()
       : new Vector2(0, 0);
 
-    // Clique único na tecla Shift alterna modo ANDAR <-> CORRER
+    // Leve perturbação de passo se o oponente encostou por trás/por baixo!
+    this.playerStumbleTimer = Math.max(0, this.playerStumbleTimer - dt);
+    if (this.playerStumbleTimer > 0) {
+      intent = intent.scale(0.45);
+    }
+
+    this.playerDamageFlash = Math.max(0, this.playerDamageFlash - dt * 3.8);
+    // Regeneração lenta fora de combate para o jogo contínuo sem fim
+    if (this.playerHealth < this.playerMaxHealth && this.playerHitCooldown <= 0) {
+      this.playerHealth = Math.min(this.playerMaxHealth, this.playerHealth + 3.2 * dt);
+    }
+
     if (this.input.consumeShiftToggle() && isPlayingActive) {
       this.player.toggleSprintMode();
     }
@@ -336,18 +369,15 @@ export class PlayingScreen implements ScreenState {
       viewportH,
     );
 
-    // 2. Regra do Drop com a tecla "Q":
-    //    Dropa o item da mão cujo clique do mouse estiver ativo (Esq, Dir ou ambos)!
     if (this.input.consumeDropTrigger() && isPlayingActive) {
       this.handleDropFromActiveHands(mouse.leftDown, mouse.rightDown);
     }
 
-    // 3. Coleta de item caído no chão com a tecla "F"
     if (this.input.consumePickupTrigger() && isPlayingActive) {
       this.handlePickupNearest();
     }
 
-    // 4. Atualiza as Duas Mãos e a Stamina
+    // 1. Atualiza as Duas Mãos e Stamina do jogador
     if (isPlayingActive) {
       this.dualHands.update(dt, {
         cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
@@ -373,7 +403,7 @@ export class PlayingScreen implements ScreenState {
       });
     }
 
-    // 5. Mira 3D da Base de Guarda Parado
+    // 2. Mira 3D da Base de Guarda Parado
     const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
     const relXProto = (mouse.screenX - playerScreen.x) / scale;
     const relYProto = (mouse.screenY - playerScreen.y) / scale + 112;
@@ -401,28 +431,108 @@ export class PlayingScreen implements ScreenState {
       thrustIntensity: thrustBoost,
     };
 
-    // 6. Atualiza Player, Itens dropados, Câmera, Vento e Grama
+    // 3. Atualiza locomoção do Player e do Oponente de Duelo
     this.player.update(dt, intent, this.world, guardInput);
+    this.opponent.update(dt, this.player.position, this.world);
 
+    // 4. Física de Corpos Sólidos (não atravessáveis + perturbação por trás/baixo!)
+    resolveSolidBodyCollision(
+      {
+        position: this.player.position,
+        velocity: this.player.velocity,
+        yaw: this.player.yaw,
+        bodyRadius: SOLID_BODY_RADIUS,
+        onStepDisturbed: () => {
+          this.playerStumbleTimer = 0.24;
+        },
+      },
+      {
+        position: this.opponent.body.position,
+        velocity: this.opponent.body.velocity,
+        yaw: this.opponent.body.yaw,
+        bodyRadius: SOLID_BODY_RADIUS,
+        onStepDisturbed: () => {
+          this.opponent.onStepDisturbed();
+        },
+      },
+    );
+    this.world.clampPosition(this.player.position);
+    this.world.clampPosition(this.opponent.body.position);
+
+    // 5. Física de Combate: Choque Espada×Espada, Bloqueio de Escudo e Acertos!
+    const playerCombatant: CombatantActor = {
+      id: 'local-player',
+      position: this.player.position,
+      velocity: this.player.velocity,
+      leftHand: this.dualHands.leftHand,
+      rightHand: this.dualHands.rightHand,
+      stamina: this.stamina,
+      health: this.playerHealth,
+      maxHealth: this.playerMaxHealth,
+      hitCooldown: this.playerHitCooldown,
+      onDamaged: () => {
+        this.playerDamageFlash = 1.0;
+      },
+    };
+    const opponentCombatant = this.opponent.asCombatant();
+
+    const combatEvents = this.combatPhysics.stepDuel(
+      dt,
+      playerCombatant,
+      opponentCombatant,
+    );
+
+    this.playerHealth = playerCombatant.health;
+    this.playerHitCooldown = playerCombatant.hitCooldown;
+    if (this.playerHealth <= 0) {
+      // Sem tela de "game over" definitivo: recupera fôlego após breve recuo
+      this.playerHealth = this.playerMaxHealth;
+    }
+    this.opponent.applyCombatantSync(opponentCombatant);
+
+    // Dispara faíscas de fogo, screen shake e SFX conforme Configurações ao vivo!
+    for (const ev of combatEvents) {
+      this.sparkSystem.emitForEvent(ev);
+      this.soundEffects.playForEvent(ev);
+
+      if (ev.kind === 'SWORD_CLASH') {
+        this.screenShake.addTrauma(0.42 + ev.intensity * 0.48);
+      } else if (ev.kind === 'SHIELD_BLOCK') {
+        this.screenShake.addTrauma(0.24 + ev.intensity * 0.25);
+      } else if (ev.kind === 'BODY_HIT') {
+        this.screenShake.addTrauma(0.32 + ev.intensity * 0.28);
+      }
+    }
+
+    // 6. Atualiza itens dropados, efeitos, câmera, vento e grama (com ambos os bonecos!)
     for (const drop of this.droppedItems) {
       drop.update(dt, this.world);
     }
 
+    this.sparkSystem.update(dt);
+    this.screenShake.update(dt);
     this.camera.follow(this.player.position, dt, viewportW, viewportH, this.world);
-
     this.windField.update(dt, this.world);
 
-    const isSkidding =
+    const isPlayerSkidding =
       this.player.locomotionState === 'SKID_TURN' ||
       this.player.locomotionState === 'PIVOT_3D';
 
-    const playerDisturber = this.grassDisturbers[0];
-    playerDisturber.x = this.player.position.x;
-    playerDisturber.y = this.player.position.y;
-    playerDisturber.vx = this.player.velocity.x;
-    playerDisturber.vy = this.player.velocity.y;
-    playerDisturber.radius = isSkidding ? 44 : 34;
-    playerDisturber.intensity = isSkidding ? 1.65 : 1.0;
+    const dPlayer = this.grassDisturbers[0];
+    dPlayer.x = this.player.position.x;
+    dPlayer.y = this.player.position.y;
+    dPlayer.vx = this.player.velocity.x;
+    dPlayer.vy = this.player.velocity.y;
+    dPlayer.radius = isPlayerSkidding ? 44 : 34;
+    dPlayer.intensity = isPlayerSkidding ? 1.65 : 1.0;
+
+    const dOpp = this.grassDisturbers[1];
+    dOpp.x = this.opponent.body.position.x;
+    dOpp.y = this.opponent.body.position.y;
+    dOpp.vx = this.opponent.body.velocity.x;
+    dOpp.vy = this.opponent.body.velocity.y;
+    dOpp.radius = 34;
+    dOpp.intensity = 1.0;
 
     const { visuals } = this.settings.getSnapshot();
     this.grassSimulation.update(
@@ -447,12 +557,16 @@ export class PlayingScreen implements ScreenState {
     const { ctx, canvas } = context;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    const splitY = this.player.position.y + 3;
+    const splitY = Math.max(this.player.position.y, this.opponent.body.position.y) + 3;
 
-    // Camada 1: chão verde suave + grama e flores ATRÁS dos pés
+    ctx.save();
+    // Aplica Screen Shake (vibração de tela desativável nas Configurações!)
+    ctx.translate(this.screenShake.offsetX, this.screenShake.offsetY);
+
+    // Camada 1: chão verde suave + grama e flores ATRÁS dos duelistas
     this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitY);
 
-    // Camada 1.5: itens dropados fisicamente no chão (com etiqueta [F] se próximo)
+    // Camada 1.5: itens dropados fisicamente no chão
     const nearest = this.overlayMode === 'CLOSED' ? this.findNearestDroppedItem() : null;
     this.worldRenderer.renderDroppedItems(
       ctx,
@@ -463,15 +577,47 @@ export class PlayingScreen implements ScreenState {
       nearest,
     );
 
-    // Camada 2: boneco articulado 3D + braços IK + Espada/Escudo/Poção unificados
-    this.stickmanRenderer.render(
-      ctx,
-      width,
-      height,
-      this.camera,
-      this.player,
-      this.dualHands,
-    );
+    // Camada 2: Jogador e Oponente ordenados por profundidade Y (2.5D natural!)
+    const drawPlayer = (): void => {
+      this.stickmanRenderer.render(
+        ctx,
+        width,
+        height,
+        this.camera,
+        this.player,
+        { leftHand: this.dualHands.leftHand, rightHand: this.dualHands.rightHand },
+        {
+          baseRgb: [17, 17, 19],
+          damageFlash: this.playerDamageFlash,
+          healthRatio: this.playerHealth / this.playerMaxHealth,
+        },
+      );
+    };
+
+    const drawOpponent = (): void => {
+      this.stickmanRenderer.render(
+        ctx,
+        width,
+        height,
+        this.camera,
+        this.opponent.body,
+        { leftHand: this.opponent.leftHand, rightHand: this.opponent.rightHand },
+        {
+          baseRgb: [40, 18, 22],
+          damageFlash: this.opponent.damageFlash,
+          healthRatio: this.opponent.health / this.opponent.maxHealth,
+          isOpponent: true,
+        },
+      );
+    };
+
+    if (this.player.position.y <= this.opponent.body.position.y) {
+      drawPlayer();
+      drawOpponent();
+    } else {
+      drawOpponent();
+      drawPlayer();
+    }
 
     // Camada 3: grama e flores À FRENTE dos pés + rajadas de vento reais
     this.worldRenderer.renderForegroundLayer(
@@ -483,6 +629,11 @@ export class PlayingScreen implements ScreenState {
       this.windField,
       splitY,
     );
+
+    // Camada 4: faíscas de fogo e clarões de choque de espada (por cima de tudo!)
+    this.sparkSystem.render(ctx, width, height, this.camera);
+
+    ctx.restore();
   }
 
   private handleDropFromActiveHands(leftDown: boolean, rightDown: boolean): void {
