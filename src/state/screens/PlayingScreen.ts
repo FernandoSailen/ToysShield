@@ -108,8 +108,8 @@ export class PlayingScreen implements ScreenState {
     const hud = document.createElement('div');
     hud.className = 'hud-top-bar';
     hud.innerHTML = `
-      <span class="hud-pill" id="hud-locomotion">Parado (Idle) · 0%</span>
-      <span class="hud-pill">WASD: Mover · D↔A: Derrapar/Girar 3D · ESC: Menu</span>
+      <span class="hud-pill" id="hud-locomotion">D → · 90° · Idle vivo · 0%</span>
+      <span class="hud-pill">WASD: 8 Direções + Curva 3D · Inversão: Derrapar/Girar 3D · ESC: Menu</span>
     `;
     context.uiLayer.appendChild(hud);
     this.hudStatusPill = hud.querySelector<HTMLSpanElement>('#hud-locomotion');
@@ -190,7 +190,7 @@ export class PlayingScreen implements ScreenState {
       const px = Math.round(this.player.position.x);
       const py = Math.round(this.player.position.y);
       this.hudStatusPill.textContent =
-        `${this.player.getStateLabel()} · ${speedPct}% · (${px}, ${py})`;
+        `${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}% · (${px}, ${py})`;
     }
   }
 

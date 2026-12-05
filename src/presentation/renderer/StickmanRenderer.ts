@@ -1,11 +1,11 @@
 /**
  * ============================================================================
  * ARQUIVO: src/presentation/renderer/StickmanRenderer.ts
- * CAMADA: presentation/renderer (Renderizador do Personagem Articulado)
+ * CAMADA: presentation/renderer (Renderizador do Personagem Articulado 3D->2D)
  * RESPONSABILIDADE: Ler o estado puro do Player (core/entities/Player.ts),
- *                   solicitar a pose biomecânica exata ao StickmanBiomechanics
- *                   e desenhar sombra, poeira, membros com profundidade 3D e
- *                   fragmentos de frenagem no Canvas 2D.
+ *                   obter a pose 3D projetada de StickmanBiomechanics e
+ *                   desenhar sombra dinâmica, riscos no solo, poeira, membros
+ *                   e fragmentos 3D ordenados por profundidade Z no Canvas 2D.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/entities/Player.ts,
@@ -20,10 +20,9 @@ import {
   type Player,
 } from '../../core/entities/Player.ts';
 import {
-  computeHorizontalSprintPose,
-  computeIdlePose,
-  computeSkidSequencePose,
-  computeVerticalSprintPose,
+  computeSkid360Pose,
+  computeSprint360Pose,
+  computeStopAndIdlePose,
   type RenderableStickmanPose,
 } from '../animation/StickmanBiomechanics.ts';
 import type { Camera2D } from './Camera2D.ts';
@@ -35,9 +34,9 @@ import type { Camera2D } from './Camera2D.ts';
  */
 function strokeColorForDepth(farFactor: number): string {
   const t = Math.min(1, Math.max(0, farFactor));
-  const r = Math.round(17 + (78 - 17) * t);
-  const g = Math.round(17 + (92 - 17) * t);
-  const b = Math.round(19 + (76 - 19) * t);
+  const r = Math.round(17 + (82 - 17) * t);
+  const g = Math.round(17 + (98 - 17) * t);
+  const b = Math.round(19 + (78 - 19) * t);
   return `rgb(${r}, ${g}, ${b})`;
 }
 
@@ -76,7 +75,18 @@ export class StickmanRenderer {
     );
     ctx.fill();
 
-    // 2. Poeira de pisada (Sprint vertical W/S)
+    // 2. Riscos de raspagem no solo (projetados em 3D durante derrapagem/parada)
+    ctx.lineCap = 'round';
+    for (const streak of pose.streaks) {
+      ctx.strokeStyle = `rgba(58, 48, 36, ${streak.opacity.toFixed(3)})`;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(streak.x1, streak.y1);
+      ctx.lineTo(streak.x2, streak.y2);
+      ctx.stroke();
+    }
+
+    // 3. Poeira leve das pisadas (Sprint 360°)
     for (const puff of pose.dust) {
       ctx.fillStyle = `rgba(226, 236, 214, ${puff.opacity.toFixed(3)})`;
       ctx.beginPath();
@@ -84,7 +94,7 @@ export class StickmanRenderer {
       ctx.fill();
     }
 
-    // 3. Corpo articulado ordenado por profundidade Z real (de trás para frente)
+    // 4. Corpo articulado + fragmentos 3D ordenados em Z real (de trás para frente)
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -105,43 +115,28 @@ export class StickmanRenderer {
         ctx.rotate((item.rotationDeg * Math.PI) / 180);
         ctx.beginPath();
         ctx.ellipse(0, 0, item.rx, item.ry, 0, 0, Math.PI * 2);
-        if (item.filled) {
-          ctx.fillStyle = '#111111';
-          ctx.fill();
-        }
+        ctx.fillStyle = '#111111';
+        ctx.fill();
         ctx.strokeStyle = '#111111';
         ctx.lineWidth = item.lineWidth;
         ctx.stroke();
         ctx.restore();
+      } else if (item.kind === 'frag') {
+        ctx.save();
+        ctx.translate(item.x, item.y);
+        ctx.rotate((item.rotationDeg * Math.PI) / 180);
+        ctx.fillStyle = `rgba(60, 50, 38, ${item.opacity.toFixed(3)})`;
+        const s1 = item.size * 1.15;
+        const s2 = item.size * 0.85;
+        ctx.beginPath();
+        ctx.moveTo(0, -s1);
+        ctx.lineTo(s1, 0);
+        ctx.lineTo(0, s2);
+        ctx.lineTo(-s2, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
       }
-    }
-
-    // 4. Riscos de raspagem no solo (Derrapagem da Missão 2)
-    for (const streak of pose.streaks) {
-      ctx.strokeStyle = `rgba(60, 50, 38, ${streak.opacity.toFixed(3)})`;
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.moveTo(streak.x1, streak.y1);
-      ctx.lineTo(streak.x2, streak.y2);
-      ctx.stroke();
-    }
-
-    // 5. Fragmentos de terra/grama lançados no sentido da derrapagem
-    for (const frag of pose.debris) {
-      ctx.save();
-      ctx.translate(frag.x, frag.y);
-      ctx.rotate((frag.rotationDeg * Math.PI) / 180);
-      ctx.fillStyle = `rgba(62, 52, 40, ${frag.opacity.toFixed(3)})`;
-      const s1 = frag.size * 1.15;
-      const s2 = frag.size * 0.85;
-      ctx.beginPath();
-      ctx.moveTo(0, -s1);
-      ctx.lineTo(s1, 0);
-      ctx.lineTo(0, s2);
-      ctx.lineTo(-s2, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
     }
 
     ctx.restore();
@@ -150,17 +145,22 @@ export class StickmanRenderer {
   private resolvePose(player: Player): RenderableStickmanPose {
     switch (player.locomotionState) {
       case 'IDLE':
-        return computeIdlePose(player.stateTime);
-      case 'SPRINT_HORIZONTAL':
-        return computeHorizontalSprintPose(player.cycleU, player.facingX);
-      case 'SPRINT_UP':
-        return computeVerticalSprintPose(player.cycleU, 1);
-      case 'SPRINT_DOWN':
-        return computeVerticalSprintPose(player.cycleU, -1);
+        return computeStopAndIdlePose('IDLE', player.stopTime, player.yaw, player.idleTime);
+      case 'STOP_DECEL':
+        return computeStopAndIdlePose('STOP_DECEL', player.stopTime, player.yaw, player.idleTime);
+      case 'STOP_RECOVER':
+        return computeStopAndIdlePose('STOP_RECOVER', player.stopTime, player.yaw, player.idleTime);
+      case 'SPRINT':
+        return computeSprint360Pose(
+          player.cycleU,
+          player.yaw,
+          player.bankDeg,
+          player.turnDir,
+        );
       case 'SKID_TURN':
       case 'PIVOT_3D':
       case 'ACCEL':
-        return computeSkidSequencePose(player.transitionTime, player.skidOriginDir);
+        return computeSkid360Pose(player.transitionTime, player.skidOriginYaw);
     }
   }
 }

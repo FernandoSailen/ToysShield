@@ -3,8 +3,8 @@
  * ARQUIVO: src/core/math/MathUtils.ts
  * CAMADA: core/math (Simulação Pura — Matemática Base)
  * RESPONSABILIDADE: Fornecer utilitários matemáticos puros (clamp, lerp,
- *                   smoothstep e constantes angulares) compartilhados pela
- *                   simulação e pela biomecânica de animação.
+ *                   smoothstep, resto positivo e menor arco angular 360°)
+ *                   compartilhados pela simulação e pela biomecânica.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: (nenhuma — base matemática pura)
@@ -49,4 +49,15 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
  */
 export function positiveMod(x: number, mod: number): number {
   return ((x % mod) + mod) % mod;
+}
+
+/**
+ * Retorna a menor diferença angular assinada (em radianos no intervalo [-π, +π])
+ * para girar de `from` até `to`.
+ * - Resultado positivo: girar no sentido horário (ex: W 0° -> D 90°).
+ * - Resultado negativo: girar no sentido anti-horário (ex: W 0° -> A 270°).
+ */
+export function shortestAngleDelta(from: number, to: number): number {
+  const diff = positiveMod(to - from + Math.PI, TAU) - Math.PI;
+  return diff;
 }

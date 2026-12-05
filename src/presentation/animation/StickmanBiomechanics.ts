@@ -1,14 +1,18 @@
 /**
  * ============================================================================
  * ARQUIVO: src/presentation/animation/StickmanBiomechanics.ts
- * CAMADA: presentation/animation (Motor Biomecânico 3D -> 2D)
- * RESPONSABILIDADE: Reproduzir com 100% de fidelidade matemática os 3 ciclos
- *                   validados em docs/referencias/Animações-3-de-4-sentidos-corridas/:
- *                   1. Sprint Horizontal (60 frames, voo pleno 20%, Hermite C¹);
- *                   2. Frenagem, Derrapagem, Giro 3D (180° em 0.74s) e Arrancada;
- *                   3. Sprint Vertical pelas Costas W (projeção 3D + Z-sort + poeira);
- *                   Além de Idle e Sprint Vertical de Frente S (provisório até
- *                   a Missão 4 de animação).
+ * CAMADA: presentation/animation (Motor Biomecânico 3D Unificado -> 2D)
+ * RESPONSABILIDADE: Reproduzir com 100% de fidelidade o corpo único 3D
+ *                   (CAM_D = 430, pitch = 26°, Y_FOCUS = 68) de TODOS os 5
+ *                   módulos validados da aba MOVIMENTAÇÃO:
+ *                   1. computeSprint360Pose: Corrida Circular 360° (W, WD, D,
+ *                      SD, S, SA, A, WA + curvas suaves com inclinação 11°);
+ *                   2. computeSkid360Pose: Frenagem, Derrapagem, Giro 3D (0.74s)
+ *                      e Arrancada em qualquer ângulo 360° (Horizontal, Vertical
+ *                      e Diagonais!) com fragmentos 3D na ordenação Z real;
+ *                   3. computeStopAndIdlePose: Desaceleração suave, passo curto
+ *                      de recomposição e Idle vivo respirando em todas as 8
+ *                      direções.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/math/MathUtils.ts
@@ -30,7 +34,7 @@ type Vec3 = [number, number, number];
 type ProjPt = [number, number, number, number]; // [sx, sy, scale, depth]
 
 /**
- * Constantes biomecânicas exatas validadas nos 3 protótipos HTML/MD.
+ * Corpo único 3D e câmera elevada compartilhados por TODOS os 5 módulos validados.
  */
 const C = {
   L1: 53,
@@ -42,16 +46,12 @@ const C = {
   H0: 78.5,
   D1: 11.0,
   D2: 2.5,
+  H_IDLE: 98.0,
   TORSO: 64,
-  HX: 22,
-  HY: 19,
+  HX: 21,
+  HY: 20,
   UA: 40,
   FA: 32,
-  HIP_Z: 7,
-  SH_Z: 10,
-  // Parâmetros da vista traseira/frontal 3D (Missão 3)
-  BACK_HX: 21,
-  BACK_HY: 20,
   HIP_W: 14,
   SH_W: 21,
   CAM_D: 430,
@@ -61,45 +61,24 @@ const C = {
 
 const V = (C.xF + C.xB) / C.s;
 const CYCLE = 0.48;
-const T_RUN_R = 0.48;
-const T_SKID = 0.96;
-const T_PIVOT = 1.22;
-const T_ACCEL = 1.92;
 
-// ==================== PRIMITIVAS DE DESENHO UNIFICADAS ====================
+const T_SKID_START = 0.48;
+const T_SKID_END = 0.96;
+const T_PIVOT_END = 1.22;
+const T_ACCEL_END = 1.92;
+
+const T_STOP_START = 0.48;
+const T_STOP_END = 0.96;
+const T_RECOV_END = 1.48;
+const T_STOP_TOTAL = 2.4;
+
+// ==================== PRIMITIVAS UNIFICADAS DE DESENHO ====================
 
 export interface StickmanShadow {
   cx: number;
   cy: number;
   rx: number;
   ry: number;
-  opacity: number;
-}
-
-export type StickmanDrawItem =
-  | {
-      kind: 'polyline';
-      points: Vec2[];
-      lineWidth: number;
-      /** 0 = frente/perto da câmera (preto sólido), 1 = longe (tom mais suave) */
-      farFactor: number;
-    }
-  | {
-      kind: 'head';
-      cx: number;
-      cy: number;
-      rx: number;
-      ry: number;
-      rotationDeg: number;
-      lineWidth: number;
-      filled: boolean;
-    };
-
-export interface GroundDebris {
-  x: number;
-  y: number;
-  size: number;
-  rotationDeg: number;
   opacity: number;
 }
 
@@ -118,16 +97,41 @@ export interface DustPuff {
   opacity: number;
 }
 
+export type StickmanDrawItem =
+  | {
+      kind: 'polyline';
+      points: Vec2[];
+      lineWidth: number;
+      /** 0 = perto da câmera (preto sólido), 1 = longe (tom grafite-verde) */
+      farFactor: number;
+    }
+  | {
+      kind: 'head';
+      cx: number;
+      cy: number;
+      rx: number;
+      ry: number;
+      rotationDeg: number;
+      lineWidth: number;
+    }
+  | {
+      kind: 'frag';
+      x: number;
+      y: number;
+      size: number;
+      rotationDeg: number;
+      opacity: number;
+    };
+
 export interface RenderableStickmanPose {
   shadow: StickmanShadow;
-  /** Lista já ordenada de trás para frente (Painter's Algorithm / Z-sort real) */
-  items: StickmanDrawItem[];
-  debris: GroundDebris[];
   streaks: GroundStreak[];
   dust: DustPuff[];
+  /** Todos os segmentos, cabeça e fragmentos 3D já ordenados por profundidade Z */
+  items: StickmanDrawItem[];
 }
 
-// ==================== CURVAS BIOMECÂNICAS COMPARTILHADAS ====================
+// ==================== CURVAS E PROJEÇÃO 3D COMPARTILHADAS ====================
 
 function hh(u: number): number {
   const p = 2 * TAU * (u - C.s / 2);
@@ -139,9 +143,6 @@ function dh(u: number): number {
   return 2 * TAU * (C.D1 * Math.sin(p) - 2 * C.D2 * Math.sin(2 * p));
 }
 
-/**
- * Spline Hermite C¹ validada do pé no ar (fase aérea de 20% por passada).
- */
 const SWING_SPLINE = (() => {
   const tau = [0, 0.14, 0.31, 0.5, 0.7, 0.855, 1];
   const pts: Vec2[] = [
@@ -167,7 +168,7 @@ const SWING_SPLINE = (() => {
   return { t, pts, m };
 })();
 
-function footRel(uXRaw: number): Vec2 {
+function footSagittal(uXRaw: number): Vec2 {
   const uX = positiveMod(uXRaw, 1);
   if (uX < C.s) {
     return [C.xF - ((C.xF + C.xB) * uX) / C.s, hh(uX)];
@@ -189,10 +190,10 @@ function footRel(uXRaw: number): Vec2 {
   ];
 }
 
-// Pré-integração da rampa de fase na arrancada (Missão 2)
+// Pré-integração da rampa de fase na arrancada pós-giro 3D
 const accelSpeed = (k: number): number => 0.32 + 0.68 * smoothstep(0, 0.85, k);
 const ACCEL_STEPS = 240;
-const ACCEL_DUR = T_ACCEL - T_PIVOT;
+const ACCEL_DUR = T_ACCEL_END - T_PIVOT_END;
 const ACCEL_U: number[] = [0.3];
 for (let i = 0; i < ACCEL_STEPS; i++) {
   const km = (i + 0.5) / ACCEL_STEPS;
@@ -205,84 +206,45 @@ function getAccelU(k: number): number {
   return lerp(ACCEL_U[i], ACCEL_U[i + 1], idx - i);
 }
 
-// Fragmentos determinísticos de solo da Missão 2 (voam no sentido da derrapagem!)
-const SKID_FRAGS: ReadonlyArray<[number, number, number, number, number, number, number]> = [
-  [0.5, 66, 235, -135, 3.8, 0.4, 420],
-  [0.52, 70, 145, -245, 4.4, 0.46, -360],
-  [0.54, 72, 265, -195, 3.0, 0.42, 520],
-  [0.55, -28, 120, -105, 2.8, 0.34, 280],
-  [0.57, 75, 115, -265, 4.8, 0.48, -410],
-  [0.59, 77, 250, -110, 3.2, 0.38, 480],
-  [0.62, 79, 175, -215, 4.0, 0.44, -330],
-  [0.64, -26, 95, -145, 2.6, 0.34, 310],
-  [0.66, 80, 215, -155, 3.6, 0.42, 390],
-  [0.69, 81, 130, -230, 4.5, 0.45, -450],
-  [0.73, 81, 185, -125, 3.2, 0.38, 340],
-  [0.77, 80, 105, -175, 3.8, 0.4, -290],
-  [0.81, 79, 140, -100, 2.8, 0.34, 370],
-  [0.85, 78, 85, -125, 2.4, 0.32, -260],
-  [1.18, 62, 210, -130, 3.6, 0.36, 420],
-  [1.2, 63, 145, -225, 4.2, 0.42, -380],
-  [1.23, 62, 240, -170, 3.0, 0.38, 460],
-  [1.26, 61, 125, -150, 2.8, 0.34, -300],
-];
+// Projeção perspectiva 3D (CAM_D = 430, pitch = 26°), ancorada para o chão (y=0,z=0) ficar em sy = 0
+const CP = Math.cos(C.CAM_PITCH);
+const SP = Math.sin(C.CAM_PITCH);
+const GROUND_OFFSET_Y = (() => {
+  const yc = -C.Y_FOCUS * CP;
+  const zc = C.Y_FOCUS * SP;
+  const sc = C.CAM_D / (C.CAM_D + zc);
+  return -yc * sc;
+})();
 
-// ==================== CINEMÁTICA INVERSA (2D e 3D) ====================
-
-function ik2d(hip: Vec2, foot: Vec2): { knee: Vec2; ankle: Vec2 } {
-  const dx = foot[0] - hip[0];
-  const dy = foot[1] - hip[1];
-  const d = Math.hypot(dx, dy) || 1;
-  const dc = clamp(d, Math.abs(C.L1 - C.L2) + 0.5, C.L1 + C.L2 - 0.01);
-  const ux = dx / d;
-  const uy = dy / d;
-  const a = (C.L1 * C.L1 - C.L2 * C.L2 + dc * dc) / (2 * dc);
-  const hg = Math.sqrt(Math.max(C.L1 * C.L1 - a * a, 0));
-  return {
-    knee: [hip[0] + ux * a + uy * hg, hip[1] + uy * a - ux * hg],
-    ankle: [hip[0] + ux * dc, hip[1] + uy * dc],
-  };
+function proj(pt: Vec3): ProjPt {
+  const [x, y, z] = pt;
+  const yc = (y - C.Y_FOCUS) * CP + z * SP;
+  const zc = z * CP - (y - C.Y_FOCUS) * SP;
+  const depth = C.CAM_D + zc;
+  const sc = C.CAM_D / Math.max(depth, 80);
+  return [x * sc, -yc * sc - GROUND_OFFSET_Y, sc, depth];
 }
 
-function toe2d(knee: Vec2, ankle: Vec2, uX: number): Vec2 {
-  let sx = ankle[0] - knee[0];
-  let sy = ankle[1] - knee[1];
-  const n = Math.hypot(sx, sy) || 1;
-  sx /= n;
-  sy /= n;
-
-  let fx = sy;
-  let fy = -sx;
-
-  const kickW = uX >= C.s ? 1 - smoothstep(C.s + 0.16, C.s + 0.34, uX) : 0;
-  if (kickW > 0) {
-    const rot = 28 * DEG * kickW;
-    const cs = Math.cos(rot);
-    const sn = Math.sin(rot);
-    const rfx = fx * cs - fy * sn;
-    const rfy = fx * sn + fy * cs;
-    fx = rfx;
-    fy = rfy;
-  }
-
-  const w =
-    uX < C.s ? smoothstep(0, 0.05, uX) * (1 - smoothstep(C.s - 0.09, C.s, uX)) : 0;
-  fx = fx * (1 - w) + w;
-  fy = fy * (1 - w);
-  const m = Math.hypot(fx, fy) || 1;
-  fx /= m;
-  fy /= m;
-
-  if (ankle[1] + C.FOOT * fy > 0) {
-    fy = Math.min(0, -ankle[1] / C.FOOT);
-    const rem = Math.sqrt(Math.max(0, 1 - fy * fy));
-    fx = fx >= 0 ? rem : -rem;
-  }
-
-  return [ankle[0] + C.FOOT * fx, ankle[1] + C.FOOT * fy];
+function depthToFar(depth: number): number {
+  return clamp((depth - 385) / 115, 0, 0.82);
 }
 
-function ik3d(hip: Vec3, foot: Vec3, yaw: number): { knee: Vec3; ankle: Vec3 } {
+/**
+ * Rotaciona um ponto 3D ao redor do eixo vertical Y por um ângulo yaw
+ * (0° = +Z / W ↑, 90° = +X / D →, 180° = -Z / S ↓, 270° = -X / A ←).
+ */
+function rotateY(pt: Vec3, yaw: number): Vec3 {
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  return [pt[0] * cy + pt[2] * sy, pt[1], -pt[0] * sy + pt[2] * cy];
+}
+
+function ik3dWorld(
+  hip: Vec3,
+  foot: Vec3,
+  yaw: number,
+  kneeOutSide: number,
+): { knee: Vec3; ankle: Vec3 } {
   const dx = foot[0] - hip[0];
   const dy = foot[1] - hip[1];
   const dz = foot[2] - hip[2];
@@ -294,9 +256,15 @@ function ik3d(hip: Vec3, foot: Vec3, yaw: number): { knee: Vec3; ankle: Vec3 } {
   const a = (C.L1 * C.L1 - C.L2 * C.L2 + dc * dc) / (2 * dc);
   const hg = Math.sqrt(Math.max(C.L1 * C.L1 - a * a, 0));
 
-  const fx = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const cy = Math.cos(yaw);
+  let fx = sy + kneeOutSide * cy;
   const fy = 0;
-  const fz = Math.sin(yaw);
+  let fz = cy - kneeOutSide * sy;
+  const fn = Math.hypot(fx, fz) || 1;
+  fx /= fn;
+  fz /= fn;
+
   const dot = fx * ux + fy * uy + fz * uz;
   let px = fx - dot * ux;
   let py = fy - dot * uy;
@@ -304,7 +272,7 @@ function ik3d(hip: Vec3, foot: Vec3, yaw: number): { knee: Vec3; ankle: Vec3 } {
   const pn = Math.hypot(px, py, pz);
   if (pn < 1e-4) {
     px = 0;
-    py = -1;
+    py = 1;
     pz = 0;
   } else {
     px /= pn;
@@ -318,112 +286,48 @@ function ik3d(hip: Vec3, foot: Vec3, yaw: number): { knee: Vec3; ankle: Vec3 } {
   };
 }
 
-function toe3d(
+function toe3dWorld(
   knee: Vec3,
   ankle: Vec3,
   yaw: number,
-  mode: 'sprint' | 'brake' | 'support' | 'push',
-  uX = 0,
-  brakeTilt = 0,
+  side: number,
+  mode: 'sprint' | 'brake' | 'support' | 'push' | 'flat' | 'tilt',
+  uXRaw = 0,
+  tiltDeg = 0,
 ): Vec3 {
-  let sx = ankle[0] - knee[0];
-  let sy = ankle[1] - knee[1];
-  const n = Math.hypot(sx, sy) || 1;
-  sx /= n;
-  sy /= n;
-  const c = Math.cos(yaw);
-  const sn = Math.sin(yaw);
-  const sign = c >= 0 ? 1 : -1;
+  const sy = Math.sin(yaw);
+  const cy = Math.cos(yaw);
+  const toeOut = side * 4.2 * Math.abs(cy);
 
-  if (mode === 'brake') {
-    const ang = -brakeTilt * DEG;
+  if (mode === 'flat' || mode === 'support' || mode === 'push') {
     return [
-      ankle[0] + C.FOOT * Math.cos(ang) * c,
-      Math.min(0, ankle[1] + C.FOOT * Math.sin(ang)),
-      ankle[2] + C.FOOT * sn * 0.5,
+      ankle[0] + C.FOOT * sy + toeOut * cy,
+      Math.max(0, ankle[1]),
+      ankle[2] + C.FOOT * cy - toeOut * sy,
     ];
   }
-  if (mode === 'support' || mode === 'push') {
-    return [ankle[0] + C.FOOT * c, Math.min(0, ankle[1]), ankle[2] + C.FOOT * sn];
+
+  if (mode === 'brake' || mode === 'tilt') {
+    const ang = tiltDeg * DEG;
+    const cf = Math.cos(ang);
+    const sf = Math.sin(ang);
+    return [
+      ankle[0] + C.FOOT * cf * sy + toeOut * cy,
+      Math.max(0, ankle[1] + C.FOOT * sf),
+      ankle[2] + C.FOOT * cf * cy - toeOut * sy,
+    ];
   }
 
-  let fx = sign * sy;
-  let fy = -sign * sx;
-  const uNorm = positiveMod(uX, 1);
-  const kickW = uNorm >= C.s ? 1 - smoothstep(C.s + 0.16, C.s + 0.34, uNorm) : 0;
-  if (kickW > 0) {
-    const rot = sign * 28 * DEG * kickW;
-    const cs = Math.cos(rot);
-    const sr = Math.sin(rot);
-    const rfx = fx * cs - fy * sr;
-    const rfy = fx * sr + fy * cs;
-    fx = rfx;
-    fy = rfy;
-  }
-  const w =
-    uNorm < C.s
-      ? smoothstep(0, 0.05, uNorm) * (1 - smoothstep(C.s - 0.09, C.s, uNorm))
-      : 0;
-  fx = fx * (1 - w) + sign * w;
-  fy = fy * (1 - w);
-  const ml = Math.hypot(fx, fy) || 1;
-  fx /= ml;
-  fy /= ml;
-
-  if (ankle[1] + C.FOOT * fy > 0) {
-    fy = Math.min(0, -ankle[1] / C.FOOT);
-    const rem = Math.sqrt(Math.max(0, 1 - fy * fy));
-    fx = fx >= 0 ? rem : -rem;
-  }
-  return [
-    ankle[0] + C.FOOT * fx * Math.abs(c),
-    ankle[1] + C.FOOT * fy,
-    ankle[2] + C.FOOT * sn * 0.4,
-  ];
-}
-
-function ikBack3d(hip: Vec3, foot: Vec3, kneeOutX: number, forwardZ: 1 | -1): {
-  knee: Vec3;
-  ankle: Vec3;
-} {
-  const dx = foot[0] - hip[0];
-  const dy = foot[1] - hip[1];
-  const dz = foot[2] - hip[2];
-  const d = Math.hypot(dx, dy, dz) || 1;
-  const dc = clamp(d, Math.abs(C.L1 - C.L2) + 0.5, C.L1 + C.L2 - 0.01);
-  const ux = dx / d;
-  const uy = dy / d;
-  const uz = dz / d;
-  const a = (C.L1 * C.L1 - C.L2 * C.L2 + dc * dc) / (2 * dc);
-  const hg = Math.sqrt(Math.max(C.L1 * C.L1 - a * a, 0));
-
-  const fn = Math.hypot(kneeOutX, 1);
-  const fx = kneeOutX / fn;
-  const fy = 0;
-  const fz = forwardZ / fn;
-  const dot = fx * ux + fy * uy + fz * uz;
-  let px = fx - dot * ux;
-  let py = fy - dot * uy;
-  let pz = fz - dot * uz;
-  const pn = Math.hypot(px, py, pz) || 1;
-  px /= pn;
-  py /= pn;
-  pz /= pn;
-
-  return {
-    knee: [hip[0] + ux * a + px * hg, hip[1] + uy * a + py * hg, hip[2] + uz * a + pz * hg],
-    ankle: [hip[0] + ux * dc, hip[1] + uy * dc, hip[2] + uz * dc],
-  };
-}
-
-function toeBack3d(knee: Vec3, ankle: Vec3, uXRaw: number, side: number, forwardZ: 1 | -1): Vec3 {
-  let sz = (ankle[2] - knee[2]) * forwardZ;
-  let sy = ankle[1] - knee[1];
-  const n = Math.hypot(sz, sy) || 1;
-  sz /= n;
-  sy /= n;
-  let fz = -sy;
-  let fy = sz;
+  const dsx = ankle[0] - knee[0];
+  const dsy = ankle[1] - knee[1];
+  const dsz = ankle[2] - knee[2];
+  let sFwd = dsx * sy + dsz * cy;
+  let sUp = dsy;
+  const n = Math.hypot(sFwd, sUp) || 1;
+  sFwd /= n;
+  sUp /= n;
+  let ff = -sUp;
+  let fu = sFwd;
 
   const uX = positiveMod(uXRaw, 1);
   const kickW = uX >= C.s ? 1 - smoothstep(C.s + 0.16, C.s + 0.34, uX) : 0;
@@ -431,573 +335,83 @@ function toeBack3d(knee: Vec3, ankle: Vec3, uXRaw: number, side: number, forward
     const rot = -28 * DEG * kickW;
     const cs = Math.cos(rot);
     const sn = Math.sin(rot);
-    const rfz = fz * cs - fy * sn;
-    const rfy = fz * sn + fy * cs;
-    fz = rfz;
-    fy = rfy;
+    const rff = ff * cs - fu * sn;
+    const rfu = ff * sn + fu * cs;
+    ff = rff;
+    fu = rfu;
   }
 
   const w =
     uX < C.s ? smoothstep(0, 0.05, uX) * (1 - smoothstep(C.s - 0.09, C.s, uX)) : 0;
-  fz = fz * (1 - w) + w;
-  fy = fy * (1 - w);
-  const m = Math.hypot(fz, fy) || 1;
-  fz /= m;
-  fy /= m;
+  ff = ff * (1 - w) + w;
+  fu = fu * (1 - w);
+  const ml = Math.hypot(ff, fu) || 1;
+  ff /= ml;
+  fu /= ml;
 
-  if (ankle[1] + C.FOOT * fy < 0) {
-    fy = Math.max(0, -ankle[1] / C.FOOT);
-    fz = Math.sqrt(Math.max(0, 1 - fy * fy));
+  if (ankle[1] + C.FOOT * fu < 0) {
+    fu = Math.max(0, -ankle[1] / C.FOOT);
+    ff = Math.sqrt(Math.max(0, 1 - fu * fu));
   }
 
   return [
-    ankle[0] + side * 4.2,
-    ankle[1] + C.FOOT * fy,
-    ankle[2] + C.FOOT * fz * forwardZ,
+    ankle[0] + C.FOOT * ff * sy + toeOut * cy,
+    ankle[1] + C.FOOT * fu,
+    ankle[2] + C.FOOT * ff * cy - toeOut * sy,
   ];
 }
 
-// Projeção perspectiva 3D da Missão 3 (CAM_D = 430, pitch = 26°),
-// alinhada para que o pé apoiado no chão (y=0, z=0) fique próximo a screenY = 0.
-const CP = Math.cos(C.CAM_PITCH);
-const SP = Math.sin(C.CAM_PITCH);
-const GROUND_SCREEN_OFFSET_Y = (() => {
-  const yc = -C.Y_FOCUS * CP;
-  const zc = C.Y_FOCUS * SP;
-  const sc = C.CAM_D / (C.CAM_D + zc);
-  return -yc * sc;
-})();
+// ==================== PROJETOR + Z-SORT UNIFICADO DO ESQUELETO 3D ====================
 
-function project3D(pt: Vec3): ProjPt {
-  const [x, y, z] = pt;
-  const yc = (y - C.Y_FOCUS) * CP + z * SP;
-  const zc = z * CP - (y - C.Y_FOCUS) * SP;
-  const depth = C.CAM_D + zc;
-  const sc = C.CAM_D / Math.max(depth, 80);
-  return [x * sc, -yc * sc - GROUND_SCREEN_OFFSET_Y, sc, depth];
+interface Skeleton3D {
+  hipC: Vec3;
+  H: number;
+  neck: Vec3;
+  head: Vec3;
+  headRot: number;
+  legs: Array<{ hip: Vec3; knee: Vec3; ankle: Vec3; toe: Vec3 }>;
+  arms: Array<{ sh: Vec3; el: Vec3; hand: Vec3 }>;
 }
 
-// ==================== 1. POSTURA PARADA (IDLE) ====================
-
-export function computeIdlePose(elapsed: number): RenderableStickmanPose {
-  const breath = Math.sin(elapsed * 2.5) * 2.6;
-  const hipY = -88 + breath * 0.35;
-  const neckY = hipY - C.TORSO + breath * 0.65;
-  const shY = hipY - C.TORSO * 0.9 + breath * 0.65;
-  const headY = neckY - 21;
-
-  return {
-    shadow: { cx: 0, cy: 2, rx: 32, ry: 5.2, opacity: 0.28 },
-    items: [
-      { kind: 'polyline', points: [[0, hipY], [-16, -42], [-22, 0], [-32, 0]], lineWidth: 5.2, farFactor: 0.15 },
-      { kind: 'polyline', points: [[0, hipY], [16, -42], [22, 0], [32, 0]], lineWidth: 5.4, farFactor: 0 },
-      { kind: 'polyline', points: [[0, hipY], [0, neckY]], lineWidth: 5.8, farFactor: 0 },
-      { kind: 'polyline', points: [[0, shY], [-22, shY + 30], [-28, shY + 56]], lineWidth: 5.0, farFactor: 0.1 },
-      { kind: 'polyline', points: [[0, shY], [22, shY + 30], [28, shY + 56]], lineWidth: 5.2, farFactor: 0 },
-      { kind: 'head', cx: 0, cy: headY, rx: C.HX * 0.92, ry: C.HY * 0.95, rotationDeg: 0, lineWidth: 5.0, filled: true },
-    ],
-    debris: [],
-    streaks: [],
-    dust: [],
-  };
+interface ExtraZFrag {
+  pt3d: Vec3;
+  size: number;
+  opacity: number;
+  rotationDeg: number;
 }
 
-// ==================== 2. SPRINT HORIZONTAL (MISSÃO 1) ====================
-
-export function computeHorizontalSprintPose(
-  uRaw: number,
-  facingX: 1 | -1,
+function projectSkeletonToPose(
+  sk: Skeleton3D,
+  shadowBaseRx: number,
+  shadowBaseRy: number,
+  shadowLiftMinH: number,
+  shadowLiftSpan: number,
+  shadowOpacityDrop: number,
+  streaks: GroundStreak[],
+  dust: DustPuff[],
+  frags3d: ExtraZFrag[],
 ): RenderableStickmanPose {
-  const u = positiveMod(uRaw, 1);
-  const H = hh(u);
-  const hip: Vec2 = [0, -H];
+  const shP = proj([sk.hipC[0], 0, sk.hipC[2]]);
+  const lift = clamp((sk.H - shadowLiftMinH) / shadowLiftSpan, 0, 1);
 
-  const legs = [u, positiveMod(u + 0.5, 1)].map((uX) => {
-    const f = footRel(uX);
-    const r = ik2d(hip, [hip[0] + f[0], hip[1] + f[1]]);
-    return { knee: r.knee, ankle: r.ankle, toe: toe2d(r.knee, r.ankle, uX) };
-  });
-
-  const lean = (47 + 2.5 * Math.cos(2 * TAU * (u - C.s / 2))) * DEG;
-  const dir: Vec2 = [Math.sin(lean), -Math.cos(lean)];
-  const neck: Vec2 = [hip[0] + dir[0] * C.TORSO, hip[1] + dir[1] * C.TORSO];
-  const sh: Vec2 = [hip[0] + dir[0] * C.TORSO * 0.92, hip[1] + dir[1] * C.TORSO * 0.92];
-
-  const impactWave = Math.cos(2 * TAU * (u - 0.16));
-  const headAngle = lean + (11 + 8.5 * impactWave) * DEG;
-  const headDrop = 3.2 * impactWave;
-  const head: Vec2 = [
-    neck[0] + Math.sin(headAngle) * 21,
-    neck[1] - Math.cos(headAngle) * 21 + headDrop,
-  ];
-  const headTilt = (22 + 7 * impactWave) * facingX;
-
-  const uPeak = 0.9;
-  const arms = [u, positiveMod(u + 0.5, 1)].map((phase) => {
-    const c = Math.cos(TAU * (phase - uPeak));
-    const a = (-51 - 67 * c) * DEG;
-    const fl = (79 - 2 * c) * DEG;
-    const el: Vec2 = [sh[0] + Math.sin(a) * C.UA, sh[1] + Math.cos(a) * C.UA];
-    const hand: Vec2 = [el[0] + Math.sin(a + fl) * C.FA, el[1] + Math.cos(a + fl) * C.FA];
-    return { el, hand };
-  });
-
-  // Espelha eixo X quando correndo para a esquerda (facingX = -1)
-  const fx = (pt: Vec2): Vec2 => [pt[0] * facingX, pt[1]];
-
-  const lift = clamp((H - 69) / 23, 0, 1);
-
-  return {
-    shadow: {
-      cx: 6 * facingX,
-      cy: 1.5,
-      rx: 44 - 13 * lift,
-      ry: 5.2 - 1.6 * lift,
-      opacity: 0.32 * (1 - 0.42 * lift),
-    },
-    items: [
-      // Camada traseira (membros distantes)
-      {
-        kind: 'polyline',
-        points: [fx(hip), fx(legs[1].knee), fx(legs[1].ankle), fx(legs[1].toe)],
-        lineWidth: 4.8,
-        farFactor: 0.72,
-      },
-      {
-        kind: 'polyline',
-        points: [fx(sh), fx(arms[1].el), fx(arms[1].hand)],
-        lineWidth: 4.6,
-        farFactor: 0.72,
-      },
-      // Tronco e cabeça (camada central)
-      {
-        kind: 'polyline',
-        points: [fx(hip), fx(neck)],
-        lineWidth: 5.8,
-        farFactor: 0,
-      },
-      {
-        kind: 'head',
-        cx: head[0] * facingX,
-        cy: head[1],
-        rx: C.HX,
-        ry: C.HY,
-        rotationDeg: headTilt,
-        lineWidth: 5.0,
-        filled: true,
-      },
-      // Camada frontal (membros próximos)
-      {
-        kind: 'polyline',
-        points: [fx(hip), fx(legs[0].knee), fx(legs[0].ankle), fx(legs[0].toe)],
-        lineWidth: 5.5,
-        farFactor: 0,
-      },
-      {
-        kind: 'polyline',
-        points: [fx(sh), fx(arms[0].el), fx(arms[0].hand)],
-        lineWidth: 5.3,
-        farFactor: 0,
-      },
-    ],
-    debris: [],
-    streaks: [],
-    dust: [],
+  const shadow: StickmanShadow = {
+    cx: shP[0],
+    cy: shP[1],
+    rx: (shadowBaseRx - 14 * lift) * shP[2],
+    ry: (shadowBaseRy - 3.2 * lift) * shP[2],
+    opacity: 0.34 * (1 - shadowOpacityDrop * lift),
   };
-}
-
-// ==================== 3. FRENAGEM, GIRO 3D E ARRANCADA (MISSÃO 2) ====================
-
-export function computeSkidSequencePose(
-  tRaw: number,
-  originDir: 1 | -1,
-): RenderableStickmanPose {
-  const t = clamp(tRaw, T_RUN_R, T_ACCEL);
-
-  let yaw: number;
-  let H: number;
-  let hipC: Vec3;
-  let legsTarget: Array<[Vec3, 'sprint' | 'brake' | 'support' | 'push', number, number]>;
-  let lean: number;
-  let headAng: number;
-  let headDrop: number;
-  let headTilt: number;
-  let armParams: Array<[number, number]>;
-
-  if (t < T_SKID) {
-    // Ato 2: Frenagem / derrapagem
-    const k = (t - T_RUN_R) / (T_SKID - T_RUN_R);
-    yaw = 0;
-    const H0s = hh(0.5);
-    H = lerp(H0s, 59.5, smoothstep(0, 0.68, k)) - 2.0 * Math.sin(Math.PI * smoothstep(0.2, 0.95, k));
-    hipC = [0, -H, 0];
-
-    const f1x = lerp(55, 82, smoothstep(0, 0.48, k)) - 4 * smoothstep(0.72, 1, k);
-    const brakeTilt = 32 * Math.sin(Math.PI * clamp(k / 0.92, 0, 1));
-
-    const f0s = footRel(0.5);
-    const dropK = smoothstep(0, 0.34, k);
-    const f0x = lerp(f0s[0], -26, smoothstep(0, 0.52, k));
-    const f0y = lerp(-H0s + f0s[1], 0, dropK);
-
-    legsTarget = [
-      [[f0x, f0y, C.HIP_Z], dropK > 0.85 ? 'support' : 'sprint', 0.5, 0],
-      [[f1x, 0, -C.HIP_Z], 'brake', 0, brakeTilt],
-    ];
-
-    const lean0 = (47 + 2.5 * Math.cos(2 * TAU * (0.5 - C.s / 2))) * DEG;
-    lean = lerp(lean0, -31 * DEG, smoothstep(0, 0.58, k));
-
-    const iw0 = Math.cos(2 * TAU * (0.5 - 0.16));
-    const ha0 = lean0 + (11 + 8.5 * iw0) * DEG;
-    headAng =
-      lerp(ha0, -14 * DEG, smoothstep(0.08, 0.78, k)) +
-      12 * DEG * Math.sin(Math.PI * clamp(k / 0.42, 0, 1));
-    headDrop = lerp(3.2 * iw0, 1.5, smoothstep(0, 0.6, k));
-    headTilt = lerp(22 + 7 * iw0, -14, smoothstep(0.05, 0.75, k));
-
-    const c0 = Math.cos(TAU * (0.5 - 0.9));
-    const c1 = Math.cos(TAU * (0.0 - 0.9));
-    armParams = [
-      [
-        lerp((-51 - 67 * c0) * DEG, 58 * DEG, smoothstep(0, 0.62, k)),
-        lerp((79 - 2 * c0) * DEG, 36 * DEG, smoothstep(0, 0.62, k)),
-      ],
-      [
-        lerp((-51 - 67 * c1) * DEG, -84 * DEG, smoothstep(0, 0.62, k)),
-        lerp((79 - 2 * c1) * DEG, 48 * DEG, smoothstep(0, 0.62, k)),
-      ],
-    ];
-  } else if (t < T_PIVOT) {
-    // Ato 3: Parada + Giro 3D de 180° em 0.26s
-    const k = (t - T_SKID) / (T_PIVOT - T_SKID);
-    yaw = Math.PI * smoothstep(0.06, 0.88, k);
-
-    const Hend = hh(0.3) - 3.0;
-    H = lerp(59.5, Hend, smoothstep(0.28, 1, k)) - 2.0 * Math.sin(Math.PI * k);
-    hipC = [0, -H, 0];
-
-    const f0e = footRel(0.8);
-    const liftK = smoothstep(0.45, 1, k);
-    const f0x = lerp(-26, -f0e[0] * 0.86, smoothstep(0.25, 1, k));
-    const f0y = lerp(0, -Hend + f0e[1] + 2.0, liftK);
-    const f1x = lerp(78, 67, smoothstep(0, 1, k));
-
-    const rz = Math.cos(yaw);
-    legsTarget = [
-      [[f0x, f0y, C.HIP_Z * rz], liftK > 0.25 ? 'sprint' : 'support', 0.8, 0],
-      [[f1x, 0, -C.HIP_Z * rz], 'push', 0.3, 0],
-    ];
-
-    lean = lerp(-31 * DEG, -55 * DEG, smoothstep(0.12, 1, k));
-    const iwe = Math.cos(2 * TAU * (0.3 - 0.16));
-    const hae = -55 * DEG - (11 + 8.5 * iwe) * DEG;
-    headAng = lerp(-14 * DEG, hae, smoothstep(0.1, 0.95, k));
-    headDrop = lerp(1.5, 3.2 * iwe, smoothstep(0.2, 1, k));
-    headTilt = lerp(-14, -(22 + 7 * iwe), smoothstep(0.15, 0.95, k));
-
-    const c1e = Math.cos(TAU * (0.3 - 0.9));
-    const c0e = Math.cos(TAU * (0.8 - 0.9));
-    armParams = [
-      [
-        lerp(58 * DEG, -(-51 - 67 * c0e) * DEG, smoothstep(0.1, 1, k)),
-        lerp(36 * DEG, -(79 - 2 * c0e) * DEG, smoothstep(0.1, 1, k)),
-      ],
-      [
-        lerp(-84 * DEG, -(-51 - 67 * c1e) * DEG, smoothstep(0.1, 1, k)),
-        lerp(48 * DEG, -(79 - 2 * c1e) * DEG, smoothstep(0.1, 1, k)),
-      ],
-    ];
-  } else {
-    // Ato 4: Arrancada explosiva e aceleração
-    const k = (t - T_PIVOT) / (T_ACCEL - T_PIVOT);
-    yaw = Math.PI;
-    const u1 = positiveMod(getAccelU(k), 1);
-    const u0 = positiveMod(u1 + 0.5, 1);
-    const ramp = smoothstep(0, 0.78, k);
-    const hipOff = 3.0 * (1 - ramp);
-    const strideScale = lerp(0.86, 1.0, ramp);
-    H = hh(u1) - hipOff;
-    hipC = [0, -H, 0];
-
-    const f0 = footRel(u0);
-    const f1 = footRel(u1);
-    const pushExtra = 10.0 * (1 - smoothstep(0, 0.14, k));
-    const f0x = -f0[0] * (u0 < C.s ? 1 : strideScale);
-    const f0y = u0 < C.s ? 0 : -H + f0[1] + 2.0 * (1 - ramp);
-    const f1x =
-      -f1[0] * (u1 < C.s ? 1 : strideScale) + (u1 < C.s + 0.04 ? pushExtra : 0);
-    const f1y = u1 < C.s ? 0 : -H + f1[1] + 2.0 * (1 - ramp);
-
-    legsTarget = [
-      [[f0x, f0y, -C.HIP_Z], 'sprint', u0, 0],
-      [[f1x, f1y, C.HIP_Z], 'sprint', u1, 0],
-    ];
-
-    const baseLean = lerp(55, 47, ramp);
-    lean = -(baseLean + 2.5 * Math.cos(2 * TAU * (u1 - C.s / 2))) * DEG;
-    const iw = Math.cos(2 * TAU * (u1 - 0.16));
-    headAng = lean - (11 + 8.5 * iw) * DEG;
-    headDrop = 3.2 * iw;
-    headTilt = -(22 + 7 * iw);
-
-    armParams = [u0, u1].map((ph) => {
-      const c = Math.cos(TAU * (ph - 0.9));
-      return [-(-51 - 67 * c) * DEG, -(79 - 2 * c) * DEG];
-    });
-  }
-
-  const rz = Math.cos(yaw);
-  const rx = -Math.sin(yaw);
-  const hipSockets: Vec3[] = [
-    [hipC[0] + C.HIP_Z * rx, hipC[1], hipC[2] + C.HIP_Z * rz],
-    [hipC[0] - C.HIP_Z * rx, hipC[1], hipC[2] - C.HIP_Z * rz],
-  ];
-
-  const legs = [0, 1].map((idx) => {
-    const [tgt, mode, uX, btilt] = legsTarget[idx];
-    const hs = hipSockets[idx];
-    const r = ik3d(hs, tgt, yaw);
-    return {
-      hip: hs,
-      knee: r.knee,
-      ankle: r.ankle,
-      toe: toe3d(r.knee, r.ankle, yaw, mode, uX, btilt),
-      z: hs[2],
-    };
-  });
-
-  const dxT = Math.sin(lean);
-  const dyT = -Math.cos(lean);
-  const neck: Vec3 = [hipC[0] + dxT * C.TORSO, hipC[1] + dyT * C.TORSO, 0];
-  const shC: Vec3 = [hipC[0] + dxT * C.TORSO * 0.92, hipC[1] + dyT * C.TORSO * 0.92, 0];
-  const shSockets: Vec3[] = [
-    [shC[0] + C.SH_Z * rx, shC[1], shC[2] + C.SH_Z * rz],
-    [shC[0] - C.SH_Z * rx, shC[1], shC[2] - C.SH_Z * rz],
-  ];
-
-  const head: Vec3 = [
-    neck[0] + Math.sin(headAng) * 21,
-    neck[1] - Math.cos(headAng) * 21 + headDrop,
-    0,
-  ];
-
-  const arms = [0, 1].map((idx) => {
-    const sh = shSockets[idx];
-    const [a, fl] = armParams[idx];
-    const zSw = Math.sin(yaw) * (idx === 0 ? 1 : -1) * 10;
-    const el: Vec3 = [sh[0] + Math.sin(a) * C.UA, sh[1] + Math.cos(a) * C.UA, sh[2] + zSw];
-    const hand: Vec3 = [
-      el[0] + Math.sin(a + fl) * C.FA,
-      el[1] + Math.cos(a + fl) * C.FA,
-      el[2] + zSw * 0.5,
-    ];
-    return { sh, el, hand, z: sh[2] };
-  });
-
-  // Ordenação Z real (troca suave no meio do giro 3D em yaw = 90°!)
-  const legsZ = [...legs].sort((a, b) => a.z - b.z);
-  const armsZ = [...arms].sort((a, b) => a.z - b.z);
-
-  const fx = (p: Vec3): Vec2 => [p[0] * originDir, p[1]];
-  const lift = clamp((H - 58) / 34, 0, 1);
-
-  // Fragmentos do solo e riscos de derrapagem (Missão 2)
-  const debris: GroundDebris[] = [];
-  const streaks: GroundStreak[] = [];
-  const G = 620;
-
-  if (t >= T_RUN_R + 0.02 && t <= T_SKID - 0.04) {
-    const k = (t - T_RUN_R) / (T_SKID - T_RUN_R);
-    const op = 0.55 * Math.sin(Math.PI * k);
-    const xBase = lerp(55, 81, smoothstep(0, 0.48, k));
-    streaks.push(
-      { x1: (xBase - 4) * originDir, y1: -2, x2: (xBase + 22) * originDir, y2: -7, opacity: op },
-      { x1: (xBase + 4) * originDir, y1: -1, x2: (xBase + 34) * originDir, y2: -3, opacity: op },
-      { x1: (xBase - 98) * originDir, y1: -1, x2: (xBase - 74) * originDir, y2: -4, opacity: op },
-    );
-  }
-
-  for (const [t0, x0, vx, vy, sz, life, rotSpd] of SKID_FRAGS) {
-    const dt = t - t0;
-    if (dt < 0 || dt > life) continue;
-    const x = (x0 + vx * dt) * originDir;
-    const y = Math.min(0, vy * dt + 0.5 * G * dt * dt);
-    const opacity = 1 - smoothstep(life * 0.55, life, dt);
-    debris.push({ x, y, size: sz, rotationDeg: rotSpd * dt * originDir, opacity });
-  }
-
-  return {
-    shadow: {
-      cx: 12 * Math.cos(yaw) * originDir,
-      cy: 1.5,
-      rx: 50 - 18 * lift,
-      ry: 5.2 - 1.8 * lift,
-      opacity: 0.34 * (1 - 0.45 * lift),
-    },
-    items: [
-      {
-        kind: 'polyline',
-        points: [fx(legsZ[0].hip), fx(legsZ[0].knee), fx(legsZ[0].ankle), fx(legsZ[0].toe)],
-        lineWidth: 4.8,
-        farFactor: 0.72,
-      },
-      {
-        kind: 'polyline',
-        points: [fx(armsZ[0].sh), fx(armsZ[0].el), fx(armsZ[0].hand)],
-        lineWidth: 4.6,
-        farFactor: 0.72,
-      },
-      {
-        kind: 'polyline',
-        points: [fx(hipC), fx(neck)],
-        lineWidth: 5.8,
-        farFactor: 0,
-      },
-      {
-        kind: 'head',
-        cx: head[0] * originDir,
-        cy: head[1],
-        rx: C.HX,
-        ry: C.HY,
-        rotationDeg: headTilt * originDir,
-        lineWidth: 5.0,
-        filled: true,
-      },
-      {
-        kind: 'polyline',
-        points: [fx(legsZ[1].hip), fx(legsZ[1].knee), fx(legsZ[1].ankle), fx(legsZ[1].toe)],
-        lineWidth: 5.5,
-        farFactor: 0,
-      },
-      {
-        kind: 'polyline',
-        points: [fx(armsZ[1].sh), fx(armsZ[1].el), fx(armsZ[1].hand)],
-        lineWidth: 5.3,
-        farFactor: 0,
-      },
-    ],
-    debris,
-    streaks,
-    dust: [],
-  };
-}
-
-// ==================== 4. SPRINT VERTICAL 3D — COSTAS (W) E FRENTE (S) ====================
-
-/**
- * Missão 3 (forwardZ = +1 -> Vista das Costas correndo para cima W)
- * e versão provisória frontal (forwardZ = -1 -> correndo para baixo S).
- */
-export function computeVerticalSprintPose(
-  uRaw: number,
-  forwardZ: 1 | -1,
-): RenderableStickmanPose {
-  const u = positiveMod(uRaw, 1);
-  const H = hh(u);
-  const boundWave = Math.cos(TAU * (u - C.s / 2));
-  const hipX = 8.5 * boundWave;
-  const hipRoll = -9.5 * DEG * boundWave;
-  const hipYaw = -12.0 * DEG * Math.cos(TAU * (u - 0.9)) * forwardZ;
-  const hipC: Vec3 = [hipX, H, 0];
-
-  const legs = (
-    [
-      [0, 1],
-      [1, -1],
-    ] as const
-  ).map(([idx, side]) => {
-    const uX = positiveMod(u + (idx === 0 ? 0 : 0.5), 1);
-    const hs: Vec3 = [
-      hipC[0] + side * C.HIP_W * Math.cos(hipRoll),
-      hipC[1] + side * C.HIP_W * Math.sin(hipRoll),
-      hipC[2] + side * C.HIP_W * Math.sin(hipYaw),
-    ];
-    const [fzSag, dyDown] = footSagittalForVertical(uX);
-    const fy = Math.max(0, H - dyDown);
-    const swingFlare = uX < C.s ? 0 : 6.5 * Math.sin((Math.PI * (uX - C.s)) / (1 - C.s));
-    const fx = side * (16.5 + swingFlare) + 3.0 * boundWave;
-    const r = ikBack3d(hs, [fx, fy, fzSag * forwardZ], side * 0.24, forwardZ);
-    return {
-      hip: hs,
-      knee: r.knee,
-      ankle: r.ankle,
-      toe: toeBack3d(r.knee, r.ankle, uX, side, forwardZ),
-    };
-  });
-
-  const lean = (47 + 2.5 * Math.cos(2 * TAU * (u - C.s / 2))) * DEG;
-  const effortSway = Math.cos(TAU * (u - 0.9));
-  const torsoLat = -11.0 * effortSway;
-  const shRoll = 13.5 * DEG * effortSway;
-  const shYaw = 22.0 * DEG * effortSway * forwardZ;
-
-  const neck: Vec3 = [
-    hipC[0] + torsoLat,
-    hipC[1] + Math.cos(lean) * C.TORSO,
-    hipC[2] + Math.sin(lean) * C.TORSO * forwardZ,
-  ];
-  const shC: Vec3 = [
-    hipC[0] + torsoLat * 0.92,
-    hipC[1] + Math.cos(lean) * C.TORSO * 0.92,
-    hipC[2] + Math.sin(lean) * C.TORSO * 0.92 * forwardZ,
-  ];
-
-  const impactW = Math.cos(2 * TAU * (u - 0.16));
-  const headSwayW = Math.cos(TAU * (u - 0.96));
-  const headAng = lean + (14 + 8.5 * impactW) * DEG;
-  const headDrop = 6.5 + 3.8 * impactW;
-  const head: Vec3 = [
-    neck[0] - 12.5 * headSwayW,
-    neck[1] + Math.cos(headAng) * 20 - headDrop,
-    neck[2] + Math.sin(headAng) * 20 * forwardZ,
-  ];
-  const headRoll = -18.0 * headSwayW;
-
-  const arms = (
-    [
-      [0, 1],
-      [1, -1],
-    ] as const
-  ).map(([idx, side]) => {
-    const ph = positiveMod(u + (idx === 0 ? 0 : 0.5), 1);
-    const sh: Vec3 = [
-      shC[0] + side * C.SH_W * Math.cos(shRoll) * Math.cos(shYaw),
-      shC[1] + side * C.SH_W * Math.sin(shRoll),
-      shC[2] - side * C.SH_W * Math.sin(shYaw),
-    ];
-    const c = Math.cos(TAU * (ph - 0.9));
-    const a = (-51 - 67 * c) * DEG;
-    const fl = (79 - 2 * c) * DEG;
-    const elFlare = side * (14.0 + 7.5 * Math.abs(c));
-    const handX = side * (5.0 + 7.0 * c);
-
-    const el: Vec3 = [
-      sh[0] + elFlare,
-      sh[1] - Math.cos(a) * C.UA,
-      sh[2] + Math.sin(a) * C.UA * forwardZ,
-    ];
-    const hand: Vec3 = [
-      el[0] + handX,
-      el[1] - Math.cos(a + fl) * C.FA,
-      el[2] + Math.sin(a + fl) * C.FA * forwardZ,
-    ];
-    return { sh, el, hand };
-  });
-
-  // Projeção perspectiva 3D + ordenação Z real segmento a segmento
-  const hipP = project3D(hipC);
-  const neckP = project3D(neck);
-  const headP = project3D(head);
-  const s0 = project3D(arms[0].sh);
-  const s1 = project3D(arms[1].sh);
-  const h0 = project3D(legs[0].hip);
-  const h1 = project3D(legs[1].hip);
 
   type ZEntry = { depth: number; item: StickmanDrawItem };
   const zItems: ZEntry[] = [];
 
-  const depthToFar = (depth: number): number => clamp((depth - 385) / 115, 0, 0.8);
+  const hipP = proj(sk.hipC);
+  const neckP = proj(sk.neck);
+  const headP = proj(sk.head);
+  const s0 = proj(sk.arms[0].sh);
+  const s1 = proj(sk.arms[1].sh);
+  const h0 = proj(sk.legs[0].hip);
+  const h1 = proj(sk.legs[1].hip);
 
   zItems.push({
     depth: headP[3],
@@ -1005,15 +419,14 @@ export function computeVerticalSprintPose(
       kind: 'head',
       cx: headP[0],
       cy: headP[1],
-      rx: C.BACK_HX * headP[2],
-      ry: C.BACK_HY * headP[2],
-      rotationDeg: headRoll,
+      rx: C.HX * headP[2],
+      ry: C.HY * headP[2],
+      rotationDeg: sk.headRot,
       lineWidth: Math.max(3.6, 5.2 * headP[2]),
-      filled: true,
     },
   });
 
-  // Pelve, coluna e ombros
+  // Pelve, coluna vertebral e ombros
   const torsoDepth = (hipP[3] + neckP[3]) * 0.5;
   zItems.push(
     {
@@ -1025,7 +438,7 @@ export function computeVerticalSprintPose(
           [h1[0], h1[1]],
         ],
         lineWidth: 4.4 * hipP[2],
-        farFactor: 0.1,
+        farFactor: 0.08,
       },
     },
     {
@@ -1054,10 +467,10 @@ export function computeVerticalSprintPose(
     },
   );
 
-  for (const A of arms) {
-    const ps = project3D(A.sh);
-    const pe = project3D(A.el);
-    const ph = project3D(A.hand);
+  for (const A of sk.arms) {
+    const ps = proj(A.sh);
+    const pe = proj(A.el);
+    const ph = proj(A.hand);
     const d1 = (ps[3] + pe[3]) * 0.5;
     const d2 = (pe[3] + ph[3]) * 0.5;
     zItems.push(
@@ -1069,7 +482,7 @@ export function computeVerticalSprintPose(
             [ps[0], ps[1]],
             [pe[0], pe[1]],
           ],
-          lineWidth: Math.max(3.5, 5.4 * ((ps[2] + pe[2]) * 0.5)),
+          lineWidth: Math.max(3.4, 5.3 * ((ps[2] + pe[2]) * 0.5)),
           farFactor: depthToFar(d1),
         },
       },
@@ -1081,18 +494,18 @@ export function computeVerticalSprintPose(
             [pe[0], pe[1]],
             [ph[0], ph[1]],
           ],
-          lineWidth: Math.max(3.5, 5.4 * ((pe[2] + ph[2]) * 0.5)),
+          lineWidth: Math.max(3.4, 5.3 * ((pe[2] + ph[2]) * 0.5)),
           farFactor: depthToFar(d2),
         },
       },
     );
   }
 
-  for (const L of legs) {
-    const ph = project3D(L.hip);
-    const pk = project3D(L.knee);
-    const pa = project3D(L.ankle);
-    const pt = project3D(L.toe);
+  for (const L of sk.legs) {
+    const ph = proj(L.hip);
+    const pk = proj(L.knee);
+    const pa = proj(L.ankle);
+    const pt = proj(L.toe);
     const d1 = (ph[3] + pk[3]) * 0.5;
     const d2 = (pk[3] + pa[3]) * 0.5;
     zItems.push(
@@ -1104,7 +517,7 @@ export function computeVerticalSprintPose(
             [ph[0], ph[1]],
             [pk[0], pk[1]],
           ],
-          lineWidth: Math.max(3.5, 5.4 * ((ph[2] + pk[2]) * 0.5)),
+          lineWidth: Math.max(3.4, 5.4 * ((ph[2] + pk[2]) * 0.5)),
           farFactor: depthToFar(d1),
         },
       },
@@ -1117,53 +530,962 @@ export function computeVerticalSprintPose(
             [pa[0], pa[1]],
             [pt[0], pt[1]],
           ],
-          lineWidth: Math.max(3.5, 5.4 * ((pk[2] + pa[2]) * 0.5)),
+          lineWidth: Math.max(3.4, 5.4 * ((pk[2] + pa[2]) * 0.5)),
           farFactor: depthToFar(d2),
         },
       },
     );
   }
 
-  // Ordenação Z real: maior profundidade = mais longe da câmera = desenha primeiro!
+  // Fragmentos 3D integrados na ordenação Z real!
+  for (const frag of frags3d) {
+    const fp = proj(frag.pt3d);
+    zItems.push({
+      depth: fp[3],
+      item: {
+        kind: 'frag',
+        x: fp[0],
+        y: fp[1],
+        size: frag.size * fp[2],
+        rotationDeg: frag.rotationDeg,
+        opacity: frag.opacity,
+      },
+    });
+  }
+
+  // Painter's algorithm: maior depth (mais distante da câmera) desenha primeiro
   zItems.sort((a, b) => b.depth - a.depth);
 
-  // Nuvens de poeira saindo de cada pisada (Missão 3)
+  return {
+    shadow,
+    streaks,
+    dust,
+    items: zItems.map((entry) => entry.item),
+  };
+}
+
+// ==================== 1. CORRIDA CIRCULAR 360° (TODAS AS 8 DIREÇÕES + CURVAS) ====================
+
+export function computeSprint360Pose(
+  uRaw: number,
+  yaw: number,
+  bankDeg: number,
+  turnDir: 1 | -1,
+): RenderableStickmanPose {
+  const u0 = positiveMod(uRaw, 1);
+  const u1 = positiveMod(u0 + 0.5, 1);
+  const H = hh(u0);
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+
+  // Transição C¹ suave no hemisfério frontal (SD / S / SA) mantendo 47° exatos em W, D e A
+  const frontW = smoothstep(0.08, -0.78, cy);
+  const backW = smoothstep(-0.08, 0.85, cy);
+
+  const baseLean = 47.0 - 17.0 * frontW;
+  const headDropBase = 3.2 + 3.3 * backW - 2.7 * frontW;
+  const headAngAdd = 11.0 + 3.0 * backW - 5.0 * frontW;
+  const armCenter = -51.0 + 9.0 * frontW;
+
+  const bank = bankDeg * turnDir * DEG;
+  const cb = Math.cos(bank);
+  const sb = Math.sin(bank);
+  const bodyToWorld = (lx: number, ly: number, lz: number): Vec3 => {
+    const bx = lx * cb + ly * sb;
+    const by = -lx * sb + ly * cb;
+    return [bx * cy + lz * sy, by, -bx * sy + lz * cy];
+  };
+
+  const bw = Math.cos(TAU * (u0 - C.s / 2));
+  const hipLx = 8.5 * bw;
+  const hipRoll = -9.5 * DEG * bw;
+  const hipYaw = -12.0 * DEG * Math.cos(TAU * (u0 - 0.9));
+  const hipC = bodyToWorld(hipLx, H, 0);
+
+  const legs = (
+    [
+      [1, u0],
+      [-1, u1],
+    ] as const
+  ).map(([side, uX]) => {
+    const hs = bodyToWorld(
+      hipLx + side * C.HIP_W * Math.cos(hipRoll),
+      H + side * C.HIP_W * Math.sin(hipRoll),
+      side * C.HIP_W * Math.sin(hipYaw),
+    );
+    const [fz, dyDown] = footSagittal(uX);
+    const fy = Math.max(0, H - dyDown);
+    const sf = uX < C.s ? 0 : 6.5 * Math.sin((Math.PI * (uX - C.s)) / (1 - C.s));
+    const fx = side * (16.5 + sf) + 3.0 * bw;
+
+    let footW: Vec3;
+    if (uX < C.s) {
+      footW = [fx * cy + fz * sy, 0, -fx * sy + fz * cy];
+    } else {
+      const fw = bodyToWorld(fx, fy, fz);
+      footW = [fw[0], Math.max(0, fw[1]), fw[2]];
+    }
+    const kneeYaw = yaw + (bankDeg > 0.5 ? 0.08 * turnDir * (bankDeg / 11) : 0);
+    const r = ik3dWorld(hs, footW, kneeYaw, side * 0.24);
+    return {
+      hip: hs,
+      knee: r.knee,
+      ankle: r.ankle,
+      toe: toe3dWorld(r.knee, r.ankle, yaw, side, 'sprint', uX),
+    };
+  });
+
+  const lean = (baseLean + 2.5 * Math.cos(2 * TAU * (u0 - C.s / 2))) * DEG;
+  const es = Math.cos(TAU * (u0 - 0.9));
+  const torsoLat = -11.0 * es;
+  const shRoll = 13.5 * DEG * es;
+  const shYaw = 22.0 * DEG * es;
+
+  const neckL: Vec3 = [
+    hipLx + torsoLat,
+    H + Math.cos(lean) * C.TORSO,
+    Math.sin(lean) * C.TORSO,
+  ];
+  const shCL: Vec3 = [
+    hipLx + torsoLat * 0.92,
+    H + Math.cos(lean) * C.TORSO * 0.92,
+    Math.sin(lean) * C.TORSO * 0.92,
+  ];
+  const neck = bodyToWorld(neckL[0], neckL[1], neckL[2]);
+
+  const iw = Math.cos(2 * TAU * (u0 - 0.16));
+  const hsw = Math.cos(TAU * (u0 - 0.96));
+  const headAng = lean + (headAngAdd + 8.5 * iw) * DEG;
+  const headDrop = headDropBase + 3.8 * iw;
+  const headLeadX = bankDeg > 0.5 ? 5.5 * turnDir * (bankDeg / 11) : 0;
+  const head = bodyToWorld(
+    neckL[0] - 12.5 * hsw + headLeadX,
+    neckL[1] + Math.cos(headAng) * 20 - headDrop,
+    neckL[2] + Math.sin(headAng) * 20,
+  );
+  const headRot = (-18.0 * hsw + bankDeg * turnDir * 0.6) * cy + (22.0 + 7.0 * iw) * sy;
+
+  const arms = (
+    [
+      [1, u0],
+      [-1, u1],
+    ] as const
+  ).map(([side, ph]) => {
+    const shL: Vec3 = [
+      shCL[0] + side * C.SH_W * Math.cos(shRoll) * Math.cos(shYaw),
+      shCL[1] + side * C.SH_W * Math.sin(shRoll),
+      shCL[2] - side * C.SH_W * Math.sin(shYaw),
+    ];
+    const c = Math.cos(TAU * (ph - 0.9));
+    const a = (armCenter - 67.0 * c) * DEG;
+    const fl = (79.0 - 2.0 * c) * DEG;
+    const elL: Vec3 = [
+      shL[0] + side * (14.0 + 7.5 * Math.abs(c)),
+      shL[1] - Math.cos(a) * C.UA,
+      shL[2] + Math.sin(a) * C.UA,
+    ];
+    const hnL: Vec3 = [
+      elL[0] + side * (5.0 + 7.0 * c),
+      elL[1] - Math.cos(a + fl) * C.FA,
+      elL[2] + Math.sin(a + fl) * C.FA,
+    ];
+    return {
+      sh: bodyToWorld(shL[0], shL[1], shL[2]),
+      el: bodyToWorld(elL[0], elL[1], elL[2]),
+      hand: bodyToWorld(hnL[0], hnL[1], hnL[2]),
+    };
+  });
+
+  // Poeira leve seguindo a tangente da corrida atrás de cada pisada
   const dust: DustPuff[] = [];
   for (const [side, uOff] of [
     [1, 0],
     [-1, 0.5],
   ] as const) {
-    const uX = positiveMod(u + uOff, 1);
+    const uX = positiveMod(u0 + uOff, 1);
     if (uX < 0.34) {
       const k = uX / 0.34;
-      const zDust = (C.xF - V * uX - 18 * k) * forwardZ;
-      const xDust = side * 17.5;
-      const dp = project3D([xDust, 2 + 8 * k, zDust]);
-      const r = (2.8 + 4.8 * k) * dp[2];
-      dust.push({ x: dp[0], y: dp[1], radius: r, opacity: 0.48 * (1 - k) });
-      const dp2 = project3D([xDust + side * (5 + 6 * k), 1 + 5 * k, zDust - 10 * k * forwardZ]);
-      dust.push({ x: dp2[0], y: dp2[1], radius: r * 0.65, opacity: 0.34 * (1 - k) });
+      const zD = C.xF - V * uX - 18 * k;
+      const xD = side * 17.5 - (bankDeg / 11) * 12 * k * turnDir;
+      const wx = xD * cy + zD * sy;
+      const wz = -xD * sy + zD * cy;
+      const dp = proj([wx, 2 + 8 * k, wz]);
+      dust.push({
+        x: dp[0],
+        y: dp[1],
+        radius: (2.6 + 4.4 * k) * dp[2],
+        opacity: 0.48 * (1 - k),
+      });
     }
   }
 
-  const shP = project3D([hipC[0], 0, 0]);
-  const lift = clamp((H - 69) / 23, 0, 1);
-
-  return {
-    shadow: {
-      cx: shP[0],
-      cy: shP[1],
-      rx: (38 - 12 * lift) * shP[2],
-      ry: (10 - 3.2 * lift) * shP[2],
-      opacity: 0.32 * (1 - 0.44 * lift),
-    },
-    items: zItems.map((entry) => entry.item),
-    debris: [],
-    streaks: [],
+  return projectSkeletonToPose(
+    { hipC, H, neck, head, headRot, legs, arms },
+    38,
+    10,
+    69,
+    23,
+    0.44,
+    [],
     dust,
-  };
+    [],
+  );
 }
 
-function footSagittalForVertical(uX: number): Vec2 {
-  return footRel(uX);
+// ==================== 2. FRENAGEM, GIRO 3D E ARRANCADA EM 360° ====================
+
+const SKID_FRAGS_3D: ReadonlyArray<
+  [number, number, number, number, number, number, number, number, number]
+> = [
+  [0.5, -18, 68, -42, 175, 185, 4.0, 0.4, 420],
+  [0.52, -18, 72, 36, 235, 130, 4.4, 0.44, -360],
+  [0.54, -17, 74, -55, 200, 205, 3.2, 0.4, 520],
+  [0.55, 22, -26, 30, 125, 115, 2.8, 0.34, 280],
+  [0.57, -18, 76, 48, 255, 110, 4.6, 0.45, -410],
+  [0.59, -17, 78, -28, 135, 195, 3.2, 0.38, 480],
+  [0.62, -18, 80, 52, 215, 150, 4.0, 0.42, -330],
+  [0.64, 22, -26, -26, 145, 95, 2.6, 0.34, 310],
+  [0.66, -18, 81, -46, 170, 175, 3.6, 0.4, 390],
+  [0.69, -18, 81, 38, 230, 120, 4.2, 0.44, -450],
+  [0.73, -18, 80, -34, 140, 155, 3.2, 0.38, 340],
+  [0.77, -18, 79, 40, 180, 105, 3.8, 0.38, -290],
+  [0.81, -18, 78, -26, 115, 125, 2.8, 0.34, 370],
+  [0.85, -18, 77, 22, 130, 85, 2.4, 0.3, -260],
+  [1.18, 16, 67, 40, 155, 170, 3.8, 0.36, 420],
+  [1.2, 16, 68, -36, 225, 125, 4.2, 0.4, -380],
+  [1.23, 16, 66, 48, 180, 195, 3.2, 0.36, 460],
+  [1.26, 15, 65, -26, 160, 110, 2.8, 0.34, -300],
+];
+
+/**
+ * Generaliza a Frenada Vertical 3D validada para QUALQUER ângulo originYaw:
+ * - originYaw = 0° (W -> S) e 180° (S -> W): 100% idêntico à Frenada Vertical;
+ * - originYaw = 90° (D -> A) e 270° (A -> D): Frenada Horizontal na mesma câmera 3D;
+ * - originYaw = 45°, 135°, 225°, 315°: Frenada Diagonal 3D completa com partículas!
+ */
+export function computeSkid360Pose(
+  tRaw: number,
+  originYaw: number,
+): RenderableStickmanPose {
+  const t = clamp(tRaw, T_SKID_START, T_ACCEL_END);
+
+  // Adapta inclinação inicial e final conforme o hemisfério frontal/traseiro do ângulo
+  const cyStart = Math.cos(originYaw);
+  const frontStart = smoothstep(0.08, -0.78, cyStart);
+  const backStart = smoothstep(-0.08, 0.85, cyStart);
+  const L_START = 47.0 - 17.0 * frontStart;
+  const HD_START = 3.2 + 3.3 * backStart - 2.7 * frontStart;
+  const HA_START = 11.0 + 3.0 * backStart - 5.0 * frontStart;
+  const AC_START = -51.0 + 9.0 * frontStart;
+
+  const cyEnd = Math.cos(originYaw + Math.PI);
+  const frontEnd = smoothstep(0.08, -0.78, cyEnd);
+  const backEnd = smoothstep(-0.08, 0.85, cyEnd);
+  const L_END = 47.0 - 17.0 * frontEnd;
+  const L_LAUNCH = L_END + 8.0;
+  const HD_END = 3.2 + 3.3 * backEnd - 2.7 * frontEnd;
+  const HA_END = 11.0 + 3.0 * backEnd - 5.0 * frontEnd;
+  const AC_END = -51.0 + 9.0 * frontEnd;
+
+  let localYaw: number;
+  let H: number;
+  let hipC: Vec3;
+  let hipRoll: number;
+  let hipYaw: number;
+  let legsSpec: Array<[Vec3, 'sprint' | 'brake' | 'support' | 'push', number, number]>;
+  let lean: number | null = null;
+  let worldLeanZ = 0;
+  let torsoLat: number;
+  let shRoll: number;
+  let shYaw: number;
+  let headAng = 0;
+  let worldHeadZ = 0;
+  let headDrop: number;
+  let headLat: number;
+  let headRoll: number;
+  let armSpecs: Array<[number, number, number, number]>;
+
+  if (t < T_SKID_END) {
+    // Ato 2: Frenagem / Derrapagem
+    const k = (t - T_SKID_START) / (T_SKID_END - T_SKID_START);
+    localYaw = 26 * DEG * smoothstep(0, 0.55, k);
+    const Hs = hh(0.5);
+    H = lerp(Hs, 59.5, smoothstep(0, 0.68, k)) - 2.0 * Math.sin(Math.PI * smoothstep(0.2, 0.95, k));
+
+    const bw0 = Math.cos(TAU * (0.5 - C.s / 2));
+    hipC = [lerp(8.5 * bw0, 4.0, smoothstep(0, 0.6, k)), H, 0];
+    hipRoll = lerp(-9.5 * DEG * bw0, -6.0 * DEG, smoothstep(0, 0.6, k));
+    hipYaw = lerp(-12.0 * DEG * Math.cos(TAU * (0.5 - 0.9)), 14.0 * DEG, smoothstep(0, 0.65, k));
+
+    const f1x = lerp(-16.5 + 3.0 * bw0, -18.0, smoothstep(0, 0.5, k));
+    const f1z = lerp(55, 82, smoothstep(0, 0.48, k)) - 4 * smoothstep(0.72, 1, k);
+    const brakeTilt = 32 * Math.sin(Math.PI * clamp(k / 0.92, 0, 1));
+
+    const [f0sz, f0sdy] = footSagittal(0.5);
+    const f0sy = Math.max(0, Hs - f0sdy);
+    const f0sx = 16.5 + 6.5 * Math.sin((Math.PI * (0.5 - C.s)) / (1 - C.s)) + 3.0 * bw0;
+    const dropK = smoothstep(0, 0.34, k);
+
+    legsSpec = [
+      [
+        [lerp(f0sx, 22, smoothstep(0, 0.52, k)), lerp(f0sy, 0, dropK), lerp(f0sz, -28, smoothstep(0, 0.52, k))],
+        dropK > 0.85 ? 'support' : 'sprint',
+        0.5,
+        0,
+      ],
+      [[f1x, 0, f1z], 'brake', 0, brakeTilt],
+    ];
+
+    const lean0 = (L_START + 2.5 * Math.cos(2 * TAU * (0.5 - C.s / 2))) * DEG;
+    worldLeanZ = lerp(lean0, -31 * DEG, smoothstep(0, 0.58, k));
+    const es0 = Math.cos(TAU * (0.5 - 0.9));
+    torsoLat = lerp(-11.0 * es0, 4.0, smoothstep(0, 0.6, k));
+    shRoll = lerp(13.5 * DEG * es0, -8.0 * DEG, smoothstep(0, 0.6, k));
+    shYaw = lerp(22.0 * DEG * es0, 18.0 * DEG, smoothstep(0, 0.65, k));
+
+    const iw0 = Math.cos(2 * TAU * (0.5 - 0.16));
+    const hsw0 = Math.cos(TAU * (0.5 - 0.96));
+    worldHeadZ =
+      lerp(lean0 + (HA_START + 8.5 * iw0) * DEG, -14 * DEG, smoothstep(0.08, 0.78, k)) +
+      12 * DEG * Math.sin(Math.PI * clamp(k / 0.42, 0, 1));
+    headDrop = lerp(HD_START + 3.8 * iw0, 1.5, smoothstep(0, 0.6, k));
+    headLat = lerp(-12.5 * hsw0, 4.0, smoothstep(0, 0.65, k));
+    headRoll = lerp(-18.0 * hsw0, 10.0, smoothstep(0, 0.65, k));
+
+    const c0 = Math.cos(TAU * (0.5 - 0.9));
+    const c1 = Math.cos(TAU * (0.0 - 0.9));
+    armSpecs = [
+      [
+        lerp((AC_START - 67 * c0) * DEG, 58 * DEG, smoothstep(0, 0.62, k)),
+        lerp((79 - 2 * c0) * DEG, 36 * DEG, smoothstep(0, 0.62, k)),
+        lerp(14.0 + 7.5 * Math.abs(c0), 24, smoothstep(0, 0.62, k)),
+        lerp(5.0 + 7.0 * c0, 10, smoothstep(0, 0.62, k)),
+      ],
+      [
+        lerp((AC_START - 67 * c1) * DEG, -84 * DEG, smoothstep(0, 0.62, k)),
+        lerp((79 - 2 * c1) * DEG, 48 * DEG, smoothstep(0, 0.62, k)),
+        lerp(-(14.0 + 7.5 * Math.abs(c1)), -24, smoothstep(0, 0.62, k)),
+        lerp(-(5.0 + 7.0 * c1), -12, smoothstep(0, 0.62, k)),
+      ],
+    ];
+  } else if (t < T_PIVOT_END) {
+    // Ato 3: Parada e Giro 3D de 180° em 0.26s (total 0.74s < 0.8s!)
+    const k = (t - T_SKID_END) / (T_PIVOT_END - T_SKID_END);
+    localYaw = lerp(26 * DEG, Math.PI, smoothstep(0.05, 0.9, k));
+    const Hend = hh(0.3) - 3.0;
+    H = lerp(59.5, Hend, smoothstep(0.28, 1, k)) - 2.0 * Math.sin(Math.PI * k);
+
+    const bwe = Math.cos(TAU * (0.8 - C.s / 2));
+    hipC = [lerp(4.0, -8.5 * bwe, smoothstep(0.1, 1, k)), H, 0];
+    hipRoll = lerp(-6.0 * DEG, -9.5 * DEG * bwe, smoothstep(0.1, 1, k));
+    hipYaw = lerp(14.0 * DEG, -12.0 * DEG * Math.cos(TAU * (0.8 - 0.9)), smoothstep(0.1, 1, k));
+
+    const f1x = lerp(-18.0, 16.5 - 3.0 * bwe, smoothstep(0.25, 1, k));
+    const f1z = lerp(78, 67, smoothstep(0, 1, k));
+
+    const [f0ez, f0edy] = footSagittal(0.8);
+    const f0esf = 6.5 * Math.sin((Math.PI * (0.8 - C.s)) / (1 - C.s));
+    const f0ex = -(16.5 + f0esf + 3.0 * bwe);
+    const f0ey = Math.max(0, Hend - f0edy - 2.0);
+    const liftK = smoothstep(0.45, 1, k);
+
+    legsSpec = [
+      [
+        [lerp(22, f0ex, smoothstep(0.35, 1, k)), lerp(0, f0ey, liftK), lerp(-28, -f0ez * 0.86, smoothstep(0.25, 1, k))],
+        liftK > 0.25 ? 'sprint' : 'support',
+        0.8,
+        0,
+      ],
+      [[f1x, 0, f1z], 'push', 0.3, 0],
+    ];
+
+    worldLeanZ = lerp(-31 * DEG, -L_LAUNCH * DEG, smoothstep(0.12, 1, k));
+    const ese = Math.cos(TAU * (0.8 - 0.9));
+    torsoLat = lerp(4.0, -11.0 * ese, smoothstep(0.1, 1, k));
+    shRoll = lerp(-8.0 * DEG, 13.5 * DEG * ese, smoothstep(0.1, 1, k));
+    shYaw = lerp(18.0 * DEG, 22.0 * DEG * ese, smoothstep(0.1, 1, k));
+
+    const iwe = Math.cos(2 * TAU * (0.8 - 0.16));
+    const hswe = Math.cos(TAU * (0.8 - 0.96));
+    worldHeadZ = lerp(-14 * DEG, -L_LAUNCH * DEG - (HA_END + 8.5 * iwe) * DEG, smoothstep(0.1, 0.95, k));
+    headDrop = lerp(1.5, HD_END + 3.8 * iwe, smoothstep(0.2, 1, k));
+    headLat = lerp(4.0, -12.5 * hswe, smoothstep(0.1, 1, k));
+    headRoll = lerp(10.0, -18.0 * hswe, smoothstep(0.15, 0.95, k));
+
+    const c0e = Math.cos(TAU * (0.8 - 0.9));
+    const c1e = Math.cos(TAU * (0.3 - 0.9));
+    armSpecs = [
+      [
+        lerp(58 * DEG, (AC_END - 67 * c0e) * DEG, smoothstep(0.1, 1, k)),
+        lerp(36 * DEG, (79 - 2 * c0e) * DEG, smoothstep(0.1, 1, k)),
+        lerp(24, 14.0 + 7.5 * Math.abs(c0e), smoothstep(0.1, 1, k)),
+        lerp(10, 5.0 + 7.0 * c0e, smoothstep(0.1, 1, k)),
+      ],
+      [
+        lerp(-84 * DEG, (AC_END - 67 * c1e) * DEG, smoothstep(0.1, 1, k)),
+        lerp(48 * DEG, (79 - 2 * c1e) * DEG, smoothstep(0.1, 1, k)),
+        lerp(-24, -(14.0 + 7.5 * Math.abs(c1e)), smoothstep(0.1, 1, k)),
+        lerp(-12, -(5.0 + 7.0 * c1e), smoothstep(0.1, 1, k)),
+      ],
+    ];
+  } else {
+    // Ato 4: Arrancada explosiva na direção oposta
+    const k = (t - T_PIVOT_END) / (T_ACCEL_END - T_PIVOT_END);
+    localYaw = Math.PI;
+    const u1 = positiveMod(getAccelU(k), 1);
+    const u0 = positiveMod(u1 + 0.5, 1);
+    const ramp = smoothstep(0, 0.78, k);
+    const hipOff = 3.0 * (1 - ramp);
+    const strideSc = lerp(0.86, 1.0, ramp);
+    const pushExtra = 10.0 * (1 - smoothstep(0, 0.14, k));
+
+    H = hh(u0) - hipOff;
+    const bw = Math.cos(TAU * (u0 - C.s / 2));
+    hipC = [-8.5 * bw, H, 0];
+    hipRoll = -9.5 * DEG * bw;
+    hipYaw = -12.0 * DEG * Math.cos(TAU * (u0 - 0.9));
+
+    legsSpec = (
+      [
+        [0, 1, u0],
+        [1, -1, u1],
+      ] as const
+    ).map(([idx, side, uX]) => {
+      const [fzl, dy] = footSagittal(uX);
+      const fy = uX < C.s ? 0 : Math.max(0, H - dy - 2.0 * (1 - ramp));
+      const sf = uX < C.s ? 0 : 6.5 * Math.sin((Math.PI * (uX - C.s)) / (1 - C.s));
+      const fxl = side * (16.5 + sf) + 3.0 * bw;
+      const fzw =
+        -fzl * (uX < C.s ? 1 : strideSc) + (idx === 1 && u1 < C.s + 0.04 ? pushExtra : 0);
+      return [[-fxl, fy, fzw] as Vec3, 'sprint', uX, 0];
+    });
+
+    const baseLean = lerp(L_LAUNCH, L_END, ramp);
+    lean = (baseLean + 2.5 * Math.cos(2 * TAU * (u0 - C.s / 2))) * DEG;
+    const es = Math.cos(TAU * (u0 - 0.9));
+    torsoLat = -11.0 * es;
+    shRoll = 13.5 * DEG * es;
+    shYaw = 22.0 * DEG * es;
+
+    const iw = Math.cos(2 * TAU * (u0 - 0.16));
+    const hsw = Math.cos(TAU * (u0 - 0.96));
+    headAng = lean + (HA_END + 8.5 * iw) * DEG;
+    headDrop = HD_END + 3.8 * iw;
+    headLat = -12.5 * hsw;
+    headRoll = -18.0 * hsw;
+
+    armSpecs = (
+      [
+        [1, u0],
+        [-1, u1],
+      ] as const
+    ).map(([side, ph]) => {
+      const c = Math.cos(TAU * (ph - 0.9));
+      return [
+        (AC_END - 67 * c) * DEG,
+        (79 - 2 * c) * DEG,
+        side * (14.0 + 7.5 * Math.abs(c)),
+        side * (5.0 + 7.0 * c),
+      ];
+    });
+  }
+
+  const sy = Math.sin(localYaw);
+  const cy = Math.cos(localYaw);
+  const l2w = (o: Vec3, lx: number, ly: number, lz: number): Vec3 => [
+    o[0] + lx * cy + lz * sy,
+    o[1] + ly,
+    o[2] - lx * sy + lz * cy,
+  ];
+
+  const legs = (
+    [
+      [0, 1],
+      [1, -1],
+    ] as const
+  ).map(([idx, side]) => {
+    const [tgt, mode, uX, btilt] = legsSpec[idx];
+    const hs = l2w(
+      hipC,
+      side * C.HIP_W * Math.cos(hipRoll),
+      side * C.HIP_W * Math.sin(hipRoll),
+      side * C.HIP_W * Math.sin(hipYaw),
+    );
+    const r = ik3dWorld(hs, tgt, localYaw, side * 0.24);
+    const to = toe3dWorld(r.knee, r.ankle, localYaw, side, mode, uX, btilt);
+    return {
+      hip: rotateY(hs, originYaw),
+      knee: rotateY(r.knee, originYaw),
+      ankle: rotateY(r.ankle, originYaw),
+      toe: rotateY(to, originYaw),
+    };
+  });
+
+  let neckLocal: Vec3;
+  let shCLocal: Vec3;
+  let headLocal: Vec3;
+  if (lean !== null) {
+    neckLocal = l2w(hipC, torsoLat, Math.cos(lean) * C.TORSO, Math.sin(lean) * C.TORSO);
+    shCLocal = l2w(
+      hipC,
+      torsoLat * 0.92,
+      Math.cos(lean) * C.TORSO * 0.92,
+      Math.sin(lean) * C.TORSO * 0.92,
+    );
+    headLocal = l2w(
+      neckLocal,
+      headLat,
+      Math.cos(headAng) * 20 - headDrop,
+      Math.sin(headAng) * 20,
+    );
+  } else {
+    neckLocal = [
+      hipC[0] + torsoLat * cy,
+      hipC[1] + Math.cos(worldLeanZ) * C.TORSO,
+      hipC[2] - torsoLat * sy + Math.sin(worldLeanZ) * C.TORSO,
+    ];
+    shCLocal = [
+      hipC[0] + torsoLat * 0.92 * cy,
+      hipC[1] + Math.cos(worldLeanZ) * C.TORSO * 0.92,
+      hipC[2] - torsoLat * 0.92 * sy + Math.sin(worldLeanZ) * C.TORSO * 0.92,
+    ];
+    headLocal = [
+      neckLocal[0] + headLat * cy,
+      neckLocal[1] + Math.cos(worldHeadZ) * 20 - headDrop,
+      neckLocal[2] - headLat * sy + Math.sin(worldHeadZ) * 20,
+    ];
+  }
+
+  const arms = (
+    [
+      [0, 1],
+      [1, -1],
+    ] as const
+  ).map(([idx, side]) => {
+    const [a, fl, elF, hnX] = armSpecs[idx];
+    const sh = l2w(
+      shCLocal,
+      side * C.SH_W * Math.cos(shRoll) * Math.cos(shYaw),
+      side * C.SH_W * Math.sin(shRoll),
+      -side * C.SH_W * Math.sin(shYaw),
+    );
+    const el = l2w(sh, elF, -Math.cos(a) * C.UA, Math.sin(a) * C.UA);
+    const hn = l2w(el, hnX, -Math.cos(a + fl) * C.FA, Math.sin(a + fl) * C.FA);
+    return {
+      sh: rotateY(sh, originYaw),
+      el: rotateY(el, originYaw),
+      hand: rotateY(hn, originYaw),
+    };
+  });
+
+  // Riscos de derrapagem no solo projetados em 3D
+  const streaks: GroundStreak[] = [];
+  if (t >= T_SKID_START + 0.02 && t <= T_SKID_END - 0.04) {
+    const k = (t - T_SKID_START) / (T_SKID_END - T_SKID_START);
+    const op = 0.55 * Math.sin(Math.PI * k);
+    const zB = lerp(55, 81, smoothstep(0, 0.48, k));
+    const pairs: Array<[Vec3, Vec3]> = [
+      [
+        [-18, 0, zB - 18],
+        [-22, 2, zB + 16],
+      ],
+      [
+        [-14, 0, zB - 6],
+        [-10, 3, zB + 26],
+      ],
+      [
+        [22, 0, -40],
+        [24, 2, -16],
+      ],
+    ];
+    for (const [p1, p2] of pairs) {
+      const a = proj(rotateY(p1, originYaw));
+      const b = proj(rotateY(p2, originYaw));
+      streaks.push({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], opacity: op });
+    }
+  }
+
+  // Fragmentos 3D voando exatamente no sentido originYaw (ou atrás no disparo!)
+  const frags3d: ExtraZFrag[] = [];
+  const G = 620;
+  for (const [t0, x0, z0, vx, vyU, vz, sz, life, rotSpd] of SKID_FRAGS_3D) {
+    const dt = t - t0;
+    if (dt < 0 || dt > life) continue;
+    const fx = x0 + vx * dt;
+    const fy = Math.max(0, vyU * dt - 0.5 * G * dt * dt);
+    const fz = z0 + vz * dt;
+    frags3d.push({
+      pt3d: rotateY([fx, fy, fz], originYaw),
+      size: sz,
+      opacity: 1 - smoothstep(life * 0.55, life, dt),
+      rotationDeg: rotSpd * dt,
+    });
+  }
+
+  const worldYaw = originYaw + localYaw;
+  const headRot = headRoll * Math.cos(worldYaw);
+
+  return projectSkeletonToPose(
+    {
+      hipC: rotateY(hipC, originYaw),
+      H,
+      neck: rotateY(neckLocal, originYaw),
+      head: rotateY(headLocal, originYaw),
+      headRot,
+      legs,
+      arms,
+    },
+    44,
+    11,
+    58,
+    34,
+    0.44,
+    streaks,
+    [],
+    frags3d,
+  );
+}
+
+// ==================== 3. PARADA SUAVE, RECOMPOSIÇÃO E IDLE VIVO (MISSÃO 5) ====================
+
+const STOP_FRAGS_3D: ReadonlyArray<
+  [number, number, number, number, number, number, number, number, number]
+> = [
+  [0.5, -16, 58, -28, 130, 150, 3.4, 0.36, 380],
+  [0.53, -15, 61, 22, 165, 110, 3.8, 0.38, -320],
+  [0.56, -16, 62, -36, 145, 160, 2.8, 0.36, 440],
+  [0.58, 17, -18, 22, 95, 90, 2.5, 0.3, 260],
+  [0.61, -16, 63, 30, 150, 105, 3.6, 0.38, -350],
+  [0.65, -15, 63, -22, 110, 130, 3.0, 0.34, 310],
+  [0.7, -16, 62, 24, 120, 95, 2.8, 0.32, -290],
+  [0.75, -16, 62, -18, 90, 80, 2.4, 0.28, 240],
+];
+
+/**
+ * Reproduz fielmente os Atos 2 (Desaceleração), 3 (Recomposição com passo curto)
+ * e 4 (Idle vivo respirando contínuo) da Missão 5 em qualquer ângulo yaw 360°.
+ */
+export function computeStopAndIdlePose(
+  mode: 'STOP_DECEL' | 'STOP_RECOVER' | 'IDLE',
+  stopTime: number,
+  yaw: number,
+  idleElapsed: number,
+): RenderableStickmanPose {
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const frontW = smoothstep(0.08, -0.78, cy);
+  const backW = smoothstep(-0.08, 0.85, cy);
+
+  const L_SPRINT = 47.0 - 17.0 * frontW;
+  const HD_SPRINT = 3.2 + 3.3 * backW - 2.7 * frontW;
+  const HA_SPRINT = 11.0 + 3.0 * backW - 5.0 * frontW;
+  const AC_SPRINT = -51.0 + 9.0 * frontW;
+
+  const Hs = hh(0.5);
+  const bw0 = Math.cos(TAU * (0.5 - C.s / 2));
+  const es0 = Math.cos(TAU * (0.5 - 0.9));
+  const iw0 = Math.cos(2 * TAU * (0.5 - 0.16));
+  const hsw0 = Math.cos(TAU * (0.5 - 0.96));
+  const lean0 = (L_SPRINT + 2.5 * Math.cos(2 * TAU * (0.5 - C.s / 2))) * DEG;
+  const ha0 = lean0 + (HA_SPRINT + 8.5 * iw0) * DEG;
+  const hd0 = HD_SPRINT + 3.8 * iw0;
+
+  const [f0sz, f0sdy] = footSagittal(0.5);
+  const f0sy = Math.max(0, Hs - f0sdy);
+  const f0sx = 16.5 + 6.5 * Math.sin((Math.PI * (0.5 - C.s)) / (1 - C.s)) + 3.0 * bw0;
+  const f1sx = -16.5 + 3.0 * bw0;
+
+  const c0_0 = Math.cos(TAU * (0.5 - 0.9));
+  const c1_0 = Math.cos(TAU * (0.0 - 0.9));
+  const a0_0 = (AC_SPRINT - 67 * c0_0) * DEG;
+  const fl0_0 = (79 - 2 * c0_0) * DEG;
+  const a1_0 = (AC_SPRINT - 67 * c1_0) * DEG;
+  const fl1_0 = (79 - 2 * c1_0) * DEG;
+  const ef0_0 = 14.0 + 7.5 * Math.abs(c0_0);
+  const hx0_0 = 5.0 + 7.0 * c0_0;
+  const ef1_0 = -(14.0 + 7.5 * Math.abs(c1_0));
+  const hx1_0 = -(5.0 + 7.0 * c1_0);
+
+  const l2w = (lx: number, ly: number, lz: number): Vec3 => [
+    lx * cy + lz * sy,
+    ly,
+    -lx * sy + lz * cy,
+  ];
+
+  let H: number;
+  let hipLx: number;
+  let hipRoll: number;
+  let hipYaw: number;
+  let legsLocal: Array<[Vec3, 'sprint' | 'flat' | 'tilt', number, number]>;
+  let lean: number;
+  let torsoLat: number;
+  let shRoll: number;
+  let shYaw: number;
+  let headAng: number;
+  let headDrop: number;
+  let headLat: number;
+  let headRoll: number;
+  let shLift: number;
+  let armSpecs: Array<[number, number, number, number]>;
+
+  const t = mode === 'IDLE' ? T_STOP_TOTAL : clamp(stopTime, T_STOP_START, T_RECOV_END);
+
+  if (mode === 'STOP_DECEL') {
+    const k = clamp((t - T_STOP_START) / (T_STOP_END - T_STOP_START), 0, 1);
+    H = lerp(Hs, 67.5, smoothstep(0, 0.65, k)) - 2.5 * Math.sin(Math.PI * smoothstep(0.15, 0.95, k));
+    hipLx = lerp(8.5 * bw0, 1.5, smoothstep(0, 0.7, k));
+    hipRoll = lerp(-9.5 * DEG * bw0, -3.5 * DEG, smoothstep(0, 0.7, k));
+    hipYaw = lerp(-12.0 * DEG * Math.cos(TAU * (0.5 - 0.9)), 8.0 * DEG, smoothstep(0, 0.7, k));
+
+    const f1x = lerp(f1sx, -15.5, smoothstep(0, 0.6, k));
+    const f1z = lerp(55, 64, smoothstep(0, 0.5, k)) - 3 * smoothstep(0.72, 1, k);
+    const brakeTilt = 22 * Math.sin(Math.PI * clamp(k / 0.88, 0, 1));
+
+    const dropK = smoothstep(0, 0.36, k);
+    legsLocal = [
+      [
+        [
+          lerp(f0sx, 16.5, smoothstep(0, 0.6, k)),
+          lerp(f0sy, 0, dropK),
+          lerp(f0sz, -18, smoothstep(0, 0.58, k)),
+        ],
+        dropK > 0.85 ? 'flat' : 'sprint',
+        0.5,
+        0,
+      ],
+      [[f1x, 0, f1z], 'tilt', 0, brakeTilt],
+    ];
+
+    lean = lerp(lean0, -13 * DEG, smoothstep(0, 0.68, k));
+    torsoLat = lerp(-11.0 * es0, 2.0, smoothstep(0, 0.7, k));
+    shRoll = lerp(13.5 * DEG * es0, -4.0 * DEG, smoothstep(0, 0.7, k));
+    shYaw = lerp(22.0 * DEG * es0, 10.0 * DEG, smoothstep(0, 0.7, k));
+
+    headAng =
+      lerp(ha0, -2 * DEG, smoothstep(0.1, 0.85, k)) +
+      10 * DEG * Math.sin(Math.PI * clamp(k / 0.45, 0, 1));
+    headDrop = lerp(hd0, 1.0, smoothstep(0, 0.7, k));
+    headLat = lerp(-12.5 * hsw0, 1.5, smoothstep(0, 0.75, k));
+    headRoll = lerp(-18.0 * hsw0, 4.0, smoothstep(0, 0.75, k));
+    shLift = 0;
+
+    armSpecs = [
+      [
+        lerp(a0_0, 48 * DEG, smoothstep(0, 0.7, k)),
+        lerp(fl0_0, 38 * DEG, smoothstep(0, 0.7, k)),
+        lerp(ef0_0, 16, smoothstep(0, 0.7, k)),
+        lerp(hx0_0, 6, smoothstep(0, 0.7, k)),
+      ],
+      [
+        lerp(a1_0, -44 * DEG, smoothstep(0, 0.7, k)),
+        lerp(fl1_0, 46 * DEG, smoothstep(0, 0.7, k)),
+        lerp(ef1_0, -16, smoothstep(0, 0.7, k)),
+        lerp(hx1_0, -6, smoothstep(0, 0.7, k)),
+      ],
+    ];
+  } else if (mode === 'STOP_RECOVER') {
+    const k = clamp((t - T_STOP_END) / (T_RECOV_END - T_STOP_END), 0, 1);
+    H = lerp(67.5, C.H_IDLE, smoothstep(0.05, 0.88, k)) + 1.2 * Math.sin(Math.PI * smoothstep(0.6, 1, k));
+    hipLx = lerp(1.5, 0, smoothstep(0, 0.75, k));
+    hipRoll = lerp(-3.5 * DEG, 0, smoothstep(0, 0.75, k));
+    hipYaw = lerp(8.0 * DEG, 3.0 * DEG, smoothstep(0, 0.8, k));
+
+    const stepK = smoothstep(0.06, 0.68, k);
+    const stepArc = 14.5 * Math.sin(Math.PI * stepK);
+    const f1Tilt = -16 * Math.sin(Math.PI * stepK);
+
+    legsLocal = [
+      [
+        [lerp(16.5, 15.0, smoothstep(0, 0.7, k)), 0, lerp(-18, -5, smoothstep(0.15, 0.75, k))],
+        'flat',
+        0,
+        0,
+      ],
+      [
+        [lerp(-15.5, -15.0, stepK), stepArc, lerp(61, 6, stepK)],
+        stepArc > 0.5 ? 'tilt' : 'flat',
+        0,
+        f1Tilt,
+      ],
+    ];
+
+    const exhaleDip = 9.0 * DEG * Math.sin(Math.PI * smoothstep(0.12, 0.88, k));
+    lean = lerp(-13 * DEG, 3 * DEG, smoothstep(0, 0.85, k)) + exhaleDip;
+    torsoLat = lerp(2.0, 0, smoothstep(0, 0.7, k));
+    shRoll = lerp(-4.0 * DEG, 0, smoothstep(0, 0.75, k));
+    shYaw = lerp(10.0 * DEG, 3.0 * DEG, smoothstep(0, 0.8, k));
+
+    headAng =
+      lerp(-2 * DEG, 2 * DEG, smoothstep(0, 0.88, k)) +
+      7.5 * DEG * Math.sin(Math.PI * smoothstep(0.18, 0.92, k));
+    headDrop = lerp(1.0, 0, smoothstep(0, 0.8, k)) + 1.4 * Math.sin(Math.PI * smoothstep(0.18, 0.92, k));
+    headLat = lerp(1.5, 0, smoothstep(0, 0.75, k));
+    headRoll = lerp(4.0, 0, smoothstep(0, 0.75, k));
+    shLift = 1.8 * Math.sin(Math.PI * smoothstep(0.35, 1, k));
+
+    const pend = -9.0 * DEG * Math.sin(Math.PI * smoothstep(0.35, 0.98, k));
+    armSpecs = [
+      [
+        lerp(48 * DEG, -4 * DEG, smoothstep(0, 0.82, k)) + pend,
+        lerp(38 * DEG, 18 * DEG, smoothstep(0, 0.88, k)),
+        lerp(16, 5.5, smoothstep(0, 0.88, k)),
+        lerp(6, 1.5, smoothstep(0, 0.88, k)),
+      ],
+      [
+        lerp(-44 * DEG, 4 * DEG, smoothstep(0, 0.82, k)) - pend * 0.6,
+        lerp(46 * DEG, 18 * DEG, smoothstep(0, 0.88, k)),
+        lerp(-16, -5.5, smoothstep(0, 0.88, k)),
+        lerp(-6, -1.5, smoothstep(0, 0.88, k)),
+      ],
+    ];
+  } else {
+    // Ato 4: Idle vivo respirando (respiração pós-sprint acalmando até ritmo tranquilo contínuo!)
+    const settle = clamp(idleElapsed / 1.8, 0, 1);
+    const amp = lerp(1.0, 0.48, settle);
+    // Frequência acalma suavemente de ~2.1 ciclos/s pós-sprint para respiração calma
+    const breathUp = (0.5 - 0.5 * Math.cos(idleElapsed * 2.6)) * amp;
+
+    H = C.H_IDLE + 0.9 * breathUp;
+    hipLx = 0;
+    hipRoll = 0;
+    hipYaw = 3.0 * DEG;
+
+    legsLocal = [
+      [[15, 0, -5], 'flat', 0, 0],
+      [[-15, 0, 6], 'flat', 0, 0],
+    ];
+
+    lean = (3.0 - 1.8 * breathUp) * DEG;
+    torsoLat = 0;
+    shRoll = 0;
+    shYaw = 3.0 * DEG;
+
+    headAng = (2.0 - 1.5 * breathUp) * DEG;
+    headDrop = -0.8 * breathUp;
+    headLat = 0;
+    headRoll = 0;
+    shLift = 2.4 * breathUp;
+
+    armSpecs = [
+      [(-4.0 - 2.5 * breathUp) * DEG, (18.0 + 3.0 * breathUp) * DEG, 5.5 + 1.0 * breathUp, 1.5],
+      [(4.0 - 2.5 * breathUp) * DEG, (18.0 + 3.0 * breathUp) * DEG, -5.5 - 1.0 * breathUp, -1.5],
+    ];
+  }
+
+  const hipC = l2w(hipLx, H, 0);
+  const legs = (
+    [
+      [0, 1],
+      [1, -1],
+    ] as const
+  ).map(([idx, side]) => {
+    const [tgtL, footMode, uX, btilt] = legsLocal[idx];
+    const hs = l2w(
+      hipLx + side * C.HIP_W * Math.cos(hipRoll),
+      H + side * C.HIP_W * Math.sin(hipRoll),
+      side * C.HIP_W * Math.sin(hipYaw),
+    );
+    const r = ik3dWorld(hs, l2w(tgtL[0], tgtL[1], tgtL[2]), yaw, side * 0.2);
+    return {
+      hip: hs,
+      knee: r.knee,
+      ankle: r.ankle,
+      toe: toe3dWorld(r.knee, r.ankle, yaw, side, footMode, uX, btilt),
+    };
+  });
+
+  const neckL: Vec3 = [
+    hipLx + torsoLat,
+    H + Math.cos(lean) * C.TORSO + shLift * 0.6,
+    Math.sin(lean) * C.TORSO,
+  ];
+  const shCL: Vec3 = [
+    hipLx + torsoLat * 0.92,
+    H + Math.cos(lean) * C.TORSO * 0.92 + shLift,
+    Math.sin(lean) * C.TORSO * 0.92,
+  ];
+  const neck = l2w(neckL[0], neckL[1], neckL[2]);
+  const head = l2w(
+    neckL[0] + headLat,
+    neckL[1] + Math.cos(headAng) * 20 - headDrop,
+    neckL[2] + Math.sin(headAng) * 20,
+  );
+
+  const sprintRotW = mode === 'IDLE' ? 0 : 1 - smoothstep(T_STOP_START, T_RECOV_END, t);
+  const headRot = headRoll * cy + (22 + 7 * iw0) * sprintRotW * sy;
+
+  const arms = (
+    [
+      [0, 1],
+      [1, -1],
+    ] as const
+  ).map(([idx, side]) => {
+    const [a, fl, elF, hnX] = armSpecs[idx];
+    const shL: Vec3 = [
+      shCL[0] + side * C.SH_W * Math.cos(shRoll) * Math.cos(shYaw),
+      shCL[1] + side * C.SH_W * Math.sin(shRoll),
+      shCL[2] - side * C.SH_W * Math.sin(shYaw),
+    ];
+    const elL: Vec3 = [
+      shL[0] + elF,
+      shL[1] - Math.cos(a) * C.UA,
+      shL[2] + Math.sin(a) * C.UA,
+    ];
+    const hnL: Vec3 = [
+      elL[0] + hnX,
+      elL[1] - Math.cos(a + fl) * C.FA,
+      elL[2] + Math.sin(a + fl) * C.FA,
+    ];
+    return {
+      sh: l2w(shL[0], shL[1], shL[2]),
+      el: l2w(elL[0], elL[1], elL[2]),
+      hand: l2w(hnL[0], hnL[1], hnL[2]),
+    };
+  });
+
+  // Leves riscos de frenagem e partículas de terra durante a desaceleração suave
+  const streaks: GroundStreak[] = [];
+  const frags3d: ExtraZFrag[] = [];
+
+  if (mode === 'STOP_DECEL' && t >= T_STOP_START + 0.02 && t <= T_STOP_END - 0.08) {
+    const k = (t - T_STOP_START) / (T_STOP_END - T_STOP_START);
+    const op = 0.45 * Math.sin(Math.PI * k);
+    const zB = lerp(55, 64, smoothstep(0, 0.5, k));
+    const a1 = proj(l2w(-16, 0, zB - 14));
+    const b1 = proj(l2w(-18, 2, zB + 12));
+    const a2 = proj(l2w(-12, 0, zB - 4));
+    const b2 = proj(l2w(-10, 2, zB + 18));
+    streaks.push(
+      { x1: a1[0], y1: a1[1], x2: b1[0], y2: b1[1], opacity: op },
+      { x1: a2[0], y1: a2[1], x2: b2[0], y2: b2[1], opacity: op },
+    );
+  }
+
+  if (mode !== 'IDLE') {
+    for (const [t0, x0, z0, vx, vyU, vz, sz, life, rotSpd] of STOP_FRAGS_3D) {
+      const dt = t - t0;
+      if (dt < 0 || dt > life) continue;
+      const fx = x0 + vx * dt;
+      const fy = Math.max(0, vyU * dt - 0.5 * 620 * dt * dt);
+      const fz = z0 + vz * dt;
+      frags3d.push({
+        pt3d: l2w(fx, fy, fz),
+        size: sz,
+        opacity: 1 - smoothstep(life * 0.55, life, dt),
+        rotationDeg: rotSpd * dt,
+      });
+    }
+  }
+
+  return projectSkeletonToPose(
+    { hipC, H, neck, head, headRot, legs, arms },
+    42,
+    10.5,
+    66,
+    34,
+    0.35,
+    streaks,
+    [],
+    frags3d,
+  );
 }

@@ -97,12 +97,11 @@ O jogo **não possui tela de "fim de jogo" definitivo** — o mundo é contínuo
 
 ---
 
-## 7. Diretriz de Animações (Protótipos Validados)
+## 7. Diretriz de Animações (Movimentação 5/5 Concluída)
 
-* **Motor Biomecânico Híbrido (Cinemática 3D projetada em 2D + Braços Livres pelo Mouse):**
-  * As animações de locomoção já possuem matemática biomecânica validada em `docs/referencias/Animações-3-de-4-sentidos-corridas/`:
-    1. **Sprint Horizontal (`A` / `D`):** 60 frames (`0,48 s`), inclinação `47°`, 20% de voo pleno, curva Hermite C¹ sem deslizamento (*no-slip*) e IK de 2 ossos.
-    2. **Frenagem, Derrapagem e Giro 3D (`D → A` / `A → D`):** 150 frames (`2,40 s`), 5 atos (`SPRINT → SKID_TURN → PIVOT_3D → ACCEL → SPRINT`), IK 3D de 2 ossos acompanhando `yaw: 0° → 180°` em `0,74 s` e fragmentos do solo.
-    3. **Sprint Vertical pelas Costas (`W`):** Projeção perspectiva 3D (`CAM_D = 430`, `pitch = 26°`), ordenação Z segmento a segmento, torção de ombros, balanço da cabeça e nuvens de poeira.
-  * **Pendentes para etapas futuras:** Sprint vertical de frente (`S`) e ciclo de caminhada/trote (`Animacoes-0-de-4-sentidos-andar/`).
-  * **Braços em Combate:** Quando o jogador aciona os botões do mouse, os braços desacoplam do ciclo de corrida para obedecer a Cinemática Inversa (IK) em direção ao cursor.
+* **Motor Biomecânico 3D Unificado (Câmera `CAM_D = 430`, `pitch = 26°`, `Y_FOCUS = 68`):**
+  * Todos os 5 módulos de **MOVIMENTAÇÃO** validados em `docs/referencias/Animações-3-de-4-sentidos-corridas/` estão integrados num corpo único 3D contínuo:
+    1. **Corrida Circular 360° (`Corrida-validada-circular`):** 8 direções (`W, WD, D, SD, S, SA, A, WA`) + curvas suaves contínuas com inclinação centrípeta (`11°`) mantendo a mesma fase `u` sem deslizamento (*no-slip*).
+    2. **Frenagem, Derrapagem e Giro 3D em 360° (`Frenada-validada-mudanca-de-sentido-horizontal` + `vertical`):** inversões opostas (`|Δθ| ≥ 150°`) em qualquer eixo — **Horizontal (`D ↔ A`), Vertical (`W ↔ S`) e Diagonais (`WD ↔ SA`, `WA ↔ SD`)** — com giro 3D em `0,74 s` (< `0,8 s`) e partículas de terra ordenadas em Z real.
+    3. **Parada Suave, Recomposição e Idle Vivo (`Parada-transicao-suave-validada`):** ao soltar as teclas, desacelera com peso e poeira leve (`0,48 s`), dá um passo curto de recomposição erguendo o corpo (`0,52 s`) e assenta num Idle respirando na última direção `yaw` (100% cancelável a qualquer instante).
+  * **Pendentes para etapas futuras:** ciclo de caminhada/trote (`Animacoes-0-de-4-sentidos-andar/`) e desacoplamento dos braços em combate via Cinemática Inversa (IK) controlada pelo mouse.
