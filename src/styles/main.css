@@ -1,0 +1,408 @@
+/* ============================================================================
+ * ARQUIVO: src/styles/main.css
+ * CAMADA: presentation/styles
+ * RESPONSABILIDADE: Estilização artesanal da camada de interface (#ui-layer),
+ *                   inspirada na paleta de campo verde suave, pergaminho,
+ *                   pedra e placas metálicas das artes conceituais do ToysShield.
+ * ============================================================================ */
+
+:root {
+  --parchment: #efe5cf;
+  --parchment-dark: #dfd1b2;
+  --stone-border: #4d4740;
+  --metal-plate: #c9c7c0;
+  --metal-edge: #6f6d67;
+  --leather: #7a4f32;
+  --leather-hover: #8f5f3e;
+  --ink: #1d1a16;
+  --ink-muted: #554d42;
+  --accent-green: #2f7d44;
+  --accent-green-soft: #d9f1de;
+  --accent-amber: #a85d19;
+  --accent-red: #8e2c26;
+  --shadow-soft: 0 14px 36px rgba(24, 34, 22, 0.34);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  user-select: none;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #5e8459;
+  color: var(--ink);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+}
+
+#app {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+#game-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#ui-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+/* Qualquer painel dentro da camada de UI volta a aceitar cliques normalmente */
+.ui-panel,
+.ui-hud {
+  pointer-events: auto;
+}
+
+/* ==================== PAINEL ARTESANAL (PERGAMINHO + PEDRA) ==================== */
+.parchment-card {
+  width: min(460px, 94vw);
+  background: linear-gradient(180deg, var(--parchment) 0%, var(--parchment-dark) 100%);
+  border: 4px solid var(--stone-border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-soft), inset 0 0 0 3px rgba(255, 250, 238, 0.55);
+  padding: 26px 24px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.parchment-card.wide {
+  width: min(560px, 94vw);
+}
+
+.metal-banner {
+  background: linear-gradient(180deg, #d7d5ce 0%, var(--metal-plate) 100%);
+  border: 3px solid var(--stone-border);
+  border-radius: 8px;
+  padding: 10px 16px;
+  text-align: center;
+  position: relative;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+/* Rebites inspirados nas placas MÃO ESQUERDA / MÃO DIREITA da arte do inventário */
+.metal-banner::before,
+.metal-banner::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--metal-edge);
+  border: 1.5px solid var(--stone-border);
+}
+
+.metal-banner::before {
+  left: 10px;
+}
+
+.metal-banner::after {
+  right: 10px;
+}
+
+.game-title {
+  margin: 0;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 32px;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+
+.game-subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.section-title {
+  margin: 0;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 22px;
+  letter-spacing: 0.05em;
+}
+
+/* ==================== BOTÕES ==================== */
+.menu-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.btn {
+  appearance: none;
+  border: 3px solid var(--stone-border);
+  border-radius: 10px;
+  padding: 12px 16px;
+  font: 700 15px/1.2 'Segoe UI', system-ui, sans-serif;
+  color: var(--ink);
+  background: #f6efe0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  transition: transform 0.08s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: 0 3px 0 var(--stone-border);
+}
+
+.btn:hover {
+  background: #fbf7ed;
+  transform: translateY(-1px);
+}
+
+.btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--stone-border);
+}
+
+.btn-play {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 14px 16px;
+  background: linear-gradient(180deg, #8b5b3b 0%, var(--leather) 100%);
+  color: #fff8ec;
+}
+
+.btn-play:hover {
+  background: linear-gradient(180deg, #9c6844 0%, var(--leather-hover) 100%);
+}
+
+.btn-play-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 20px;
+  letter-spacing: 0.05em;
+}
+
+.dual-mouse-checks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mouse-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(255, 248, 236, 0.45);
+  background: rgba(29, 26, 22, 0.28);
+  color: #f6ebd9;
+  text-align: center;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.mouse-pill.validated {
+  background: var(--accent-green);
+  border-color: #c8f5d4;
+  color: #ffffff;
+  transform: scale(1.02);
+}
+
+.btn-play-hint {
+  font-size: 12px;
+  font-weight: 500;
+  color: #f5e6cf;
+  text-align: center;
+  opacity: 0.95;
+}
+
+.btn-danger {
+  color: var(--accent-red);
+}
+
+.btn-row {
+  display: flex;
+  gap: 10px;
+}
+
+.btn-row .btn {
+  flex: 1;
+  justify-content: center;
+}
+
+/* ==================== STATUS ONLINE ==================== */
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(29, 26, 22, 0.09);
+  color: var(--ink-muted);
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-amber);
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+.live-dot.ready {
+  background: var(--accent-green);
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 0.45; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+.spinner {
+  width: 24px;
+  height: 24px;
+  border: 3px solid rgba(77, 71, 64, 0.25);
+  border-top-color: var(--leather);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ==================== CONFIGURAÇÕES ==================== */
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255, 252, 244, 0.55);
+  border: 2px solid rgba(77, 71, 64, 0.35);
+}
+
+.settings-group h3 {
+  margin: 0;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.slider-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.slider-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--leather);
+  cursor: pointer;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.toggle-row input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent-green);
+  cursor: pointer;
+}
+
+/* ==================== MENSAGENS E HUD DO JOGO ==================== */
+.status-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(47, 125, 68, 0.12);
+  border: 1.5px solid rgba(47, 125, 68, 0.45);
+  color: #1f532d;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.online-box {
+  padding: 14px;
+  border-radius: 10px;
+  background: rgba(255, 252, 244, 0.6);
+  border: 2px solid rgba(77, 71, 64, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.online-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.hud-top-bar {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+
+.hud-pill {
+  pointer-events: auto;
+  background: rgba(239, 229, 207, 0.9);
+  border: 2px solid var(--stone-border);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.esc-overlay-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(24, 34, 22, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  padding: 20px;
+}
