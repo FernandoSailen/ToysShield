@@ -446,37 +446,40 @@ export class StickmanRenderer {
       ctx.save();
       ctx.translate(7 + activeBlend * 4, 0);
 
+      // Halo sutil acompanhando o escudo ampliado (proporção fiel ao inventário)
       if (motionMode === 'GUARD_ACTIVE' && activeBlend > 0.25) {
         ctx.beginPath();
-        ctx.arc(4, 0, 25, -Math.PI * 0.42, Math.PI * 0.42);
-        ctx.strokeStyle = `rgba(255, 246, 210, ${(0.58 * activeBlend).toFixed(2)})`;
+        ctx.arc(4, 0, 36, -Math.PI * 0.44, Math.PI * 0.44);
+        ctx.strokeStyle = `rgba(255, 246, 210, ${(0.55 * activeBlend).toFixed(2)})`;
         ctx.lineWidth = 3.2;
         ctx.stroke();
       }
 
+      // Escudo ampliado (~1.6x em altura: cobre do queixo ao quadril, fiel ao ícone do inventário)
       ctx.beginPath();
-      ctx.moveTo(-7, -18);
-      ctx.quadraticCurveTo(10, -15, 13, 0);
-      ctx.quadraticCurveTo(10, 15, -7, 18);
-      ctx.lineTo(-10, 12);
-      ctx.lineTo(-10, -12);
+      ctx.moveTo(-8, -29);
+      ctx.quadraticCurveTo(12, -24, 15, 0);
+      ctx.quadraticCurveTo(12, 24, -8, 29);
+      ctx.lineTo(-12, 20);
+      ctx.lineTo(-12, -20);
       ctx.closePath();
 
       ctx.fillStyle = '#7e5335';
       ctx.fill();
       ctx.strokeStyle = '#a5aab0';
-      ctx.lineWidth = 4.2;
+      ctx.lineWidth = 4.6;
       ctx.stroke();
 
       ctx.strokeStyle = '#1b1713';
-      ctx.lineWidth = 2.0;
+      ctx.lineWidth = 2.1;
       ctx.stroke();
 
+      // Nervura central + rebites discretos da face do escudo
       ctx.beginPath();
-      ctx.moveTo(1, -11);
-      ctx.lineTo(3, 11);
-      ctx.strokeStyle = 'rgba(42, 24, 12, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.moveTo(2, -20);
+      ctx.lineTo(4, 20);
+      ctx.strokeStyle = 'rgba(42, 24, 12, 0.48)';
+      ctx.lineWidth = 1.8;
       ctx.stroke();
 
       ctx.restore();

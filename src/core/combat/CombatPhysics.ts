@@ -89,8 +89,8 @@ const SHOULDER_WORLD_OFFSET_Y = -44;
 const CROUCH_SHOULDER_DROP_WORLD = 16;
 /** Comprimento da lâmina da espada no espaço do mundo (58 * 0.36 ≈ 21 px) */
 const SWORD_WORLD_LEN = 58 * SCALE;
-/** Meia-largura protetora do escudo portátil no espaço do mundo */
-const SHIELD_WORLD_HALF = 22 * SCALE;
+/** Meia-largura protetora do escudo portátil no espaço do mundo (ampliado p/ proporção fiel ao inventário) */
+const SHIELD_WORLD_HALF = 34 * SCALE;
 
 function getShoulderWorldY(actor: CombatantActor): number {
   return (
@@ -495,78 +495,144 @@ export class CombatPhysics {
       if (!attackSeg) continue;
 
       // 2A. Verifica primeiro bloqueio pelo ESCUDO portátil do defensor!
+      //     IMPORTANTE: a barreira física do escudo roda em 100% dos frames (NUNCA é pulada
+      //     pelo clashCooldown!), evitando que a espada atravesse o escudo no frame seguinte.
+      //     O clashCooldown controla apenas faíscas, som, stamina e impulso de impacto!
       // Etapa 6.4 (Altura de Combate): golpes baixos (agachado) passam POR BAIXO
       // de um escudo mantido alto em pé! O defensor precisa agachar para ficar linear!
       const atkLowLevel = getAttackLowLevel(attacker, atkHand);
       let blockedByShield = false;
-      if (this.clashCooldown <= 0) {
-        for (const defHand of defenderHands) {
-          const shieldSeg = getShieldWorldSegment(defender, defHand);
-          if (!shieldSeg) continue;
+      for (const defHand of defenderHands) {
+        const shieldSeg = getShieldWorldSegment(defender, defHand);
+        if (!shieldSeg) continue;
 
-          // Verifica alinhamento vertical (Alto vs Baixo): diferença grande deixa o golpe vazar!
-          const shieldLowLevel = getShieldLowLevel(defender, defHand);
-          const heightMismatch = Math.abs(atkLowLevel - shieldLowLevel);
-          if (atkLowLevel >= 0.52 && shieldLowLevel < 0.34) {
-            // Golpe baixo passando por baixo da guarda alta do escudo!
+        // Verifica alinhamento vertical (Alto vs Baixo): diferença grande deixa o golpe vazar!
+        const shieldLowLevel = getShieldLowLevel(defender, defHand);
+        const heightMismatch = Math.abs(atkLowLevel - shieldLowLevel);
+        if (atkLowLevel >= 0.52 && shieldLowLevel < 0.34) {
+          // Golpe baixo passando por baixo da guarda alta do escudo!
+          continue;
+        }
+        if (heightMismatch > 0.62) {
+          continue;
+        }
+
+        const { dist, cx, cy } = closestPointsBetweenSegments(attackSeg, shieldSeg);
+        if (dist <= 8.5) {
+          // Normal frontal do escudo (apontando para fora da face protegida)
+          const shNx = Math.cos(defHand.itemAngle);
+          const shNy = Math.sin(defHand.itemAngle);
+          const shCenterX = (shieldSeg.ax + shieldSeg.bx) * 0.5;
+          const shCenterY = (shieldSeg.ay + shieldSeg.by) * 0.5;
+
+          // Barreira Unilateral (One-Way): só bloqueia e empurra golpes vindos pela FACE FRONTAL!
+          // Se o punho já flanqueou totalmente por trás ou o atacante estiver puxando a espada
+          // para fora, NÃO oferece resistência (impossível prender a espada atrás do escudo!).
+          const hiltSigned =
+            (attackSeg.ax - shCenterX) * shNx + (attackSeg.ay - shCenterY) * shNy;
+          const tipSigned =
+            (attackSeg.bx - shCenterX) * shNx + (attackSeg.by - shCenterY) * shNy;
+          if (hiltSigned < -3.0 && tipSigned < -2.0) {
             continue;
           }
-          if (heightMismatch > 0.62) {
-            continue;
+
+          const atkUnstoppable = Boolean(attacker.unstoppableTrajectory) && !isPunch;
+          const shieldBraced = defHand.isActive && defHand.motionMode === 'GUARD_ACTIVE';
+          const atkForce = computeStrikeForce(attacker, atkHand);
+          const shieldForce = computeStrikeForce(defender, defHand);
+
+          // Um escudo FIRME com stamina SEMPRE barra ataques normais!
+          // Só é sobrepujado por Poção Vermelha (irrefreável), defensor exausto sem fôlego,
+          // ou se o escudo estiver solto/passivo contra um golpe muito forte.
+          const attackOverpowersShield =
+            atkUnstoppable ||
+            (!isPunch &&
+              (defender.stamina.exhausted ||
+                (!shieldBraced && atkForce > shieldForce * 1.45)));
+
+          // Física sólida unilateral APENAS para o escudo: impede que a lâmina atravesse o plano
+          // frontal enquanto o golpe não sobrepujar o escudo, deixando-a resvalar livremente!
+          if (!attackOverpowersShield) {
+            const velAlongNormal = atkHand.vx * shNx + atkHand.vy * shNy;
+            // Remove apenas velocidade entrando (de fora p/ dentro); puxar p/ fora é 100% livre!
+            if (velAlongNormal < 0) {
+              atkHand.vx -= velAlongNormal * shNx;
+              atkHand.vy -= velAlongNormal * shNy;
+            }
+            // Empurra a mão para fora até a ponta da espada ficar fora da face frontal do escudo
+            const minClearance = 4.5;
+            if (tipSigned < minClearance && velAlongNormal < 140) {
+              const penetrationWorld = minClearance - tipSigned;
+              const pushLocal = Math.min(58, penetrationWorld / SCALE);
+              atkHand.currentX += shNx * pushLocal;
+              atkHand.currentY += shNy * pushLocal;
+
+              // Se o atacante está avançando de corpo contra o escudo, o escudo também
+              // segura/empurra o corpo do atacante para fora (evita enfiar a espada pelo avanço!)
+              const bodyPushWorld = Math.min(8, penetrationWorld * 0.48);
+              attacker.position.x += shNx * bodyPushWorld;
+              attacker.position.y += shNy * bodyPushWorld;
+            }
           }
 
-          const { dist, cx, cy } = closestPointsBetweenSegments(attackSeg, shieldSeg);
-          if (dist <= 7.5) {
+          blockedByShield = true;
+
+          // Eventos de impacto (faísca, som, recuo e gasto de stamina) respeitam clashCooldown
+          if (this.clashCooldown <= 0) {
             const intensity = isComboPunch
               ? 0.85
               : isPunch
                 ? clamp(atkHand.smoothedSpeed / 850, 0.18, 0.45)
-                : clamp(atkHand.smoothedSpeed / 650, 0.3, 0.95);
+                : clamp(atkHand.smoothedSpeed / 650, 0.35, 0.95);
             const dx = attacker.position.x - defender.position.x;
             const dy = attacker.position.y - defender.position.y;
             const len = Math.hypot(dx, dy) || 1;
             const awayX = dx / len;
             const awayY = dy / len;
 
-            // Etapa 6.5 — Domínio no choque contra Escudo:
-            // Compara a força do golpe contra a firmeza do escudo!
-            const atkForce = computeStrikeForce(attacker, atkHand);
-            const shieldForce = computeStrikeForce(defender, defHand);
             const atkDir = getStrikeDirection(attacker, defender, atkHand);
 
-            // Direção de repulsão do escudo (combina afastamento + empurrão ativo do escudo)
+            // Direção de repulsão do escudo (combina normal frontal + empurrão ativo do escudo)
             const shSpd = Math.hypot(defHand.vx, defHand.vy);
             const shieldPushX =
-              shSpd > 50 ? awayX * 0.65 + (defHand.vx / shSpd) * 0.35 : awayX;
+              shSpd > 50 ? shNx * 0.65 + (defHand.vx / shSpd) * 0.35 : shNx;
             const shieldPushY =
-              shSpd > 50 ? awayY * 0.65 + (defHand.vy / shSpd) * 0.35 : awayY;
-
-            const atkUnstoppable = Boolean(attacker.unstoppableTrajectory) && !isPunch;
-            const attackOverpowersShield =
-              atkUnstoppable || (!isPunch && atkForce > shieldForce * 1.32);
+              shSpd > 50 ? shNy * 0.65 + (defHand.vy / shSpd) * 0.35 : shNy;
 
             if (attackOverpowersShield) {
-              // Golpe muito mais forte que o escudo (ou Poção Vermelha) projeta o escudo no sentido do golpe!
+              // Poção Vermelha ou defensor exausto: golpe projeta o escudo no sentido do golpe!
               defHand.applyDeflection(atkDir.x, atkDir.y, 380 + 190 * intensity, 0.25, 16);
-              defender.onBlocked?.(atkDir.x * (125 * intensity), atkDir.y * (125 * intensity), 1.0);
+              defender.onBlocked?.(
+                atkDir.x * (125 * intensity),
+                atkDir.y * (125 * intensity),
+                1.0,
+              );
               if (!atkUnstoppable) {
                 atkHand.applyDeflection(shieldPushX, shieldPushY, 115, 0.08, 0);
               }
             } else {
-              // Escudo firme vence: rebate e projeta o golpe mais fraco no sentido contrário!
+              // Escudo firme vence: rebate a espada para trás com clareza + empurra o atacante!
               atkHand.applyDeflection(
                 shieldPushX,
                 shieldPushY,
-                (isPunch ? 320 : 450) + 210 * intensity,
-                0.25,
-                18,
+                (isPunch ? 340 : 540) + 230 * intensity,
+                isPunch ? 0.22 : 0.34,
+                22,
               );
-              attacker.onBlocked?.(awayX * 70 * intensity, awayY * 70 * intensity, intensity * 0.55);
+              attacker.onBlocked?.(
+                awayX * (135 + 65 * intensity),
+                awayY * (135 + 65 * intensity),
+                Math.min(1.0, 0.55 + intensity * 0.35),
+              );
               if (isComboPunch) {
                 defender.onBlocked?.(-awayX * 95, -awayY * 95, 0.8);
                 defHand.applyDeflection(atkDir.x, atkDir.y, 90, 0.08, 0);
               } else if (!isPunch) {
-                defender.onBlocked?.(-awayX * 75 * intensity, -awayY * 75 * intensity, intensity * 0.7);
+                defender.onBlocked?.(
+                  -awayX * 70 * intensity,
+                  -awayY * 70 * intensity,
+                  intensity * 0.65,
+                );
               }
             }
 
@@ -614,9 +680,8 @@ export class CombatPhysics {
               dirX: awayX,
               dirY: awayY,
             });
-            blockedByShield = true;
-            break;
           }
+          break;
         }
       }
 

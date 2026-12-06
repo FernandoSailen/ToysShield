@@ -133,9 +133,9 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
       if (ctx.dist > 46) {
         out.moveIntent.set(ctx.dirX, ctx.dirY);
       }
-      if (this.phaseTimer <= 0) {
+      if (this.phaseTimer <= 0 || ctx.rightHand.deflectYieldTimer > 0.14) {
         this.phase = 'POST_STRIKE_RESET';
-        this.phaseTimer = 0.34;
+        this.phaseTimer = 0.42;
       }
     } else if (this.phase === 'WINDUP_LOW') {
       out.shieldActive = true;
@@ -158,9 +158,9 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
       if (ctx.dist > 44) {
         out.moveIntent.set(ctx.dirX, ctx.dirY);
       }
-      if (this.phaseTimer <= 0) {
+      if (this.phaseTimer <= 0 || ctx.rightHand.deflectYieldTimer > 0.14) {
         this.phase = 'POST_STRIKE_RESET';
-        this.phaseTimer = 0.36;
+        this.phaseTimer = 0.42;
       }
     } else if (this.phase === 'STRIKE_SWING') {
       // Corte em arco abrindo o escudo durante a passagem da lâmina!
@@ -170,9 +170,9 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
       if (ctx.dist > 52) {
         out.moveIntent.set(ctx.dirX * 0.9, ctx.dirY * 0.9);
       }
-      if (this.phaseTimer <= 0) {
+      if (this.phaseTimer <= 0 || ctx.rightHand.deflectYieldTimer > 0.14) {
         this.phase = 'POST_STRIKE_RESET';
-        this.phaseTimer = 0.38;
+        this.phaseTimer = 0.44;
       }
     } else if (this.phase === 'POST_STRIKE_RESET') {
       // 1 passinho curto de recomposição pós-ataque reerguendo o escudo até ~90px
