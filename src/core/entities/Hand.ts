@@ -95,13 +95,11 @@ export class Hand {
 
   /**
    * Etapa 6.3 — Combate Desarmado (Mãos Vazias):
-   * - highGuardBlend (0..1): postura de guarda alta (punhos junto ao queixo/rosto);
-   * - punchImpulse (0..1.25): impulso cinético do soco atual (para empurrão e dano);
+   * - punchImpulse (0..1.3): impulso cinético do soco atual (para empurrão e dano);
    * - comboChargeTimer: tempo restante de soco turbinado da mão direita (COMBO_PUNCH);
    * - comboReadyGlow (0..1): brilho breve na mão direita avisando que a janela de
    *   combo após soltar a mão esquerda está aberta!
    */
-  public highGuardBlend = 0;
   public punchImpulse = 0;
   public comboChargeTimer = 0;
   public comboReadyGlow = 0;
@@ -298,23 +296,8 @@ export class Hand {
       this.angularSpeed = 0;
       this.intensity = 0;
       this.punchImpulse = 0;
-      this.motionMode =
-        this.equippedItem === 'EMPTY' && this.highGuardBlend > 0.35
-          ? 'HIGH_GUARD'
-          : 'RELAXED';
+      this.motionMode = 'RELAXED';
       this.hasPrevAngle = false;
-
-      // Quando mão vazia está solta em guarda alta, retorna a posição física interna
-      // para próximo do queixo/rosto para que o próximo clique dispare um soco explosivo!
-      if (this.equippedItem === 'EMPTY') {
-        const guardX = this.side === 'LEFT' ? -15 : 16;
-        const guardY = -14;
-        const retAlpha = 1 - Math.exp(-14 * safeDt);
-        this.currentX += (guardX - this.currentX) * retAlpha;
-        this.currentY += (guardY - this.currentY) * retAlpha;
-        this.targetX = this.currentX;
-        this.targetY = this.currentY;
-      }
       return 0;
     }
 
@@ -397,9 +380,9 @@ export class Hand {
 
       const isComboStrike =
         this.comboChargeTimer > 0 &&
-        (radialSpeed > 70 || this.smoothedSpeed > 135 || radius > 42);
+        (radialSpeed > 65 || this.smoothedSpeed > 130 || radius > 40);
       const isAggressivePunch =
-        radialSpeed > 135 || this.smoothedSpeed > 225;
+        (radialSpeed > 120 || this.smoothedSpeed > 205) && radius > 26;
 
       if (isComboStrike) {
         this.motionMode = 'COMBO_PUNCH';

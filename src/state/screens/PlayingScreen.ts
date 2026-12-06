@@ -133,6 +133,7 @@ export class PlayingScreen implements ScreenState {
   private topHudEl: HTMLDivElement | null = null;
   private bottomSystemUiEl: HTMLDivElement | null = null;
   private hudStatusPill: HTMLSpanElement | null = null;
+  private hudControlsHintPill: HTMLSpanElement | null = null;
   private staminaShellEl: HTMLDivElement | null = null;
   private staminaFillEl: HTMLDivElement | null = null;
   private leftHandChipEl: HTMLSpanElement | null = null;
@@ -197,6 +198,8 @@ export class PlayingScreen implements ScreenState {
     this.player.velocity.set(0, 0);
     this.player.locomotionState = 'IDLE';
     this.player.sprintMode = false;
+    this.player.crouchAmount = 0;
+    this.player.isCrouching = false;
     this.playerHealth = this.playerMaxHealth;
     this.playerHitCooldown = 0;
     this.playerDamageFlash = 0;
@@ -252,11 +255,12 @@ export class PlayingScreen implements ScreenState {
     hud.className = 'hud-top-bar';
     hud.innerHTML = `
       <span class="hud-pill" id="hud-locomotion">ANDAR [Shift] · D → · 90° · Idle vivo</span>
-      <span class="hud-pill">WASD: Mover · Shift: Correr · E: Bolsa · Clique+Q: Dropar · ESC: Menu</span>
+      <span class="hud-pill" id="hud-controls-hint">WASD: Mover · Shift: Correr · Espaço/C: Agachar · E: Bolsa · Clique+Q: Dropar · ESC: Menu</span>
     `;
     context.uiLayer.appendChild(hud);
     this.topHudEl = hud;
     this.hudStatusPill = hud.querySelector<HTMLSpanElement>('#hud-locomotion');
+    this.hudControlsHintPill = hud.querySelector<HTMLSpanElement>('#hud-controls-hint');
 
     // Barra Vertical Minimalista de Stamina no canto esquerdo (sempre visível e sem texto!)
     const staminaDock = document.createElement('div');
@@ -291,9 +295,19 @@ export class PlayingScreen implements ScreenState {
       this.topHudEl?.classList.toggle('system-ui-hidden', !visible);
       this.bottomSystemUiEl?.classList.toggle('system-ui-hidden', !visible);
     };
-    applySystemUiVisibility(this.settings.getSnapshot().visuals.systemUi);
+    const syncControlsHint = (crouchKey: 'BOTH' | 'Space' | 'KeyC'): void => {
+      if (!this.hudControlsHintPill) return;
+      const crouchLabel =
+        crouchKey === 'Space' ? 'Espaço' : crouchKey === 'KeyC' ? 'C' : 'Espaço/C';
+      this.hudControlsHintPill.textContent =
+        `WASD: Mover · Shift: Correr · ${crouchLabel}: Agachar · E: Bolsa · Clique+Q: Dropar · ESC: Menu`;
+    };
+    const initialSnap = this.settings.getSnapshot();
+    applySystemUiVisibility(initialSnap.visuals.systemUi);
+    syncControlsHint(initialSnap.crouchKey);
     this.unsubscribeSettings = this.settings.subscribe((snap) => {
       applySystemUiVisibility(snap.visuals.systemUi);
+      syncControlsHint(snap.crouchKey);
     });
 
     this.syncHud();
@@ -343,6 +357,7 @@ export class PlayingScreen implements ScreenState {
     this.topHudEl = null;
     this.bottomSystemUiEl = null;
     this.hudStatusPill = null;
+    this.hudControlsHintPill = null;
     this.staminaShellEl = null;
     this.staminaFillEl = null;
     this.leftHandChipEl = null;
@@ -428,7 +443,10 @@ export class PlayingScreen implements ScreenState {
       this.handlePickupNearest();
     }
 
-    // 1. Atualiza as Duas Mãos e Stamina do jogador (inclui esforço de corrida e combo de socos!)
+    // 1. Atualiza as Duas Mãos e Stamina do jogador (inclui corrida, agachar e combo de socos!)
+    const crouchDown =
+      isPlayingActive && this.input.isCrouchDown(this.settings.getSnapshot().crouchKey);
+
     if (isPlayingActive) {
       const handStep = this.dualHands.update(
         dt,
@@ -445,6 +463,7 @@ export class PlayingScreen implements ScreenState {
           rightJustReleased: mouse.rightJustReleased,
         },
         isRunningFast,
+        this.player.crouchAmount,
       );
 
       // Etapa 6.3: impulso atlético à frente ao socar (ainda mais explosivo no COMBO_PUNCH!)
@@ -526,8 +545,8 @@ export class PlayingScreen implements ScreenState {
       thrustIntensity: thrustBoost,
     };
 
-    // 3. Atualiza locomoção do Player e do Oponente de Duelo
-    this.player.update(dt, intent, this.world, guardInput);
+    // 3. Atualiza locomoção (com Agachar!) do Player e do Oponente de Duelo
+    this.player.update(dt, intent, this.world, guardInput, crouchDown);
 
     // Aplica impulso corporal breve de soco (decaimento rápido e orgânico!)
     if (Math.hypot(this.punchLungeVx, this.punchLungeVy) > 1.5) {
@@ -572,6 +591,7 @@ export class PlayingScreen implements ScreenState {
       id: 'local-player',
       position: this.player.position,
       velocity: this.player.velocity,
+      crouchAmount: this.player.crouchAmount,
       leftHand: this.dualHands.leftHand,
       rightHand: this.dualHands.rightHand,
       stamina: this.stamina,
@@ -998,7 +1018,11 @@ export class PlayingScreen implements ScreenState {
 
   private syncHud(): void {
     if (this.hudStatusPill) {
-      const modeTag = this.player.sprintMode ? 'CORRER [Shift]' : 'ANDAR [Shift]';
+      const modeTag = this.player.isCrouching
+        ? 'AGACHADO'
+        : this.player.sprintMode
+          ? 'CORRER [Shift]'
+          : 'ANDAR [Shift]';
       const speedPct = Math.round(
         (this.player.velocity.length() / LOCOMOTION_CONSTANTS.MAX_SPEED) * 100,
       );

@@ -14,6 +14,7 @@
  */
 
 import { Vector2 } from '../../core/math/Vector2.ts';
+import type { CrouchKeyBinding } from '../../core/settings/GameSettings.ts';
 
 export interface MouseFrameSnapshot {
   screenX: number;
@@ -61,6 +62,16 @@ export class InputManager {
 
   constructor() {
     this.onKeyDown = (event: KeyboardEvent) => {
+      // Impede que a Barra de Espaço role a página ou acione botões perdidos ao agachar
+      if (
+        event.code === 'Space' &&
+        !(event.target instanceof HTMLInputElement) &&
+        !(event.target instanceof HTMLSelectElement) &&
+        !(event.target instanceof HTMLButtonElement)
+      ) {
+        event.preventDefault();
+      }
+
       // Ignora auto-repeat do teclado para gatilhos de clique único (Shift, E, Q, F)
       if (!event.repeat) {
         if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
@@ -128,6 +139,15 @@ export class InputManager {
 
   public isCodeDown(code: string): boolean {
     return this.pressedCodes.has(code);
+  }
+
+  /**
+   * Retorna true enquanto a tecla configurada de Agachar estiver pressionada (Etapa 6.4).
+   */
+  public isCrouchDown(binding: CrouchKeyBinding): boolean {
+    if (binding === 'Space') return this.isCodeDown('Space');
+    if (binding === 'KeyC') return this.isCodeDown('KeyC');
+    return this.isCodeDown('Space') || this.isCodeDown('KeyC');
   }
 
   /**

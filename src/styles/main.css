@@ -344,6 +344,17 @@ body {
   cursor: pointer;
 }
 
+.settings-select {
+  padding: 5px 10px;
+  border: 2px solid var(--stone-border);
+  border-radius: 7px;
+  background: #f5ebd6;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 /* ==================== MENSAGENS E HUD DO JOGO ==================== */
 .status-note {
   margin: 0;

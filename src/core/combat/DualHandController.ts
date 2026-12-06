@@ -64,12 +64,14 @@ export class DualHandController {
   private readonly settings: GameSettings;
   private readonly stamina: StaminaSystem;
 
-  // Etapa 6.3: controle de timing do combo Mão Esquerda (soltar) -> Mão Direita (soco potente)
+  // Etapa 6.3: controle de guarda alta sob clique, retorno elástico e combo Esq -> Dir
   private leftPunchHoldTime = 0;
   private leftPunchCommitted = false;
   private rightComboWindow = 0;
   private leftPunchLungeCd = 0;
   private rightPunchLungeCd = 0;
+  private leftMouseIdleTime = 0;
+  private rightMouseIdleTime = 0;
 
   constructor(settings: GameSettings, stamina: StaminaSystem) {
     this.settings = settings;
@@ -88,13 +90,15 @@ export class DualHandController {
     dt: number,
     input: DualHandInput,
     externalExertion = false,
+    crouchAmount = 0,
   ): DualHandStepResult {
     const { leftHandSensitivity, rightHandSensitivity } = this.settings.getSnapshot();
     const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
 
+    // Acompanha o rebaixamento real do ombro quando o personagem está agachado!
+    const shoulderYProto = APPROX_SHOULDER_Y_PROTO + crouchAmount * 40;
     const cursorRelShoulderX = input.cursorRelPlayerScreenX / scale;
-    const cursorRelShoulderY =
-      input.cursorRelPlayerScreenY / scale - APPROX_SHOULDER_Y_PROTO;
+    const cursorRelShoulderY = input.cursorRelPlayerScreenY / scale - shoulderYProto;
 
     const baseDeltaProtoX = input.mouseDeltaScreenX / scale;
     const baseDeltaProtoY = input.mouseDeltaScreenY / scale;
@@ -108,32 +112,67 @@ export class DualHandController {
     let triggeredPunch = false;
     let triggeredComboPunch = false;
 
+    // Âncora da Guarda Alta (punhos junto ao queixo/rosto voltados levemente na direção do cursor)
+    const cursorBiasX =
+      cursorRelShoulderX > 12 ? 9 : cursorRelShoulderX < -12 ? -9 : 0;
+    const leftGuardX = -11 + cursorBiasX;
+    const leftGuardY = -18;
+    const rightGuardX = 12 + cursorBiasX;
+    const rightGuardY = -18;
+
+    const rawDeltaMag = Math.hypot(baseDeltaProtoX, baseDeltaProtoY);
+    const mouseIsMoving = rawDeltaMag > 1.25;
+
     // 1. Mão Esquerda (Botão Esquerdo + leftHandSensitivity)
     this.leftHand.isActive = input.leftDown;
-    if (input.leftJustPressed) {
-      this.leftHand.setTargetClamped(cursorRelShoulderX, cursorRelShoulderY);
-      if (this.leftHand.equippedItem === 'EMPTY') {
+    if (this.leftHand.equippedItem === 'EMPTY') {
+      // Mão vazia: ao clicar/segurar sobe para GUARDA ALTA; só projeta o golpe quando mexe o mouse!
+      if (input.leftJustPressed) {
+        this.leftHand.setTargetClamped(leftGuardX, leftGuardY);
+        this.leftHand.currentX = leftGuardX;
+        this.leftHand.currentY = leftGuardY;
         this.leftPunchHoldTime = 0;
-        this.leftPunchCommitted = Math.hypot(cursorRelShoulderX, cursorRelShoulderY) > 28;
+        this.leftPunchCommitted = false;
+        this.leftMouseIdleTime = 0;
+      } else if (input.leftDown) {
+        this.leftPunchHoldTime += dt;
+        if (mouseIsMoving) {
+          this.leftMouseIdleTime = 0;
+          // Movimento linear ou rotacional do mouse projeta o soco direto da guarda alta!
+          const punchGain = 1.45;
+          this.leftHand.moveTargetBy(
+            baseDeltaProtoX * leftHandSensitivity * punchGain,
+            baseDeltaProtoY * leftHandSensitivity * punchGain,
+          );
+          if (
+            this.leftHand.motionMode === 'PUNCH' ||
+            rawDeltaMag > 5.5 ||
+            Math.hypot(this.leftHand.targetX - leftGuardX, this.leftHand.targetY - leftGuardY) > 22
+          ) {
+            this.leftPunchCommitted = true;
+          }
+        } else {
+          // Segurando o clique parado -> recolhe suavemente de volta à Guarda Alta!
+          this.leftMouseIdleTime += dt;
+          if (this.leftMouseIdleTime > 0.14) {
+            const ret = 1 - Math.exp(-10 * dt);
+            this.leftHand.setTargetClamped(
+              this.leftHand.targetX + (leftGuardX - this.leftHand.targetX) * ret,
+              this.leftHand.targetY + (leftGuardY - this.leftHand.targetY) * ret,
+            );
+          }
+        }
       }
+    } else if (input.leftJustPressed) {
+      this.leftHand.setTargetClamped(cursorRelShoulderX, cursorRelShoulderY);
     } else if (input.leftDown) {
       this.leftHand.moveTargetBy(
         baseDeltaProtoX * leftHandSensitivity,
         baseDeltaProtoY * leftHandSensitivity,
       );
-      if (this.leftHand.equippedItem === 'EMPTY') {
-        this.leftPunchHoldTime += dt;
-        if (
-          this.leftHand.motionMode === 'PUNCH' ||
-          this.leftHand.smoothedSpeed > 150 ||
-          Math.hypot(this.leftHand.currentX, this.leftHand.currentY) > 36
-        ) {
-          this.leftPunchCommitted = true;
-        }
-      }
     }
 
-    // Etapa 6.3: Soltar a mão esquerda vazia no timer correto (0.045s .. 0.62s)
+    // Etapa 6.3: Soltar a mão esquerda vazia no timer correto após projetar um golpe
     // abre a janela de combo potente para a mão direita!
     if (input.leftJustReleased) {
       if (
@@ -141,13 +180,14 @@ export class DualHandController {
         this.rightHand.equippedItem === 'EMPTY' &&
         this.leftPunchCommitted &&
         this.leftPunchHoldTime >= 0.045 &&
-        this.leftPunchHoldTime <= 0.62
+        this.leftPunchHoldTime <= 0.72
       ) {
-        this.rightComboWindow = 0.45;
+        this.rightComboWindow = 0.5;
         this.rightHand.comboReadyGlow = 1.0;
       }
       this.leftPunchHoldTime = 0;
       this.leftPunchCommitted = false;
+      this.leftMouseIdleTime = 0;
     }
 
     // 2. Mão Direita (Botão Direito + rightHandSensitivity + COMBO_PUNCH!)
@@ -158,37 +198,56 @@ export class DualHandController {
     if (canFireCombo) {
       this.rightHand.comboReadyGlow = Math.max(
         this.rightHand.comboReadyGlow,
-        this.rightComboWindow / 0.45,
+        this.rightComboWindow / 0.5,
       );
     }
 
-    const rightWantsCombo =
-      canFireCombo &&
-      (input.rightJustPressed ||
-        (input.rightDown &&
-          (Math.hypot(baseDeltaProtoX, baseDeltaProtoY) > 3.2 ||
-            this.rightHand.smoothedSpeed > 135)));
+    if (this.rightHand.equippedItem === 'EMPTY') {
+      if (input.rightJustPressed) {
+        // Sobe primeiro na Guarda Alta (pronta para disparar assim que mexer o mouse!)
+        this.rightHand.setTargetClamped(rightGuardX, rightGuardY);
+        this.rightHand.currentX = rightGuardX;
+        this.rightHand.currentY = rightGuardY;
+        this.rightMouseIdleTime = 0;
+      }
 
-    if (rightWantsCombo) {
-      // BOOM! Combo Esq (solta no timing) -> Dir disparado com potência, alcance e velocidade extras!
-      this.rightComboWindow = 0;
-      this.rightHand.comboChargeTimer = 0.3;
-      this.rightHand.comboReadyGlow = 0;
+      if (input.rightDown) {
+        if (mouseIsMoving) {
+          this.rightMouseIdleTime = 0;
+          if (canFireCombo && rawDeltaMag > 2.4) {
+            // BOOM! Combo Esq (solta no timing) -> Dir mexendo o mouse dispara COMBO_PUNCH!
+            this.rightComboWindow = 0;
+            this.rightHand.comboChargeTimer = 0.3;
+            this.rightHand.comboReadyGlow = 0;
 
-      const aimX = input.rightJustPressed ? cursorRelShoulderX : this.rightHand.targetX + baseDeltaProtoX * 3.5;
-      const aimY = input.rightJustPressed ? cursorRelShoulderY : this.rightHand.targetY + baseDeltaProtoY * 3.5;
-      const aimLen = Math.hypot(aimX, aimY) || 1;
-      const dirX = aimX / aimLen;
-      const dirY = aimY / aimLen;
+            const dirX = baseDeltaProtoX / rawDeltaMag;
+            const dirY = baseDeltaProtoY / rawDeltaMag;
+            const reach = this.rightHand.getEffectiveMaxReach();
+            this.rightHand.setTargetClamped(dirX * reach, dirY * reach);
 
-      // Estica o braço direito até o alcance máximo turbinado (HAND_MAX_REACH + 18)!
-      const reach = this.rightHand.getEffectiveMaxReach();
-      this.rightHand.setTargetClamped(dirX * reach, dirY * reach);
-
-      punchBodyLungeX += dirX * 112;
-      punchBodyLungeY += dirY * 74;
-      triggeredComboPunch = true;
-      this.rightPunchLungeCd = 0.24;
+            punchBodyLungeX += dirX * 112;
+            punchBodyLungeY += dirY * 74;
+            triggeredComboPunch = true;
+            this.rightPunchLungeCd = 0.24;
+          } else {
+            const punchGain = this.rightHand.comboChargeTimer > 0 ? 1.85 : 1.45;
+            this.rightHand.moveTargetBy(
+              baseDeltaProtoX * rightHandSensitivity * punchGain,
+              baseDeltaProtoY * rightHandSensitivity * punchGain,
+            );
+          }
+        } else {
+          // Segurando o botão direito parado -> mantém / retorna suavemente para a Guarda Alta!
+          this.rightMouseIdleTime += dt;
+          if (this.rightMouseIdleTime > 0.14 && this.rightHand.comboChargeTimer <= 0) {
+            const ret = 1 - Math.exp(-10 * dt);
+            this.rightHand.setTargetClamped(
+              this.rightHand.targetX + (rightGuardX - this.rightHand.targetX) * ret,
+              this.rightHand.targetY + (rightGuardY - this.rightHand.targetY) * ret,
+            );
+          }
+        }
+      }
     } else if (input.rightJustPressed) {
       this.rightHand.setTargetClamped(cursorRelShoulderX, cursorRelShoulderY);
     } else if (input.rightDown) {
@@ -197,22 +256,6 @@ export class DualHandController {
         baseDeltaProtoY * rightHandSensitivity,
       );
     }
-
-    // 2.5 Atualiza postura de Guarda Alta (mão vazia mantém punhos erguidos perto do rosto!)
-    const updateHighGuard = (hand: Hand): void => {
-      const targetGuard =
-        hand.equippedItem === 'EMPTY' && hand.reachBlend < 0.12
-          ? externalExertion
-            ? 0.25
-            : 1.0
-          : 0;
-      hand.highGuardBlend += (targetGuard - hand.highGuardBlend) * (1 - Math.exp(-11 * dt));
-      if (targetGuard === 0 && hand.highGuardBlend < 0.01) {
-        hand.highGuardBlend = 0;
-      }
-    };
-    updateHighGuard(this.leftHand);
-    updateHighGuard(this.rightHand);
 
     // 3. Integra física das mãos (passando powerFactor e fadiga de pegada para lentidão + tremor!)
     const powerFactor = this.stamina.getPowerFactor();

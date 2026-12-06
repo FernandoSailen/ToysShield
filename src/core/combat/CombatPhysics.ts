@@ -49,6 +49,8 @@ export interface CombatantActor {
   readonly id: string;
   position: Vector2;
   velocity: Vector2;
+  /** Postura vertical atual: 0 = em pé (alto), 1 = agachado (baixo) — Etapa 6.4 */
+  crouchAmount: number;
   leftHand: Hand;
   rightHand: Hand;
   stamina: StaminaSystem;
@@ -71,12 +73,39 @@ interface WorldSegment {
 }
 
 const SCALE = LOCOMOTION_CONSTANTS.RENDER_SCALE;
-/** Altura aproximada do ombro acima do ponto do chão em unidades de mundo */
+/** Altura aproximada do ombro em pé acima do ponto do chão em unidades de mundo */
 const SHOULDER_WORLD_OFFSET_Y = -44;
+/** Rebaixamento real do ombro ao agachar totalmente (42 * 0.36 ≈ 15.5 px no mundo) */
+const CROUCH_SHOULDER_DROP_WORLD = 16;
 /** Comprimento da lâmina da espada no espaço do mundo (58 * 0.36 ≈ 21 px) */
 const SWORD_WORLD_LEN = 58 * SCALE;
 /** Meia-largura protetora do escudo portátil no espaço do mundo */
 const SHIELD_WORLD_HALF = 22 * SCALE;
+
+function getShoulderWorldY(actor: CombatantActor): number {
+  return (
+    actor.position.y +
+    SHOULDER_WORLD_OFFSET_Y +
+    actor.crouchAmount * CROUCH_SHOULDER_DROP_WORLD
+  );
+}
+
+/**
+ * Classifica o plano de altura de um ataque (0 = alto/em pé, 1 = baixo/agachado).
+ * Usado na Etapa 6.4 para exigir escudo agachado/linear contra ataques baixos!
+ */
+function getAttackLowLevel(actor: CombatantActor, hand: Hand): number {
+  const handDownBias = clamp((hand.currentY - 12) / 38, 0, 0.55);
+  return clamp(actor.crouchAmount * 0.92 + handDownBias, 0, 1);
+}
+
+/**
+ * Classifica o plano de altura da defesa do escudo (0 = guarda alta, 1 = guarda baixa).
+ */
+function getShieldLowLevel(actor: CombatantActor, shieldHand: Hand): number {
+  const handDownBias = clamp((shieldHand.currentY - 14) / 40, 0, 0.45);
+  return clamp(actor.crouchAmount * 0.92 + handDownBias, 0, 1);
+}
 
 /**
  * Calcula a menor distância e o ponto de contato entre dois segmentos 2D (AB e CD).
@@ -167,7 +196,7 @@ function getHandWorldPos(actor: CombatantActor, hand: Hand): { x: number; y: num
   const shoulderOffX = hand.side === 'RIGHT' ? 7 : -7;
   return {
     x: actor.position.x + shoulderOffX + hand.currentX * SCALE,
-    y: actor.position.y + SHOULDER_WORLD_OFFSET_Y + hand.currentY * SCALE,
+    y: getShoulderWorldY(actor) + hand.currentY * SCALE,
   };
 }
 
@@ -220,7 +249,7 @@ function getPunchWorldSegment(actor: CombatantActor, hand: Hand): WorldSegment |
   }
   const shoulderOffX = hand.side === 'RIGHT' ? 7 : -7;
   const shX = actor.position.x + shoulderOffX;
-  const shY = actor.position.y + SHOULDER_WORLD_OFFSET_Y;
+  const shY = getShoulderWorldY(actor);
   const reachBonus = hand.comboChargeTimer > 0 ? 7.5 : 2.5;
   const hx = shX + hand.currentX * SCALE;
   const hy = shY + hand.currentY * SCALE;
@@ -380,44 +409,74 @@ export class CombatPhysics {
       if (!attackSeg) continue;
 
       // 2A. Verifica primeiro bloqueio pelo ESCUDO portátil do defensor!
+      // Etapa 6.4 (Altura de Combate): golpes baixos (agachado) passam POR BAIXO
+      // de um escudo mantido alto em pé! O defensor precisa agachar para ficar linear!
+      const atkLowLevel = getAttackLowLevel(attacker, atkHand);
       let blockedByShield = false;
       if (this.clashCooldown <= 0) {
         for (const defHand of defenderHands) {
           const shieldSeg = getShieldWorldSegment(defender, defHand);
           if (!shieldSeg) continue;
 
+          // Verifica alinhamento vertical (Alto vs Baixo): diferença grande deixa o golpe vazar!
+          const shieldLowLevel = getShieldLowLevel(defender, defHand);
+          const heightMismatch = Math.abs(atkLowLevel - shieldLowLevel);
+          if (atkLowLevel >= 0.52 && shieldLowLevel < 0.34) {
+            // Golpe baixo passando por baixo da guarda alta do escudo!
+            continue;
+          }
+          if (heightMismatch > 0.62) {
+            continue;
+          }
+
           const { dist, cx, cy } = closestPointsBetweenSegments(attackSeg, shieldSeg);
           if (dist <= 7.5) {
             const intensity = isComboPunch
-              ? 1.0
-              : clamp(atkHand.smoothedSpeed / 650, 0.3, 0.95);
+              ? 0.85
+              : isPunch
+                ? clamp(atkHand.smoothedSpeed / 850, 0.18, 0.45)
+                : clamp(atkHand.smoothedSpeed / 650, 0.3, 0.95);
             const dx = attacker.position.x - defender.position.x;
             const dy = attacker.position.y - defender.position.y;
             const len = Math.hypot(dx, dy) || 1;
             const awayX = dx / len;
             const awayY = dy / len;
 
-            // Rebote na mão do atacante (e empurrão extra no defensor se for COMBO_PUNCH!)
+            // Rebote na mão do atacante:
+            // - Soco normal contra escudo NÃO abala o defensor (apenas o especial COMBO_PUNCH empurra leve!)
             applyHandRebound(atkHand, awayX, awayY, (isPunch ? 24 : 32) + 18 * intensity);
             attacker.velocity.x += awayX * 55 * intensity;
             attacker.velocity.y += awayY * 55 * intensity;
             if (isComboPunch) {
-              defender.velocity.x -= awayX * 115;
-              defender.velocity.y -= awayY * 115;
+              defender.velocity.x -= awayX * 68;
+              defender.velocity.y -= awayY * 68;
             }
 
-            // REGRA DO GDD: defender com o escudo ativo gasta MUITO MENOS stamina
-            // do que aparar com a espada (~4 vs ~15)!
+            // Rebalanceamento: soco normal no escudo quase não gasta stamina do defensor;
+            // COMBO_PUNCH tem impacto relevante, mas ainda muito abaixo de uma espada!
             const shieldActive = defHand.isActive && defHand.motionMode === 'GUARD_ACTIVE';
-            const defHasStamina = defender.stamina.consume(
-              shieldActive ? 3.5 + 2.5 * intensity : 9.0,
-            );
+            const defStaminaCost = isPunch
+              ? isComboPunch
+                ? shieldActive
+                  ? 4.2
+                  : 6.5
+                : shieldActive
+                  ? 0.8
+                  : 1.8
+              : shieldActive
+                ? 3.8 + 2.8 * intensity
+                : 9.5;
+            const defHasStamina = defender.stamina.consume(defStaminaCost);
             const atkHasStamina = attacker.stamina.consume(
-              isPunch ? 4.5 + 2.5 * intensity : 8.0 + 4.0 * intensity,
+              isPunch ? 4.5 + 2.0 * intensity : 8.0 + 4.0 * intensity,
             );
 
-            // Etapa 6.1 refinada: impacto sem fôlego soma fadiga progressiva (sem drop imediato)
-            if (!defHasStamina && defender.stamina.registerOverexertion(0.12 * intensity)) {
+            // Soco normal não desarma escudo; apenas espada ou COMBO_PUNCH pressionam fadiga!
+            if (
+              (!isPunch || isComboPunch) &&
+              !defHasStamina &&
+              defender.stamina.registerOverexertion((isComboPunch ? 0.06 : 0.12) * intensity)
+            ) {
               defender.onExhaustedDisarm?.(defHand.side);
             }
             if (
@@ -433,7 +492,7 @@ export class CombatPhysics {
               kind: 'SHIELD_BLOCK',
               worldX: cx,
               worldY: cy,
-              intensity: intensity * 0.78,
+              intensity: intensity * (isPunch && !isComboPunch ? 0.45 : 0.78),
               dirX: awayX,
               dirY: awayY,
             });
@@ -445,30 +504,37 @@ export class CombatPhysics {
 
       if (blockedByShield) continue;
 
-      // 2B. Se não foi bloqueado pelo escudo, testa acerto direto no CORPO do defensor!
+      // 2B. Se não foi bloqueado pelo escudo, testa acerto direto no CORPO (e pernas se golpe baixo!)
       if (defender.hitCooldown > 0) continue;
 
       const bodyCenterX = defender.position.x;
-      const bodyCenterY = defender.position.y - 34;
+      const bodyCenterY =
+        defender.position.y - (34 - defender.crouchAmount * 11) + atkLowLevel * 14;
       const { dist, cx, cy } = pointToSegmentDist(bodyCenterX, bodyCenterY, attackSeg);
 
-      if (dist <= (isComboPunch ? 19.5 : 16.5)) {
+      if (dist <= (isComboPunch ? 19.5 : 17.5)) {
         const isThrust = atkHand.motionMode === 'THRUST';
         const isFrenetic = atkHand.motionMode === 'FRENETIC';
         const intensity = isComboPunch
-          ? 1.0
+          ? 0.96
           : clamp(atkHand.smoothedSpeed / 600, 0.35, 1.0);
 
+        // Rebalanceamento pedido: Espada é MUITO mais letal que socos!
+        // Soco normal dá dano mínimo (foco em knockback/empurrão);
+        // COMBO_PUNCH dá dano relevante, mas ainda incomparável à espada!
         const baseDamage = isComboPunch
-          ? 20
+          ? 9
           : isPunch
-            ? 11
+            ? 4
             : isThrust
-              ? 18
+              ? 24
               : isFrenetic
-                ? 12
-                : 14;
-        const damage = Math.max(3, Math.round(baseDamage * attacker.stamina.getPowerFactor()));
+                ? 15
+                : 19;
+        const damage = Math.max(
+          isPunch ? 2 : 5,
+          Math.round(baseDamage * attacker.stamina.getPowerFactor()),
+        );
 
         const dx = defender.position.x - attacker.position.x;
         const dy = defender.position.y - attacker.position.y;

@@ -108,6 +108,8 @@ export interface DustPuff {
 export interface DualHandPoseOverride {
   leftHand: Hand;
   rightHand: Hand;
+  /** Etapa 6.4: 0 = em pé, 1 = agachado pleno (recalcula joelhos 3D e abaixa torso/ombros!) */
+  crouchAmount?: number;
 }
 
 export type StickmanDrawItem =
@@ -452,6 +454,55 @@ function solveArmIK2D(
   };
 }
 
+/**
+ * Etapa 6.4 — Aplica postura 3D agachada real ao Skeleton3D (IDLE / WALK / STOP):
+ * - Abaixa quadril, coluna, ombros e cabeça em até 36 unidades no eixo Y 3D;
+ * - Mantém os pés firmes no chão (mesmo ankle/toe) e recalcula os joelhos com IK 3D
+ *   para dobra anatômica natural sem escorregar em 360°!
+ */
+function applyCrouchToSkeleton3D(sk: Skeleton3D, crouchAmt: number): void {
+  const c = clamp(crouchAmt, 0, 1);
+  if (c <= 0.004) return;
+
+  const dropY = 36 * c;
+  // Direção frontal aproximada a partir dos ombros para inclinar levemente o tronco ao agachar
+  const shDx = sk.arms[0].sh[0] - sk.arms[1].sh[0];
+  const shDz = sk.arms[0].sh[2] - sk.arms[1].sh[2];
+  const shLen = Math.hypot(shDx, shDz) || 1;
+  // Vetor frontal perpendicular à linha dos ombros (R = [cy, 0, -sy] -> F = [sy, 0, cy])
+  const fwdX = -shDz / shLen;
+  const fwdZ = shDx / shLen;
+  const torsoFwd = 9 * c;
+
+  sk.H = Math.max(46, sk.H - dropY);
+  sk.hipC = [sk.hipC[0], Math.max(44, sk.hipC[1] - dropY), sk.hipC[2]];
+  sk.neck = [sk.neck[0] + fwdX * torsoFwd, sk.neck[1] - dropY - 4 * c, sk.neck[2] + fwdZ * torsoFwd];
+  sk.head = [sk.head[0] + fwdX * (torsoFwd * 1.15), sk.head[1] - dropY - 5 * c, sk.head[2] + fwdZ * (torsoFwd * 1.15)];
+
+  for (const arm of sk.arms) {
+    arm.sh = [arm.sh[0] + fwdX * (torsoFwd * 0.9), arm.sh[1] - dropY - 4 * c, arm.sh[2] + fwdZ * (torsoFwd * 0.9)];
+    arm.el = [arm.el[0] + fwdX * (torsoFwd * 0.7), arm.el[1] - dropY - 3 * c, arm.el[2] + fwdZ * (torsoFwd * 0.7)];
+    arm.hand = [arm.hand[0] + fwdX * (torsoFwd * 0.6), arm.hand[1] - dropY - 2 * c, arm.hand[2] + fwdZ * (torsoFwd * 0.6)];
+  }
+
+  for (let i = 0; i < sk.legs.length; i++) {
+    const leg = sk.legs[i];
+    const sideSign = i === 0 ? 1 : -1;
+    const loweredHip: Vec3 = [leg.hip[0], Math.max(42, leg.hip[1] - dropY), leg.hip[2]];
+
+    // Polo do joelho: dobra para frente e levemente para fora (estabilidade marcial ao agachar)
+    const poleX = fwdX + (shDx / shLen) * 0.28 * sideSign;
+    const poleZ = fwdZ + (shDz / shLen) * 0.28 * sideSign;
+    const poleLen = Math.hypot(poleX, poleZ) || 1;
+    const pole: Vec3 = [poleX / poleLen, 0.08, poleZ / poleLen];
+
+    const solved = ik2Generic3D(loweredHip, leg.ankle, C.L1, C.L2, pole);
+    leg.hip = loweredHip;
+    leg.knee = solved.mid;
+    leg.ankle = solved.end;
+  }
+}
+
 function projectSkeletonToPose(
   sk: Skeleton3D,
   shadowBaseRx: number,
@@ -464,15 +515,20 @@ function projectSkeletonToPose(
   frags3d: ExtraZFrag[],
   handsOverride?: DualHandPoseOverride,
 ): RenderableStickmanPose {
+  const crouchAmt = clamp(handsOverride?.crouchAmount ?? 0, 0, 1);
+  if (crouchAmt > 0.004) {
+    applyCrouchToSkeleton3D(sk, crouchAmt);
+  }
+
   const shP = proj([sk.hipC[0], 0, sk.hipC[2]]);
   const lift = clamp((sk.H - shadowLiftMinH) / shadowLiftSpan, 0, 1);
 
   const shadow: StickmanShadow = {
     cx: shP[0],
     cy: shP[1],
-    rx: (shadowBaseRx - 14 * lift) * shP[2],
-    ry: (shadowBaseRy - 3.2 * lift) * shP[2],
-    opacity: 0.34 * (1 - shadowOpacityDrop * lift),
+    rx: (shadowBaseRx + 7 * crouchAmt - 14 * lift) * shP[2],
+    ry: (shadowBaseRy + 2.2 * crouchAmt - 3.2 * lift) * shP[2],
+    opacity: (0.34 + 0.06 * crouchAmt) * (1 - shadowOpacityDrop * lift),
   };
 
   type ZEntry = { depth: number; item: StickmanDrawItem };
@@ -557,13 +613,7 @@ function projectSkeletonToPose(
       const mouseBlend = controlledHand.controlBlend;
       // Etapa 6.2: esticada automática da mão vazia rumo ao drop (cede espaço suave se o mouse clicar!)
       const reachBlend = controlledHand.reachBlend * (1 - mouseBlend);
-      const activeBlend = clamp(mouseBlend + reachBlend, 0, 1);
-      // Etapa 6.3: guarda alta quando mão vazia está pronta (punhos erguidos junto ao queixo/rosto!)
-      const guardBlend =
-        controlledHand.equippedItem === 'EMPTY'
-          ? controlledHand.highGuardBlend * (1 - activeBlend)
-          : 0;
-      const totalBlend = clamp(activeBlend + guardBlend, 0, 1);
+      const totalBlend = clamp(mouseBlend + reachBlend, 0, 1);
 
       if (totalBlend > 0.005) {
         const sc = ps[2];
@@ -571,18 +621,11 @@ function projectSkeletonToPose(
         const mouseHandY = ps[1] + controlledHand.currentY * sc;
         const reachHandX = controlledHand.reachTargetLocalX;
         const reachHandY = controlledHand.reachTargetLocalY;
-        // Postura de Guarda Alta: punhos levantados protegendo rosto/queixo, cotovelos fechados!
-        const guardHandX = headP[0] + (armIdx === 0 ? 15 : -13) * headP[2];
-        const guardHandY = headP[1] + 15 * headP[2];
 
-        const overrideX =
-          (mouseHandX * mouseBlend + reachHandX * reachBlend + guardHandX * guardBlend) /
-          totalBlend;
-        const overrideY =
-          (mouseHandY * mouseBlend + reachHandY * reachBlend + guardHandY * guardBlend) /
-          totalBlend;
+        const overrideX = (mouseHandX * mouseBlend + reachHandX * reachBlend) / totalBlend;
+        const overrideY = (mouseHandY * mouseBlend + reachHandY * reachBlend) / totalBlend;
 
-        // Blend suave entre a posição da animação de corrida/idle e o alvo (mouse, drop ou guarda alta)
+        // Blend suave entre a posição da animação de corrida/idle e o alvo (mouse ou drop)
         const blendedHand: Vec2 = [
           lerp(ph[0], overrideX, totalBlend),
           lerp(ph[1], overrideY, totalBlend),
@@ -637,7 +680,7 @@ function projectSkeletonToPose(
         controlledHand.pushTrailTip(ph[0], ph[1]);
       }
 
-      // Item equipado (Espada, Escudo ou Poção) OU punho fechado em guarda alta/soco no Z-sort real!
+      // Item equipado (Espada, Escudo ou Poção) OU punho fechado sob clique/combo no Z-sort real!
       if (controlledHand.equippedItem !== 'EMPTY') {
         zItems.push({
           depth: ph[3] - depthBoost - 2,
@@ -655,7 +698,6 @@ function projectSkeletonToPose(
           },
         });
       } else if (
-        controlledHand.highGuardBlend > 0.25 ||
         controlledHand.controlBlend > 0.2 ||
         controlledHand.comboReadyGlow > 0.05
       ) {
@@ -1993,9 +2035,14 @@ export function computeCombatGuardPose(
   const aimR: Vec3 = [acy, 0, -asy];
   const bodyR: Vec3 = [cy, 0, -sy];
 
-  const H = lerp(C.H_IDLE, H_GUARD, activeAmt) - 4.5 * thrustAmt + 1.4 * breath;
+  const crouchAmt = clamp(handsOverride?.crouchAmount ?? 0, 0, 1);
+  const H =
+    lerp(C.H_IDLE, H_GUARD, activeAmt) -
+    4.5 * thrustAmt -
+    36 * crouchAmt +
+    1.4 * breath;
   const lunge = 11.0 * thrustAmt * activeAmt;
-  const hipC: Vec3 = [aimF[0] * lunge, H, aimF[2] * lunge];
+  const hipC: Vec3 = [aimF[0] * lunge, Math.max(46, H), aimF[2] * lunge];
 
   const liftL = footStep ? Math.max(0, Math.sin(footStep * TAU)) * 5.0 : 0;
   const liftR = footStep ? Math.max(0, -Math.sin(footStep * TAU)) * 5.0 : 0;
@@ -2005,14 +2052,15 @@ export function computeCombatGuardPose(
     aimR[2] * lat + aimF[2] * fwd,
   ];
 
-  const footRTgt = aimPt(lerp(15, 18, activeAmt), liftR, lerp(-5, -27, activeAmt));
-  const footLTgt = aimPt(lerp(-15, -17, activeAmt), liftL, lerp(6, 29, activeAmt));
+  const crouchStanceWide = 5 * crouchAmt;
+  const footRTgt = aimPt(lerp(15, 18, activeAmt) + crouchStanceWide, liftR, lerp(-5, -27, activeAmt));
+  const footLTgt = aimPt(lerp(-15, -17, activeAmt) - crouchStanceWide, liftL, lerp(6, 29, activeAmt));
 
   const hipR = vAdd(hipC, vMul(bodyR, C.HIP_W));
   const hipL = vAdd(hipC, vMul(bodyR, -C.HIP_W));
 
-  const poleR = vNorm(vAdd(aimF, vMul(aimR, 0.32)));
-  const poleL = vNorm(vAdd(aimF, vMul(aimR, -0.28)));
+  const poleR = vNorm(vAdd(aimF, vMul(aimR, 0.32 + 0.14 * crouchAmt)));
+  const poleL = vNorm(vAdd(aimF, vMul(aimR, -0.28 - 0.14 * crouchAmt)));
 
   const legR = ik2Generic3D(hipR, footRTgt, C.L1, C.L2, poleR);
   const legL = ik2Generic3D(hipL, footLTgt, C.L1, C.L2, poleL);
@@ -2023,7 +2071,11 @@ export function computeCombatGuardPose(
   ];
 
   const frontW = smoothstep(0.08, -0.78, acy);
-  const baseLean = lerp(3, 14 - 4 * frontW, activeAmt) + (9 - 3 * frontW) * thrustAmt - 1.5 * breath;
+  const baseLean =
+    lerp(3, 14 - 4 * frontW, activeAmt) +
+    (9 - 3 * frontW) * thrustAmt +
+    12 * crouchAmt -
+    1.5 * breath;
   const leanRad = baseLean * DEG;
 
   const neck = vAdd(hipC, vAdd(vMul(aimF, Math.sin(leanRad) * C.TORSO), [0, Math.cos(leanRad) * C.TORSO, 0]));
@@ -2210,16 +2262,11 @@ export function computeCombatGuardPose(
       itemAngle = Math.atan2(tipRefP[1] - ph[1], tipRefP[0] - ph[0]);
     }
 
-    // Liberdade total 360° de tela via IK 2D para Espada, esticada vazia e Guarda Alta/Socos!
+    // Liberdade total 360° de tela via IK 2D para Espada, esticada vazia e Guarda Alta/Socos sob clique!
     if (controlledHand) {
       const mouseBlend = !isShield ? controlledHand.controlBlend : 0;
       const reachBlend = controlledHand.reachBlend * (1 - controlledHand.controlBlend);
-      const activeBlend = clamp(mouseBlend + reachBlend, 0, 1);
-      const guardBlend =
-        controlledHand.equippedItem === 'EMPTY'
-          ? controlledHand.highGuardBlend * (1 - activeBlend)
-          : 0;
-      const totalBlend = clamp(activeBlend + guardBlend, 0, 1);
+      const totalBlend = clamp(mouseBlend + reachBlend, 0, 1);
 
       if (totalBlend > 0.005) {
         const sc = ps[2];
@@ -2227,15 +2274,9 @@ export function computeCombatGuardPose(
         const mouseHandY = ps[1] + controlledHand.currentY * sc;
         const reachHandX = controlledHand.reachTargetLocalX;
         const reachHandY = controlledHand.reachTargetLocalY;
-        const guardHandX = headP[0] + (armIdx === 0 ? 15 : -13) * headP[2];
-        const guardHandY = headP[1] + 15 * headP[2];
 
-        const overrideX =
-          (mouseHandX * mouseBlend + reachHandX * reachBlend + guardHandX * guardBlend) /
-          totalBlend;
-        const overrideY =
-          (mouseHandY * mouseBlend + reachHandY * reachBlend + guardHandY * guardBlend) /
-          totalBlend;
+        const overrideX = (mouseHandX * mouseBlend + reachHandX * reachBlend) / totalBlend;
+        const overrideY = (mouseHandY * mouseBlend + reachHandY * reachBlend) / totalBlend;
 
         const blendedHand: Vec2 = [
           lerp(ph[0], overrideX, totalBlend),
@@ -2355,7 +2396,6 @@ export function computeCombatGuardPose(
       }
 
       if (
-        controlledHand.highGuardBlend > 0.25 ||
         controlledHand.controlBlend > 0.2 ||
         controlledHand.comboReadyGlow > 0.05
       ) {

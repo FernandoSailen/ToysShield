@@ -121,6 +121,13 @@ export class Player {
   public sprintMode = false;
 
   /**
+   * Etapa 6.4 — Postura de Agachar (0 = em pé, 1 = agachado pleno):
+   * - Permite ataques baixos, defesa linear baixa com escudo e alcançar o lago!
+   */
+  public crouchAmount = 0;
+  public isCrouching = false;
+
+  /**
    * Mistura contínua entre caminhada (0) e sprint (1) para transição fluida ao
    * apertar Shift em movimento sem corte seco!
    */
@@ -193,7 +200,22 @@ export class Player {
     movementIntent: Vector2,
     world: WorldMap,
     guardInput: PlayerGuardInput,
+    crouchInput = false,
   ): void {
+    // Etapa 6.4: Atualiza suavemente a postura de Agachar (reflexo ágil para bloquear golpes baixos!)
+    const targetCrouch = crouchInput ? 1 : 0;
+    const crouchRate = crouchInput ? 15 : 12;
+    this.crouchAmount += (targetCrouch - this.crouchAmount) * (1 - Math.exp(-crouchRate * dt));
+    if (!crouchInput && this.crouchAmount < 0.01) {
+      this.crouchAmount = 0;
+    }
+    this.isCrouching = this.crouchAmount > 0.45;
+
+    // Agachado não dispara sprint pleno (caminhada baixa tática!)
+    if (crouchInput && this.sprintMode) {
+      this.sprintMode = false;
+    }
+
     const hasInput = movementIntent.length() > 0.01;
     const mouseEngaged = guardInput.shieldActive || guardInput.swordActive;
     const targetYaw = hasInput
@@ -364,12 +386,14 @@ export class Player {
     }
     this.bankDeg = lerp(this.bankDeg, targetBankDeg, 1 - Math.exp(-14 * dt));
 
-    // Velocidade alvo interpolada entre WALK_SPEED e MAX_SPEED
-    const targetSpeed = lerp(
-      LOCOMOTION_CONSTANTS.WALK_SPEED,
-      LOCOMOTION_CONSTANTS.MAX_SPEED,
-      this.gaitBlend,
-    );
+    // Velocidade alvo interpolada entre WALK_SPEED e MAX_SPEED (reduzida ao caminhar agachado!)
+    const crouchSpeedMult = lerp(1.0, 0.58, this.crouchAmount);
+    const targetSpeed =
+      lerp(
+        LOCOMOTION_CONSTANTS.WALK_SPEED,
+        LOCOMOTION_CONSTANTS.MAX_SPEED,
+        this.gaitBlend,
+      ) * crouchSpeedMult;
     const accelRate =
       this.currentSpeed < targetSpeed
         ? lerp(this.walkAcceleration, this.sprintAcceleration, this.gaitBlend)

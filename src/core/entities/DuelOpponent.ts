@@ -34,6 +34,8 @@ type AiPhase =
   | 'GUARD'
   | 'WINDUP_THRUST'
   | 'STRIKE_THRUST'
+  | 'WINDUP_LOW'
+  | 'STRIKE_LOW'
   | 'STRIKE_SWING'
   | 'RECOVER_ROUND';
 
@@ -75,6 +77,7 @@ export class DuelOpponent {
       id: 'duel-opponent',
       position: this.body.position,
       velocity: this.body.velocity,
+      crouchAmount: this.body.crouchAmount,
       leftHand: this.leftHand,
       rightHand: this.rightHand,
       stamina: this.stamina,
@@ -165,15 +168,20 @@ export class DuelOpponent {
         // Recua um passinho se o jogador colar demais
         moveIntent = new Vector2(-dirX, -dirY);
       } else if (this.phaseTimer <= 0 && !this.stamina.exhausted) {
-        // Alterna entre Estocada Linear (precisa) e Corte em Arco (ótimo para Clash!)
+        // Alterna entre Estocada Alta, Corte em Arco e Ataque Baixo Agachado (Etapa 6.4)!
         this.attackCounter++;
-        if (this.attackCounter % 2 === 1) {
+        const pattern = this.attackCounter % 3;
+        if (pattern === 1) {
           this.phase = 'WINDUP_THRUST';
           this.phaseTimer = 0.38;
-        } else {
+        } else if (pattern === 2) {
           this.phase = 'STRIKE_SWING';
           this.swingDir = this.swingDir === 1 ? -1 : 1;
           this.phaseTimer = 0.46;
+        } else {
+          // Telegrafia clara de ataque baixo: agacha antes de estocar por baixo do escudo!
+          this.phase = 'WINDUP_LOW';
+          this.phaseTimer = 0.48;
         }
       }
     } else if (this.phase === 'WINDUP_THRUST') {
@@ -192,6 +200,23 @@ export class DuelOpponent {
       if (this.phaseTimer <= 0) {
         this.phase = 'GUARD';
         this.phaseTimer = 1.0 + Math.random() * 0.7;
+      }
+    } else if (this.phase === 'WINDUP_LOW') {
+      // Agacha preparando golpe baixo (exige o jogador agachar com o escudo para bloquear!)
+      shieldActive = true;
+      swordActive = true;
+      thrustVisual = 0.2;
+      if (this.phaseTimer <= 0) {
+        this.phase = 'STRIKE_LOW';
+        this.phaseTimer = 0.36;
+      }
+    } else if (this.phase === 'STRIKE_LOW') {
+      shieldActive = false;
+      swordActive = true;
+      thrustVisual = 0.95;
+      if (this.phaseTimer <= 0) {
+        this.phase = 'GUARD';
+        this.phaseTimer = 1.05 + Math.random() * 0.65;
       }
     } else if (this.phase === 'STRIKE_SWING') {
       shieldActive = true;
@@ -231,6 +256,18 @@ export class DuelOpponent {
           Math.cos(screenAngle) * 70,
           Math.sin(screenAngle) * 70,
         );
+      } else if (this.phase === 'WINDUP_LOW') {
+        const backAng = screenAngle + 0.3;
+        this.rightHand.setTargetClamped(
+          Math.cos(backAng) * 26,
+          Math.sin(backAng) * 26 + 18,
+        );
+      } else if (this.phase === 'STRIKE_LOW') {
+        // Estocada baixa rente às pernas!
+        this.rightHand.setTargetClamped(
+          Math.cos(screenAngle) * 68,
+          Math.sin(screenAngle) * 68 + 16,
+        );
       } else if (this.phase === 'STRIKE_SWING') {
         // Corte em arco varrendo de um lado ao outro à frente do corpo
         const progress = clamp(1 - this.phaseTimer / 0.46, 0, 1);
@@ -268,7 +305,9 @@ export class DuelOpponent {
       thrustIntensity: thrustVisual,
     };
 
+    const opponentCrouching =
+      this.phase === 'WINDUP_LOW' || this.phase === 'STRIKE_LOW';
     this.body.sprintMode = false; // Oponente sempre caminha com postura tática de duelo
-    this.body.update(dt, moveIntent, world, guardInput);
+    this.body.update(dt, moveIntent, world, guardInput, opponentCrouching);
   }
 }

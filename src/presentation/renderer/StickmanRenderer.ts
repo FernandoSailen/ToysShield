@@ -417,6 +417,11 @@ export class StickmanRenderer {
     player: Player,
     handsOverride: DualHandPoseOverride,
   ): RenderableStickmanPose {
+    const poseHands: DualHandPoseOverride = {
+      ...handsOverride,
+      crouchAmount: player.crouchAmount,
+    };
+
     switch (player.locomotionState) {
       case 'IDLE':
         return computeStopAndIdlePose(
@@ -424,7 +429,7 @@ export class StickmanRenderer {
           player.stopTime,
           player.yaw,
           player.idleTime,
-          handsOverride,
+          poseHands,
         );
       case 'GUARD_STANCE':
         return computeCombatGuardPose(
@@ -438,7 +443,7 @@ export class StickmanRenderer {
             breathTime: player.idleTime,
             footStep: player.guardFootStep,
           },
-          handsOverride,
+          poseHands,
         );
       case 'WALK':
         return computeWalk360Pose(
@@ -447,7 +452,7 @@ export class StickmanRenderer {
           player.bankDeg,
           player.turnDir,
           player.walkWeight,
-          handsOverride,
+          poseHands,
         );
       case 'STOP_DECEL':
         return computeStopAndIdlePose(
@@ -455,7 +460,7 @@ export class StickmanRenderer {
           player.stopTime,
           player.yaw,
           player.idleTime,
-          handsOverride,
+          poseHands,
         );
       case 'STOP_RECOVER':
         return computeStopAndIdlePose(
@@ -463,7 +468,7 @@ export class StickmanRenderer {
           player.stopTime,
           player.yaw,
           player.idleTime,
-          handsOverride,
+          poseHands,
         );
       case 'SPRINT':
         return computeSprint360Pose(
@@ -471,7 +476,7 @@ export class StickmanRenderer {
           player.yaw,
           player.bankDeg,
           player.turnDir,
-          handsOverride,
+          poseHands,
         );
       case 'SKID_TURN':
       case 'PIVOT_3D':
@@ -479,7 +484,7 @@ export class StickmanRenderer {
         return computeSkid360Pose(
           player.transitionTime,
           player.skidOriginYaw,
-          handsOverride,
+          poseHands,
         );
     }
   }

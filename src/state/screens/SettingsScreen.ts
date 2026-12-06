@@ -18,7 +18,10 @@
  * ============================================================================
  */
 
-import type { GameSettings } from '../../core/settings/GameSettings.ts';
+import type {
+  CrouchKeyBinding,
+  GameSettings,
+} from '../../core/settings/GameSettings.ts';
 import type { MenuBackgroundRenderer } from '../../presentation/renderer/MenuBackgroundRenderer.ts';
 import type { ScreenContext, ScreenId, ScreenState } from '../ScreenState.ts';
 
@@ -66,6 +69,19 @@ export function mountSettingsControls(
             step="0.05"
             value="${snap.rightHandSensitivity.toFixed(2)}"
           />
+        </label>
+      </div>
+
+      <div class="settings-group">
+        <h3>Controles (Agachar e Postura)</h3>
+
+        <label class="toggle-row">
+          <span>Tecla para Agachar (ataques/defesa baixa e lago)</span>
+          <select id="select-crouch-key" class="settings-select">
+            <option value="BOTH" ${snap.crouchKey === 'BOTH' ? 'selected' : ''}>Espaço e C (Ambas)</option>
+            <option value="Space" ${snap.crouchKey === 'Space' ? 'selected' : ''}>Somente Barra de Espaço</option>
+            <option value="KeyC" ${snap.crouchKey === 'KeyC' ? 'selected' : ''}>Somente Tecla C</option>
+          </select>
         </label>
       </div>
 
@@ -149,6 +165,13 @@ export function mountSettingsControls(
       settings.setRightHandSensitivity(value);
       valRight.textContent = `${value.toFixed(2)}×`;
     });
+
+    container
+      .querySelector<HTMLSelectElement>('#select-crouch-key')!
+      .addEventListener('change', (e) => {
+        const val = (e.target as HTMLSelectElement).value as CrouchKeyBinding;
+        settings.setCrouchKey(val);
+      });
 
     const inputSfx = container.querySelector<HTMLInputElement>('#input-vol-sfx')!;
     const valSfx = container.querySelector<HTMLSpanElement>('#val-vol-sfx')!;

@@ -31,6 +31,14 @@ export interface VisualEffectsSettings {
 }
 
 /**
+ * Opções configuráveis de tecla para a mecânica de Agachar (Etapa 6.4).
+ * - 'BOTH': aceita Barra de Espaço e tecla C (padrão);
+ * - 'Space': somente Barra de Espaço;
+ * - 'KeyC': somente tecla C.
+ */
+export type CrouchKeyBinding = 'BOTH' | 'Space' | 'KeyC';
+
+/**
  * Estrutura pura (serializável em JSON) com todas as preferências do jogo.
  */
 export interface GameSettingsData {
@@ -42,6 +50,8 @@ export interface GameSettingsData {
   sfxVolume: number;
   /** Volume da música criada para o jogo (0.0 a 1.0) */
   musicVolume: number;
+  /** Tecla configurável para Agachar (Espaço, C ou Ambas) */
+  crouchKey: CrouchKeyBinding;
   /** Chaves individuais dos efeitos visuais e pós-processamento */
   visuals: VisualEffectsSettings;
 }
@@ -67,6 +77,7 @@ export function createDefaultSettings(): GameSettingsData {
     rightHandSensitivity: 1.0,
     sfxVolume: 0.8,
     musicVolume: 0.6,
+    crouchKey: 'BOTH',
     visuals: {
       grassMotion: true,
       screenShake: true,
@@ -125,6 +136,10 @@ export class GameSettings {
         0,
         1,
       ),
+      crouchKey:
+        raw?.crouchKey === 'Space' || raw?.crouchKey === 'KeyC' || raw?.crouchKey === 'BOTH'
+          ? raw.crouchKey
+          : defaults.crouchKey,
       visuals: {
         grassMotion:
           typeof rawVisuals?.grassMotion === 'boolean'
@@ -177,6 +192,11 @@ export class GameSettings {
 
   public setMusicVolume(value: number): void {
     this.data.musicVolume = clamp(value, 0, 1);
+    this.notify();
+  }
+
+  public setCrouchKey(binding: CrouchKeyBinding): void {
+    this.data.crouchKey = binding;
     this.notify();
   }
 
