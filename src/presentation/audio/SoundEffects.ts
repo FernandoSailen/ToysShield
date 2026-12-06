@@ -70,6 +70,63 @@ export class SoundEffects {
   }
 
   /**
+   * Som suave de gole ("glug") enquanto bebe a poção virada para a boca (Etapa 6.6).
+   */
+  public playDrinkGlug(): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const base = 290 + Math.random() * 50;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.55, now + 0.065);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.85, now + 0.11);
+
+    gain.gain.setValueAtTime(volume * 0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  /**
+   * Acorde cristalino ao terminar de beber completamente uma poção e ativar o buff!
+   */
+  public playBuffActivated(): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99];
+    for (let i = 0; i < notes.length; i++) {
+      const t = now + i * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(notes[i], t);
+
+      gain.gain.setValueAtTime(volume * 0.16, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.25);
+    }
+  }
+
+  /**
    * Som leve e tátil ao agarrar um item dropado do chão (Etapa 6.2).
    */
   public playPickup(): void {

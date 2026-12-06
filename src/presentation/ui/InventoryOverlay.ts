@@ -60,14 +60,21 @@ function renderItemSvg(item: GameItem): string {
     `;
   }
 
-  // Poção colorida com rolha de cortiça e brilho vítreo
+  // Poção colorida (ou Garrafa Vazia transparente quando potionFill <= 0)
   const palette = POTION_HEX[item.potionColor ?? 'green'];
+  const fill = item.potionFill ?? 1;
+  const isEmpty = fill <= 0.01;
+  const bodyFill = isEmpty ? 'rgba(225, 242, 248, 0.55)' : palette.fill;
+  const highlightStroke = isEmpty ? 'rgba(255, 255, 255, 0.82)' : palette.highlight;
+  const corkMarkup = isEmpty
+    ? ''
+    : '<rect x="36" y="8" width="18" height="12" rx="2" fill="#c7915f" stroke="#1b1713" stroke-width="2.6"/>';
   return `
     <svg viewBox="0 0 90 104" class="inv-item-svg" aria-hidden="true">
-      <rect x="36" y="8" width="18" height="12" rx="2" fill="#c7915f" stroke="#1b1713" stroke-width="2.6"/>
+      ${corkMarkup}
       <path d="M37 20 L37 36 Q14 48 16 70 Q18 94 45 94 Q72 94 74 70 Q76 48 53 36 L53 20 Z"
-            fill="${palette.fill}" stroke="#1b1713" stroke-width="2.8" stroke-linejoin="round"/>
-      <path d="M58 54 Q65 65 60 77" fill="none" stroke="${palette.highlight}" stroke-width="4.2" stroke-linecap="round"/>
+            fill="${bodyFill}" stroke="#1b1713" stroke-width="2.8" stroke-linejoin="round"/>
+      <path d="M58 54 Q65 65 60 77" fill="none" stroke="${highlightStroke}" stroke-width="4.2" stroke-linecap="round"/>
     </svg>
   `;
 }

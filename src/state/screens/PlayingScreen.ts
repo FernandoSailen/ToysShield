@@ -31,9 +31,11 @@ import {
   type CombatantActor,
 } from '../../core/combat/CombatPhysics.ts';
 import { DualHandController } from '../../core/combat/DualHandController.ts';
+import { PotionEffectSystem } from '../../core/combat/PotionEffectSystem.ts';
 import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
 import { DuelOpponent } from '../../core/entities/DuelOpponent.ts';
 import type { HandSide } from '../../core/entities/Hand.ts';
+import { POTION_HEX } from '../../core/entities/Item.ts';
 import {
   LOCOMOTION_CONSTANTS,
   Player,
@@ -96,6 +98,7 @@ export class PlayingScreen implements ScreenState {
   private readonly player: Player;
   private readonly opponent: DuelOpponent;
   private readonly stamina: StaminaSystem;
+  private readonly potionEffects: PotionEffectSystem;
   private readonly inventory: InventorySystem;
   private readonly dualHands: DualHandController;
   private readonly combatPhysics: CombatPhysics;
@@ -112,6 +115,7 @@ export class PlayingScreen implements ScreenState {
   /** Impulso corporal breve para frente ao desferir socos agressivos / COMBO_PUNCH */
   private punchLungeVx = 0;
   private punchLungeVy = 0;
+  private drinkGlugCooldown = 0;
 
   // Camada presentation/ (Renderização, Pós-Processamento, Áudio e UI)
   private readonly camera: Camera2D;
@@ -136,6 +140,7 @@ export class PlayingScreen implements ScreenState {
   private hudControlsHintPill: HTMLSpanElement | null = null;
   private staminaShellEl: HTMLDivElement | null = null;
   private staminaFillEl: HTMLDivElement | null = null;
+  private potionBuffsColEl: HTMLDivElement | null = null;
   private leftHandChipEl: HTMLSpanElement | null = null;
   private rightHandChipEl: HTMLSpanElement | null = null;
   private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -161,6 +166,7 @@ export class PlayingScreen implements ScreenState {
     this.player = new Player(0, 0);
     this.opponent = new DuelOpponent(230, -10);
     this.stamina = new StaminaSystem(160);
+    this.potionEffects = new PotionEffectSystem();
     this.inventory = new InventorySystem();
     this.dualHands = new DualHandController(settings, this.stamina);
     this.dualHands.syncInventory(
@@ -209,6 +215,10 @@ export class PlayingScreen implements ScreenState {
     this.stamina.current = this.stamina.max;
     this.stamina.exhausted = false;
     this.stamina.gripOverload = 0;
+    this.stamina.dropSusceptibility = 1.0;
+    this.stamina.regenMultiplier = 1.0;
+    this.potionEffects.clearAll();
+    this.drinkGlugCooldown = 0;
     this.activePickup = null;
     this.dualHands.leftHand.reachBlend = 0;
     this.dualHands.rightHand.reachBlend = 0;
@@ -271,10 +281,12 @@ export class PlayingScreen implements ScreenState {
           <div class="stamina-vertical-fill" id="stamina-fill"></div>
         </div>
       </div>
+      <div class="potion-buffs-col" id="potion-buffs-col" aria-label="Efeitos de Poção"></div>
     `;
     context.uiLayer.appendChild(staminaDock);
     this.staminaShellEl = staminaDock.querySelector<HTMLDivElement>('.stamina-vertical-shell');
     this.staminaFillEl = staminaDock.querySelector<HTMLDivElement>('#stamina-fill');
+    this.potionBuffsColEl = staminaDock.querySelector<HTMLDivElement>('#potion-buffs-col');
 
     // HUD Inferior das Duas Mãos (UI do sistema — ocultável ao vivo nas Configurações!)
     const bottomDock = document.createElement('div');
@@ -360,6 +372,7 @@ export class PlayingScreen implements ScreenState {
     this.hudControlsHintPill = null;
     this.staminaShellEl = null;
     this.staminaFillEl = null;
+    this.potionBuffsColEl = null;
     this.leftHandChipEl = null;
     this.rightHandChipEl = null;
     this.currentContext = null;
@@ -390,10 +403,22 @@ export class PlayingScreen implements ScreenState {
       intent = intent.scale(0.45);
     }
 
+    // Etapa 6.6: Atualiza timers dos buffs de poção e sincroniza multiplicadores!
+    this.potionEffects.update(dt);
+    const buffMods = this.potionEffects.getModifiers();
+    this.stamina.dropSusceptibility = buffMods.dropSusceptibility;
+    this.stamina.regenMultiplier = buffMods.staminaRegenMultiplier;
+    const effectiveMaxHealth = this.playerMaxHealth + buffMods.maxHealthBonus;
+    if (this.playerHealth > effectiveMaxHealth) {
+      this.playerHealth = effectiveMaxHealth;
+    }
+
     this.playerDamageFlash = Math.max(0, this.playerDamageFlash - dt * 3.8);
-    // Regeneração lenta fora de combate para o jogo contínuo sem fim
-    if (this.playerHealth < this.playerMaxHealth && this.playerHitCooldown <= 0) {
-      this.playerHealth = Math.min(this.playerMaxHealth, this.playerHealth + 3.2 * dt);
+    // Regeneração de vida (acelerada com Poção Verde de Vitalidade & Virtude!)
+    if (this.playerHealth < effectiveMaxHealth && (this.playerHitCooldown <= 0 || buffMods.bonusHealthRegenPerSec > 0)) {
+      const regenPerSec =
+        (this.playerHitCooldown <= 0 ? 3.2 : 0) + buffMods.bonusHealthRegenPerSec;
+      this.playerHealth = Math.min(effectiveMaxHealth, this.playerHealth + regenPerSec * dt);
     }
 
     // Clique único em Shift alterna ANDAR <-> CORRER (bloqueado enquanto estiver sem fôlego!)
@@ -443,9 +468,10 @@ export class PlayingScreen implements ScreenState {
       this.handlePickupNearest();
     }
 
-    // 1. Atualiza as Duas Mãos e Stamina do jogador (inclui corrida, agachar e combo de socos!)
+    // 1. Atualiza as Duas Mãos e Stamina do jogador (inclui corrida, agachar, poções e combo de socos!)
     const crouchDown =
       isPlayingActive && this.input.isCrouchDown(this.settings.getSnapshot().crouchKey);
+    this.drinkGlugCooldown = Math.max(0, this.drinkGlugCooldown - dt);
 
     if (isPlayingActive) {
       const handStep = this.dualHands.update(
@@ -464,7 +490,30 @@ export class PlayingScreen implements ScreenState {
         },
         isRunningFast,
         this.player.crouchAmount,
+        buffMods.handSpeedMultiplier,
       );
+
+      // Etapa 6.6: sincroniza nível do líquido e ativa o efeito ao beber completamente!
+      for (const fillUpdate of handStep.potionFillUpdates) {
+        this.inventory.setHandPotionFill(fillUpdate.side, fillUpdate.fill);
+      }
+      if (handStep.isDrinkingAny && this.drinkGlugCooldown <= 0) {
+        this.soundEffects.playDrinkGlug();
+        this.drinkGlugCooldown = 0.3;
+      }
+      for (const drunk of handStep.consumedPotions) {
+        this.inventory.setHandPotionFill(drunk.side, 0);
+        this.potionEffects.applyPotion(drunk.color);
+        this.soundEffects.playBuffActivated();
+
+        // Poção Verde também concede surto imediato de vitalidade e fôlego pleno!
+        if (drunk.color === 'green') {
+          this.playerHealth = Math.min(this.playerMaxHealth + 45, this.playerHealth + 55);
+          this.stamina.current = this.stamina.max;
+          this.stamina.exhausted = false;
+          this.stamina.gripOverload = 0;
+        }
+      }
 
       // Etapa 6.3: impulso atlético à frente ao socar (ainda mais explosivo no COMBO_PUNCH!)
       if (handStep.punchBodyLungeX !== 0 || handStep.punchBodyLungeY !== 0) {
@@ -545,8 +594,8 @@ export class PlayingScreen implements ScreenState {
       thrustIntensity: thrustBoost,
     };
 
-    // 3. Atualiza locomoção (com Agachar!) do Player e do Oponente de Duelo
-    this.player.update(dt, intent, this.world, guardInput, crouchDown);
+    // 3. Atualiza locomoção (com Agachar e Poção Azul de Velocidade!) do Player e do Oponente
+    this.player.update(dt, intent, this.world, guardInput, crouchDown, buffMods.moveSpeedMultiplier);
 
     // Aplica impulso corporal breve de soco (decaimento rápido e orgânico!)
     if (Math.hypot(this.punchLungeVx, this.punchLungeVy) > 1.5) {
@@ -596,8 +645,12 @@ export class PlayingScreen implements ScreenState {
       rightHand: this.dualHands.rightHand,
       stamina: this.stamina,
       health: this.playerHealth,
-      maxHealth: this.playerMaxHealth,
+      maxHealth: effectiveMaxHealth,
       hitCooldown: this.playerHitCooldown,
+      attackForceMultiplier: buffMods.attackForceMultiplier,
+      damageMultiplier: buffMods.damageMultiplier,
+      incomingDamageMultiplier: buffMods.incomingDamageMultiplier,
+      unstoppableTrajectory: buffMods.unstoppableTrajectory,
       onDamaged: () => {
         this.playerDamageFlash = 1.0;
       },
@@ -715,6 +768,8 @@ export class PlayingScreen implements ScreenState {
     );
 
     // Camada 2: Jogador e Oponente ordenados por profundidade Y (2.5D natural!)
+    const activeMods = this.potionEffects.getModifiers();
+    const effectivePlayerMaxHp = this.playerMaxHealth + activeMods.maxHealthBonus;
     const drawPlayer = (): void => {
       this.stickmanRenderer.render(
         ctx,
@@ -726,7 +781,8 @@ export class PlayingScreen implements ScreenState {
         {
           baseRgb: [17, 17, 19],
           damageFlash: this.playerDamageFlash,
-          healthRatio: this.playerHealth / this.playerMaxHealth,
+          healthRatio: this.playerHealth / effectivePlayerMaxHp,
+          activeBuffColors: activeMods.activeBuffs.map((b) => b.color),
         },
       );
     };
@@ -1040,6 +1096,23 @@ export class PlayingScreen implements ScreenState {
     if (this.staminaShellEl) {
       const isOverloading = this.stamina.exhausted && this.stamina.gripOverload > 0.04;
       this.staminaShellEl.classList.toggle('overload', isOverloading);
+    }
+
+    if (this.potionBuffsColEl) {
+      const buffs = this.potionEffects.getModifiers().activeBuffs;
+      if (buffs.length === 0) {
+        if (this.potionBuffsColEl.childElementCount > 0) {
+          this.potionBuffsColEl.innerHTML = '';
+        }
+      } else {
+        this.potionBuffsColEl.innerHTML = buffs
+          .map((b) => {
+            const pct = Math.round((b.remaining / b.duration) * 100);
+            const hex = POTION_HEX[b.color].fill;
+            return `<div class="potion-buff-orb" title="${b.color}"><div class="potion-buff-orb-fill" style="height:${pct}%;background:${hex}"></div></div>`;
+          })
+          .join('');
+      }
     }
 
     if (this.leftHandChipEl) {

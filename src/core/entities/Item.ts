@@ -20,9 +20,11 @@ export type PotionColor = 'green' | 'red' | 'blue' | 'orange';
 export interface GameItem {
   readonly id: string;
   readonly kind: ItemKind;
-  readonly name: string;
+  name: string;
   /** Cor do líquido (apenas quando kind === 'POTION') */
-  readonly potionColor?: PotionColor;
+  potionColor?: PotionColor;
+  /** Nível do líquido dentro da garrafa (0 = vazia, 1 = cheia — Etapa 6.6) */
+  potionFill?: number;
   /** Posição orgânica normalizada X dentro da bolsa (0.14 .. 0.86) */
   bagX: number;
   /** Posição orgânica normalizada Y dentro da bolsa (0.24 .. 0.80) */
@@ -74,8 +76,9 @@ export function createStarterLoadout(): {
       {
         id: 'item-potion-green',
         kind: 'POTION',
-        name: 'Poção Verde (Fôlego)',
+        name: 'Poção Verde (Vitalidade)',
         potionColor: 'green',
+        potionFill: 1,
         bagX: 0.34,
         bagY: 0.42,
         bagRotationDeg: -3,
@@ -83,8 +86,9 @@ export function createStarterLoadout(): {
       {
         id: 'item-potion-red',
         kind: 'POTION',
-        name: 'Poção Vermelha (Vida)',
+        name: 'Poção Vermelha (Força)',
         potionColor: 'red',
+        potionFill: 1,
         bagX: 0.61,
         bagY: 0.56,
         bagRotationDeg: 36,
@@ -92,8 +96,9 @@ export function createStarterLoadout(): {
       {
         id: 'item-potion-blue',
         kind: 'POTION',
-        name: 'Poção Azul (Foco)',
+        name: 'Poção Azul (Velocidade)',
         potionColor: 'blue',
+        potionFill: 1,
         bagX: 0.44,
         bagY: 0.72,
         bagRotationDeg: -42,
@@ -101,8 +106,9 @@ export function createStarterLoadout(): {
       {
         id: 'item-potion-orange',
         kind: 'POTION',
-        name: 'Poção Laranja (Vigor)',
+        name: 'Poção Laranja (Mãos Rápidas)',
         potionColor: 'orange',
+        potionFill: 1,
         bagX: 0.78,
         bagY: 0.68,
         bagRotationDeg: 4,

@@ -232,22 +232,31 @@ export class WorldRenderer {
         ctx.lineWidth = 1.2;
         ctx.stroke();
       } else {
+        // Etapa 6.6: frasco de poção maior no chão para destacar a cor de longe!
         const pal = POTION_HEX[drop.item.potionColor ?? 'green'];
+        const fill = drop.item.potionFill ?? 1;
+
         ctx.beginPath();
-        ctx.arc(0, 3, 6.2, 0, Math.PI * 2);
-        ctx.fillStyle = pal.fill;
+        ctx.arc(0, 4, 9.4, 0, Math.PI * 2);
+        ctx.fillStyle = fill > 0.05 ? pal.fill : 'rgba(232, 245, 248, 0.72)';
         ctx.fill();
         ctx.strokeStyle = '#1b1713';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.8;
         ctx.stroke();
 
-        ctx.fillStyle = '#c58f5c';
-        ctx.fillRect(-2.6, -7, 5.2, 4);
-        ctx.strokeRect(-2.6, -7, 5.2, 4);
+        ctx.fillStyle = 'rgba(232, 245, 248, 0.85)';
+        ctx.fillRect(-3.2, -9.5, 6.4, 5.5);
+        ctx.strokeRect(-3.2, -9.5, 6.4, 5.5);
+
+        if (fill > 0.05) {
+          ctx.fillStyle = '#c58f5c';
+          ctx.fillRect(-3.5, -13, 7, 4);
+          ctx.strokeRect(-3.5, -13, 7, 4);
+        }
 
         ctx.beginPath();
-        ctx.arc(2.2, 2, 1.6, 0, Math.PI * 2);
-        ctx.fillStyle = pal.highlight;
+        ctx.arc(3.5, 2.5, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = fill > 0.05 ? pal.highlight : 'rgba(255, 255, 255, 0.85)';
         ctx.fill();
       }
 

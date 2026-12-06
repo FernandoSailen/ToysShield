@@ -20,7 +20,7 @@
  */
 
 import { Hand, type HandSide } from '../entities/Hand.ts';
-import type { GameItem } from '../entities/Item.ts';
+import type { GameItem, PotionColor } from '../entities/Item.ts';
 import { LOCOMOTION_CONSTANTS } from '../entities/Player.ts';
 import type { GameSettings } from '../settings/GameSettings.ts';
 import {
@@ -53,6 +53,12 @@ export interface DualHandStepResult {
   triggeredPunch: boolean;
   /** True no frame em que o combo cronometrado Esq->Dir disparou COMBO_PUNCH! */
   triggeredComboPunch: boolean;
+  /** Poções bebidas completamente neste frame (para ativar buffs na Etapa 6.6!) */
+  consumedPotions: Array<{ side: HandSide; color: PotionColor }>;
+  /** Atualizações contínuas do nível de líquido na garrafa */
+  potionFillUpdates: Array<{ side: HandSide; fill: number }>;
+  /** True enquanto o personagem está ativamente bebendo uma poção */
+  isDrinkingAny: boolean;
 }
 
 const APPROX_SHOULDER_Y_PROTO = -140;
@@ -91,9 +97,13 @@ export class DualHandController {
     input: DualHandInput,
     externalExertion = false,
     crouchAmount = 0,
+    handSpeedMultiplier = 1.0,
   ): DualHandStepResult {
     const { leftHandSensitivity, rightHandSensitivity } = this.settings.getSnapshot();
     const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
+    const speedInputBoost = 1 + (handSpeedMultiplier - 1) * 0.45;
+    const effLeftSens = leftHandSensitivity * speedInputBoost;
+    const effRightSens = rightHandSensitivity * speedInputBoost;
 
     // Acompanha o rebaixamento real do ombro quando o personagem está agachado!
     const shoulderYProto = APPROX_SHOULDER_Y_PROTO + crouchAmount * 40;
@@ -141,8 +151,8 @@ export class DualHandController {
           // Movimento linear ou rotacional do mouse projeta o soco direto da guarda alta!
           const punchGain = 1.45;
           this.leftHand.moveTargetBy(
-            baseDeltaProtoX * leftHandSensitivity * punchGain,
-            baseDeltaProtoY * leftHandSensitivity * punchGain,
+            baseDeltaProtoX * effLeftSens * punchGain,
+            baseDeltaProtoY * effLeftSens * punchGain,
           );
           if (
             this.leftHand.motionMode === 'PUNCH' ||
@@ -167,8 +177,8 @@ export class DualHandController {
       this.leftHand.setTargetClamped(cursorRelShoulderX, cursorRelShoulderY);
     } else if (input.leftDown) {
       this.leftHand.moveTargetBy(
-        baseDeltaProtoX * leftHandSensitivity,
-        baseDeltaProtoY * leftHandSensitivity,
+        baseDeltaProtoX * effLeftSens,
+        baseDeltaProtoY * effLeftSens,
       );
     }
 
@@ -232,8 +242,8 @@ export class DualHandController {
           } else {
             const punchGain = this.rightHand.comboChargeTimer > 0 ? 1.85 : 1.45;
             this.rightHand.moveTargetBy(
-              baseDeltaProtoX * rightHandSensitivity * punchGain,
-              baseDeltaProtoY * rightHandSensitivity * punchGain,
+              baseDeltaProtoX * effRightSens * punchGain,
+              baseDeltaProtoY * effRightSens * punchGain,
             );
           }
         } else {
@@ -252,17 +262,31 @@ export class DualHandController {
       this.rightHand.setTargetClamped(cursorRelShoulderX, cursorRelShoulderY);
     } else if (input.rightDown) {
       this.rightHand.moveTargetBy(
-        baseDeltaProtoX * rightHandSensitivity,
-        baseDeltaProtoY * rightHandSensitivity,
+        baseDeltaProtoX * effRightSens,
+        baseDeltaProtoY * effRightSens,
       );
     }
 
-    // 3. Integra física das mãos (passando powerFactor e fadiga de pegada para lentidão + tremor!)
+    // 3. Integra física das mãos (passando powerFactor, fadiga e bônus de velocidade da Poção Laranja!)
     const powerFactor = this.stamina.getPowerFactor();
     const fatigueFactor = this.stamina.exhausted ? this.stamina.gripOverload : 0;
-    const leftCost = this.leftHand.stepPhysics(dt, powerFactor, fatigueFactor);
-    const rightCost = this.rightHand.stepPhysics(dt, powerFactor, fatigueFactor);
+    const leftCost = this.leftHand.stepPhysics(dt, powerFactor, fatigueFactor, handSpeedMultiplier);
+    const rightCost = this.rightHand.stepPhysics(dt, powerFactor, fatigueFactor, handSpeedMultiplier);
     const totalHandCost = leftCost + rightCost;
+
+    const consumedPotions: Array<{ side: HandSide; color: PotionColor }> = [];
+    const potionFillUpdates: Array<{ side: HandSide; fill: number }> = [];
+    for (const h of [this.leftHand, this.rightHand]) {
+      if (h.equippedItem === 'POTION') {
+        if (h.isDrinking || h.justFinishedPotionColor) {
+          potionFillUpdates.push({ side: h.side, fill: h.potionFill });
+        }
+        if (h.justFinishedPotionColor) {
+          consumedPotions.push({ side: h.side, color: h.justFinishedPotionColor });
+        }
+      }
+    }
+    const isDrinkingAny = this.leftHand.isDrinking || this.rightHand.isDrinking;
 
     // Impulso corporal leve para socos normais agressivos (peso atlético ao socar!)
     if (
@@ -343,6 +367,9 @@ export class DualHandController {
       punchBodyLungeY,
       triggeredPunch,
       triggeredComboPunch,
+      consumedPotions,
+      potionFillUpdates,
+      isDrinkingAny,
     };
   }
 

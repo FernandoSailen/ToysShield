@@ -43,6 +43,11 @@ export class StaminaSystem {
    */
   public dropSusceptibility = 1.0;
 
+  /**
+   * Multiplicador de regeneração de stamina (1.0 normal; elevado pela Poção Verde!).
+   */
+  public regenMultiplier = 1.0;
+
   /** Tempo restante antes de iniciar a regeneração após um esforço */
   private regenCooldown = 0;
 
@@ -120,9 +125,9 @@ export class StaminaSystem {
       return;
     }
 
-    const rate = this.exhausted
-      ? this.exhaustedRegenPerSec
-      : this.normalRegenPerSec;
+    const rate =
+      (this.exhausted ? this.exhaustedRegenPerSec : this.normalRegenPerSec) *
+      this.regenMultiplier;
     this.current = clamp(this.current + rate * dt, 0, this.max);
 
     if (this.exhausted && this.current >= this.recoverExhaustionThreshold) {

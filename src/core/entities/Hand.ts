@@ -48,7 +48,8 @@ export type HandMotionMode =
   | 'GUARD_ACTIVE'
   | 'HIGH_GUARD'
   | 'PUNCH'
-  | 'COMBO_PUNCH';
+  | 'COMBO_PUNCH'
+  | 'DRINKING';
 
 export interface WeaponTrailPoint {
   /** Posição relativa ao centro do quadril/chão do boneco (unidades do protótipo) */
@@ -72,6 +73,14 @@ export class Hand {
   public equippedItemName: string;
   /** Cor da poção quando equippedItem === 'POTION' */
   public equippedPotionColor?: PotionColor;
+  /** Nível de líquido atual na garrafa equipada (0 = vazia, 1 = cheia — Etapa 6.6) */
+  public potionFill = 0;
+  /** Inclinação do bico da garrafa em direção à boca ao levantar o mouse (0..1) */
+  public drinkTilt = 0;
+  /** True enquanto o personagem está ativamente bebendo a poção levantada */
+  public isDrinking = false;
+  /** Preenchido no frame exato em que a poção termina de ser bebida completamente */
+  public justFinishedPotionColor: PotionColor | null = null;
 
   /** True enquanto o botão do mouse desta mão estiver pressionado */
   public isActive = false;
@@ -134,6 +143,18 @@ export class Hand {
   /** Rastro curto da ponta da arma (para leitura cristalina de estocada vs. giro) */
   public readonly trail: WeaponTrailPoint[] = [];
 
+  /**
+   * Etapa 6.5 — Física "Dever Seguir" (deflexão física real em choques):
+   * Em vez de a arma teletransportar instantaneamente para o cursor como se nada
+   * a bloqueasse, um impacto mais forte projeta a mão na direção da força maior
+   * (deflectVx/Vy) e reduz temporariamente a rigidez de retorno ao mouse
+   * (deflectYieldTimer), fazendo o braço lutar para voltar à mira do jogador!
+   */
+  public deflectVx = 0;
+  public deflectVy = 0;
+  public deflectYieldTimer = 0;
+  private deflectYieldDuration = 0.22;
+
   /** Posição anterior da polar do ombro para calcular velocidade angular */
   private prevPolarAngle = 0;
   private hasPrevAngle = false;
@@ -167,6 +188,9 @@ export class Hand {
       this.equippedItem = 'EMPTY';
       this.equippedItemName = 'Vazia';
       this.equippedPotionColor = undefined;
+      this.potionFill = 0;
+      this.drinkTilt = 0;
+      this.isDrinking = false;
       this.trail.length = 0;
       return;
     }
@@ -174,6 +198,11 @@ export class Hand {
     this.equippedItem = item.kind;
     this.equippedItemName = item.name;
     this.equippedPotionColor = item.potionColor;
+    this.potionFill = item.kind === 'POTION' ? (item.potionFill ?? 1) : 0;
+    if (item.kind !== 'POTION') {
+      this.drinkTilt = 0;
+      this.isDrinking = false;
+    }
     if (item.kind !== 'SWORD') {
       this.trail.length = 0;
     }
@@ -223,6 +252,45 @@ export class Hand {
   }
 
   /**
+   * Etapa 6.5: Aplica projeção/deflexão física real nesta mão quando ela perde
+   * um choque contra uma espada mais forte ou um escudo firme.
+   * A arma é jogada no sentido `(dirX, dirY)` da força dominante enquanto o alvo
+   * do mouse mantém a intenção ("dever seguir"), forçando o braço a se recompor!
+   */
+  public applyDeflection(
+    dirX: number,
+    dirY: number,
+    impulseSpeed: number,
+    yieldSeconds: number,
+    targetNudge = 0,
+  ): void {
+    const len = Math.hypot(dirX, dirY) || 1;
+    const nx = dirX / len;
+    const ny = dirY / len;
+
+    this.deflectVx = nx * impulseSpeed;
+    this.deflectVy = ny * impulseSpeed;
+    this.deflectYieldDuration = Math.max(0.08, yieldSeconds);
+    this.deflectYieldTimer = Math.max(this.deflectYieldTimer, yieldSeconds);
+
+    // Pequeno deslocamento opcional na posição imediata para leitura instantânea no frame do choque
+    this.currentX += nx * Math.min(14, impulseSpeed * 0.018);
+    this.currentY += ny * Math.min(14, impulseSpeed * 0.018);
+    const curDist = Math.hypot(this.currentX, this.currentY) || 1;
+    const clampedDist = clamp(curDist, HAND_MIN_REACH, this.getEffectiveMaxReach());
+    this.currentX = (this.currentX / curDist) * clampedDist;
+    this.currentY = (this.currentY / curDist) * clampedDist;
+
+    if (targetNudge > 0) {
+      this.moveTargetBy(nx * targetNudge, ny * targetNudge);
+    }
+
+    // Inclina brevemente a lâmina/escudo no sentido do impacto sofrido
+    const deflectAngle = Math.atan2(ny, nx);
+    this.itemAngle += shortestAngleDelta(this.itemAngle, deflectAngle) * 0.32;
+  }
+
+  /**
    * Atualiza suavemente a esticada automática da mão vazia em direção a um drop
    * no chão (Etapa 6.2). Se targetBlend === 0, relaxa suavemente de volta à
    * animação natural do corpo.
@@ -266,9 +334,15 @@ export class Hand {
    *
    * Retorna o custo de stamina calculado para este frame (0 em movimento lento!).
    */
-  public stepPhysics(dt: number, powerFactor: number, fatigueFactor = 0): number {
+  public stepPhysics(
+    dt: number,
+    powerFactor: number,
+    fatigueFactor = 0,
+    handSpeedMultiplier = 1.0,
+  ): number {
     const safeDt = Math.max(dt, 1e-4);
     const clampedFatigue = clamp(fatigueFactor, 0, 1);
+    this.justFinishedPotionColor = null;
 
     // 1. Transição suave de controle (blend sobe rápido ao ativar e desce suave ao soltar)
     const blendRate = this.isActive ? 14 : 7.5;
@@ -278,9 +352,10 @@ export class Hand {
       this.controlBlend = 0;
     }
 
-    // 2. Atualiza rastro existente (fade out rápido em 0.14s) e timers de combo desarmado
+    // 2. Atualiza rastro existente (fade out rápido em 0.14s) e timers de combo/deflexão
     this.comboChargeTimer = Math.max(0, this.comboChargeTimer - safeDt);
     this.comboReadyGlow = Math.max(0, this.comboReadyGlow - safeDt * 2.4);
+    this.deflectYieldTimer = Math.max(0, this.deflectYieldTimer - safeDt);
 
     for (let i = this.trail.length - 1; i >= 0; i--) {
       this.trail[i].age += safeDt;
@@ -292,18 +367,25 @@ export class Hand {
     if (!this.isActive) {
       this.vx *= Math.exp(-12 * safeDt);
       this.vy *= Math.exp(-12 * safeDt);
+      this.deflectVx *= Math.exp(-14 * safeDt);
+      this.deflectVy *= Math.exp(-14 * safeDt);
       this.smoothedSpeed *= Math.exp(-12 * safeDt);
       this.angularSpeed = 0;
       this.intensity = 0;
       this.punchImpulse = 0;
+      this.isDrinking = false;
+      this.drinkTilt *= Math.exp(-12 * safeDt);
+      if (this.drinkTilt < 0.01) this.drinkTilt = 0;
       this.motionMode = 'RELAXED';
       this.hasPrevAngle = false;
       return 0;
     }
 
-    // 3. Acompanhamento físico do alvo:
+    // 3. Acompanhamento físico do alvo ("Dever Seguir" — Etapa 6.5):
     //    - Mão vazia (soco) é super leve e explosiva (38, e 1.48x mais rápida no COMBO_PUNCH!);
     //    - Com powerFactor caindo (1.0 -> 0.68 -> 0.22 nos 5s de exaustão), fica mais pesada!
+    //    - Quando rebatida por um golpe mais forte (deflectYieldTimer > 0), a rigidez de
+    //      retorno ao mouse cede temporariamente enquanto a arma é projetada pela força maior!
     const isUnarmed = this.equippedItem === 'EMPTY';
     const isComboActive = isUnarmed && this.comboChargeTimer > 0;
     const baseFollow =
@@ -315,7 +397,13 @@ export class Hand {
             : 38
           : 28;
     const agilityCurve = 0.14 + 0.86 * powerFactor * powerFactor;
-    const followRate = baseFollow * agilityCurve;
+    const yieldRatio =
+      this.deflectYieldTimer > 0
+        ? clamp(this.deflectYieldTimer / this.deflectYieldDuration, 0, 1)
+        : 0;
+    // Durante o auge da deflexão, o braço luta para retomar a trajetória do mouse (22% -> 100%)
+    const deflectFollowMult = 1 - yieldRatio * 0.78;
+    const followRate = baseFollow * agilityCurve * deflectFollowMult * handSpeedMultiplier;
     const alpha = 1 - Math.exp(-followRate * safeDt);
 
     // Tremor muscular progressivo nos 5s de fadiga antes do drop da arma/escudo
@@ -334,8 +422,32 @@ export class Hand {
 
     const prevX = this.currentX;
     const prevY = this.currentY;
+
+    // Integra primeiro o impulso da deflexão física (se houver) + retorno elástico ao mouse
+    if (Math.hypot(this.deflectVx, this.deflectVy) > 2) {
+      this.currentX += this.deflectVx * safeDt;
+      this.currentY += this.deflectVy * safeDt;
+      const deflectDecay = Math.exp(-9.5 * safeDt);
+      this.deflectVx *= deflectDecay;
+      this.deflectVy *= deflectDecay;
+    } else {
+      this.deflectVx = 0;
+      this.deflectVy = 0;
+    }
+
     this.currentX += (this.targetX + tremorTargetX - this.currentX) * alpha;
     this.currentY += (this.targetY + tremorTargetY - this.currentY) * alpha;
+
+    // Mantém a mão sempre dentro dos limites anatômicos do braço mesmo após projeção forte
+    const postDist = Math.hypot(this.currentX, this.currentY);
+    const maxReach = this.getEffectiveMaxReach();
+    if (postDist > maxReach) {
+      this.currentX = (this.currentX / postDist) * maxReach;
+      this.currentY = (this.currentY / postDist) * maxReach;
+    } else if (postDist > 1e-4 && postDist < HAND_MIN_REACH) {
+      this.currentX = (this.currentX / postDist) * HAND_MIN_REACH;
+      this.currentY = (this.currentY / postDist) * HAND_MIN_REACH;
+    }
 
     this.vx = (this.currentX - prevX) / safeDt;
     this.vy = (this.currentY - prevY) / safeDt;
@@ -371,6 +483,31 @@ export class Hand {
     // 5. Classificação tática + orientação da arma/escudo + custo de stamina
     let staminaCost = 0;
 
+    if (this.equippedItem === 'POTION') {
+      // Etapa 6.6: segurar e levantar o mouse para cima inclina o bico da garrafa
+      // em direção à boca até beber completamente (1.45s)!
+      const raiseTarget = clamp((-this.currentY - 8) / 34, 0, 1);
+      this.drinkTilt += (raiseTarget - this.drinkTilt) * (1 - Math.exp(-12 * safeDt));
+
+      this.itemAngle += shortestAngleDelta(this.itemAngle, polarAngle) * (1 - Math.exp(-14 * safeDt));
+      this.intensity = 0;
+
+      if (this.drinkTilt >= 0.56 && this.potionFill > 0.001) {
+        this.isDrinking = true;
+        this.motionMode = 'DRINKING';
+        this.potionFill = Math.max(0, this.potionFill - safeDt / 1.45);
+        if (this.potionFill <= 0.001) {
+          this.potionFill = 0;
+          this.isDrinking = false;
+          this.justFinishedPotionColor = this.equippedPotionColor ?? 'green';
+        }
+      } else {
+        this.isDrinking = false;
+        this.motionMode = 'CONTROLLED';
+      }
+      return 0;
+    }
+
     if (this.equippedItem === 'EMPTY') {
       // Etapa 6.3 — Combate Desarmado: guarda alta firme perto do rosto e socos
       // agressivos de grande impulso (além do COMBO_PUNCH turbinado da mão direita!)
@@ -402,6 +539,9 @@ export class Hand {
         this.punchImpulse = 0;
         staminaCost = 0;
       }
+      if (this.deflectYieldTimer > 0.04) {
+        return 0;
+      }
       return staminaCost;
     }
 
@@ -417,6 +557,9 @@ export class Hand {
       // Só gasta um mínimo de stamina se o jogador chacoalhar o escudo freneticamente
       if (this.smoothedSpeed > 440) {
         staminaCost = ((this.smoothedSpeed - 440) / 140) * 9 * safeDt;
+      }
+      if (this.deflectYieldTimer > 0.04) {
+        return 0;
       }
       return staminaCost;
     }
@@ -465,6 +608,12 @@ export class Hand {
         shortestAngleDelta(this.itemAngle, polarAngle + tremorAngle) * (1 - Math.exp(-16 * safeDt));
       this.intensity = clamp(this.smoothedSpeed / 260, 0, 0.3) * powerFactor;
       staminaCost = 0;
+    }
+
+    // Enquanto a mão está cedendo/rebatida por um golpe mais forte, não cobra
+    // stamina de "giro frenético" falso gerado pela própria velocidade da deflexão!
+    if (this.deflectYieldTimer > 0.04) {
+      return 0;
     }
 
     return staminaCost;
@@ -519,6 +668,8 @@ export class Hand {
         return 'Soco Direto!';
       case 'COMBO_PUNCH':
         return '⚡ COMBO POTENTE!';
+      case 'DRINKING':
+        return `Bebendo (${Math.round(this.potionFill * 100)}%)`;
     }
   }
 }

@@ -489,6 +489,34 @@ body {
   50% { opacity: 1; }
 }
 
+/* Indicadores minimalistas (sem texto) dos buffs de poção ativos sob a barra de Stamina */
+.potion-buffs-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.potion-buff-orb {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2.5px solid var(--stone-border);
+  background: rgba(239, 229, 207, 0.85);
+  overflow: hidden;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.potion-buff-orb-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  transition: height 0.08s linear;
+}
+
 /* ==================== UI DO SISTEMA (OCULTÁVEL NAS CONFIGURAÇÕES) ==================== */
 .hud-bottom-dock {
   position: fixed;

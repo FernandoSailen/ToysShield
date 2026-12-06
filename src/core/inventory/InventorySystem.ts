@@ -50,6 +50,25 @@ export class InventorySystem {
   }
 
   /**
+   * Etapa 6.6: atualiza o nível de líquido de uma poção na mão; ao zerar,
+   * converte o frasco em "Garrafa Vazia" (pronta para encher no lago na Etapa 6.7!).
+   */
+  public setHandPotionFill(side: HandSide, fill: number): void {
+    const item = side === 'LEFT' ? this.leftHandItem : this.rightHandItem;
+    if (!item || item.kind !== 'POTION') return;
+
+    const clamped = clamp(fill, 0, 1);
+    const wasEmpty = (item.potionFill ?? 1) <= 0.001;
+    item.potionFill = clamped;
+
+    if (clamped <= 0.001 && !wasEmpty) {
+      item.potionFill = 0;
+      item.name = 'Garrafa Vazia';
+      this.notify();
+    }
+  }
+
+  /**
    * Inscreve ouvintes (como a UI do Inventário e o DualHandController) para
    * reagirem imediatamente a qualquer troca, drop ou coleta.
    */

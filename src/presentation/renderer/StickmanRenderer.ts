@@ -48,6 +48,8 @@ export interface StickmanVisualStyle {
   healthRatio?: number;
   /** Exibir faixa/bandana carmesim discreta para identificar o oponente no duelo */
   isOpponent?: boolean;
+  /** Cores das poções atualmente ativas no personagem (auras diegéticas sutis — Etapa 6.6) */
+  activeBuffColors?: PotionColor[];
 }
 
 const DEFAULT_STYLE: StickmanVisualStyle = {
@@ -97,7 +99,30 @@ export class StickmanRenderer {
     ctx.translate(screenPos.x, screenPos.y);
     ctx.scale(scale, scale);
 
-    // 1. Sombra dinâmica no chão
+    // 1. Sombra dinâmica no chão + auras sutis de poções ativas (Etapa 6.6)
+    if (style.activeBuffColors && style.activeBuffColors.length > 0) {
+      for (let bi = 0; bi < style.activeBuffColors.length; bi++) {
+        const buffColor = style.activeBuffColors[bi];
+        const pal = POTION_HEX[buffColor];
+        ctx.save();
+        ctx.strokeStyle = pal.fill;
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.ellipse(
+          pose.shadow.cx,
+          pose.shadow.cy,
+          Math.max(12, pose.shadow.rx + 11 + bi * 7),
+          Math.max(5, pose.shadow.ry + 4 + bi * 2.5),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     ctx.fillStyle = `rgba(22, 34, 20, ${pose.shadow.opacity.toFixed(3)})`;
     ctx.beginPath();
     ctx.ellipse(
@@ -184,12 +209,16 @@ export class StickmanRenderer {
           ctx,
           item.item,
           item.potionColor,
+          item.potionFill ?? 1,
+          item.drinkTilt ?? 0,
+          item.drinkSideSign ?? 1,
           item.handX,
           item.handY,
           item.angle,
           item.scale,
           item.motionMode,
           item.activeBlend,
+          style.activeBuffColors,
         );
       } else if (item.kind === 'fist') {
         // Etapa 6.3: punho fechado em guarda alta / soco + brilho sutil da janela de combo!
@@ -292,19 +321,41 @@ export class StickmanRenderer {
     ctx: CanvasRenderingContext2D,
     item: EquippedItemKind,
     potionColor: PotionColor | undefined,
+    potionFill: number,
+    drinkTilt: number,
+    drinkSideSign: 1 | -1,
     handX: number,
     handY: number,
     angle: number,
     scale: number,
     motionMode: HandMotionMode,
     activeBlend: number,
+    activeBuffColors?: PotionColor[],
   ): void {
     ctx.save();
     ctx.translate(handX, handY);
-    ctx.rotate(angle);
+    if (item !== 'POTION') {
+      ctx.rotate(angle);
+    }
     ctx.scale(scale, scale);
 
     if (item === 'SWORD') {
+      // Brilho sutil na lâmina quando sob efeito da Poção Vermelha (irrefreável) ou Laranja (mãos velozes)
+      const hasRed = activeBuffColors?.includes('red');
+      const hasOrange = activeBuffColors?.includes('orange');
+      if (hasRed || hasOrange) {
+        ctx.save();
+        ctx.strokeStyle = hasRed
+          ? 'rgba(220, 48, 62, 0.58)'
+          : 'rgba(248, 140, 36, 0.55)';
+        ctx.lineWidth = 7.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(6, 0);
+        ctx.lineTo(56, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.strokeStyle = '#1b1713';
       ctx.lineWidth = 2.6;
 
@@ -382,29 +433,78 @@ export class StickmanRenderer {
 
       ctx.restore();
     } else if (item === 'POTION') {
+      // Etapa 6.6: frasco MAIOR, cor bem visível, nível de líquido real e bico virando para a boca!
       const palette = POTION_HEX[potionColor ?? 'green'];
-      ctx.save();
-      ctx.rotate(-angle * 0.55);
+      const fill = Math.max(0, Math.min(1, potionFill));
+      const tiltRad = -drinkSideSign * drinkTilt * 2.15; // Até ~123° apontando o bico para a boca!
 
+      ctx.save();
+      ctx.rotate(tiltRad);
+
+      // Base de vidro translúcido (garrafa maior: raio 15.5)
       ctx.beginPath();
-      ctx.arc(0, 6, 10.5, 0, Math.PI * 2);
-      ctx.fillStyle = palette.fill;
+      ctx.arc(0, 7, 15.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(232, 245, 248, 0.68)';
       ctx.fill();
+
+      // Líquido colorido recortado dentro do bojo conforme o nível restante (potionFill)!
+      if (fill > 0.01) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 7, 14.3, 0, Math.PI * 2);
+        ctx.clip();
+
+        const topY = 7 + 15 - 30 * fill;
+        ctx.fillStyle = palette.fill;
+        ctx.fillRect(-17, topY, 34, 34);
+
+        // Superfície luminosa do líquido
+        ctx.fillStyle = palette.highlight;
+        ctx.fillRect(-16, topY, 32, 2.8);
+        ctx.restore();
+      }
+
+      // Contorno nítido do bojo
+      ctx.beginPath();
+      ctx.arc(0, 7, 15.5, 0, Math.PI * 2);
       ctx.strokeStyle = '#1b1713';
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
 
-      ctx.fillStyle = palette.fill;
-      ctx.fillRect(-3.8, -10, 7.6, 8);
-      ctx.strokeRect(-3.8, -10, 7.6, 8);
+      // Gargalo / bico da garrafinha
+      ctx.fillStyle = fill > 0.85 ? palette.fill : 'rgba(232, 245, 248, 0.78)';
+      ctx.fillRect(-5.2, -16, 10.4, 11);
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(-5.2, -16, 10.4, 11);
 
-      ctx.fillStyle = '#c58f5c';
-      ctx.fillRect(-4.6, -15, 9.2, 5.5);
-      ctx.strokeRect(-4.6, -15, 9.2, 5.5);
+      // Lábio superior do bico
+      ctx.fillStyle = 'rgba(242, 250, 252, 0.9)';
+      ctx.fillRect(-6.8, -19.5, 13.6, 3.8);
+      ctx.strokeRect(-6.8, -19.5, 13.6, 3.8);
 
+      // Rolha de cortiça (desaparece enquanto inclina para beber!)
+      if (drinkTilt < 0.35 && fill > 0.01) {
+        ctx.fillStyle = '#c58f5c';
+        ctx.fillRect(-5.4, -25.5, 10.8, 6.2);
+        ctx.strokeRect(-5.4, -25.5, 10.8, 6.2);
+      }
+
+      // Fiozinho do líquido caindo do bico para a boca enquanto bebe!
+      if (motionMode === 'DRINKING' && fill > 0.02) {
+        ctx.strokeStyle = palette.fill;
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, -19);
+        ctx.lineTo(0, -31);
+        ctx.stroke();
+      }
+
+      // Brilho vítreo lateral para leitura imediata da cor
       ctx.beginPath();
-      ctx.arc(4, 4, 2.8, 0, Math.PI * 2);
-      ctx.fillStyle = palette.highlight;
+      ctx.arc(6.2, 4, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = fill > 0.05 ? palette.highlight : 'rgba(255, 255, 255, 0.85)';
       ctx.fill();
 
       ctx.restore();

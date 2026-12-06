@@ -142,6 +142,9 @@ export type StickmanDrawItem =
       side: HandSide;
       item: EquippedItemKind;
       potionColor?: PotionColor;
+      potionFill?: number;
+      drinkTilt?: number;
+      drinkSideSign?: 1 | -1;
       handX: number;
       handY: number;
       angle: number;
@@ -625,10 +628,20 @@ function projectSkeletonToPose(
         const overrideX = (mouseHandX * mouseBlend + reachHandX * reachBlend) / totalBlend;
         const overrideY = (mouseHandY * mouseBlend + reachHandY * reachBlend) / totalBlend;
 
-        // Blend suave entre a posição da animação de corrida/idle e o alvo (mouse ou drop)
+        // Etapa 6.6: ao levantar a poção, guia a mão suavemente até perto da boca!
+        const drinkPull =
+          controlledHand.equippedItem === 'POTION' ? controlledHand.drinkTilt * mouseBlend : 0;
+        const drinkSide: 1 | -1 =
+          controlledHand.currentX < -4 ? -1 : controlledHand.currentX > 4 ? 1 : armIdx === 0 ? 1 : -1;
+        const mouthTargetX = headP[0] + drinkSide * 22 * headP[2];
+        const mouthTargetY = headP[1] + 5 * headP[2];
+        const finalOverrideX = lerp(overrideX, mouthTargetX, drinkPull * 0.85);
+        const finalOverrideY = lerp(overrideY, mouthTargetY, drinkPull * 0.85);
+
+        // Blend suave entre a posição da animação de corrida/idle e o alvo (mouse, drop ou boca)
         const blendedHand: Vec2 = [
-          lerp(ph[0], overrideX, totalBlend),
-          lerp(ph[1], overrideY, totalBlend),
+          lerp(ph[0], finalOverrideX, totalBlend),
+          lerp(ph[1], finalOverrideY, totalBlend),
         ];
 
         // No COMBO_PUNCH (mão direita após soltar a esquerda no timer), o ombro gira e o braço estica mais!
@@ -682,6 +695,14 @@ function projectSkeletonToPose(
 
       // Item equipado (Espada, Escudo ou Poção) OU punho fechado sob clique/combo no Z-sort real!
       if (controlledHand.equippedItem !== 'EMPTY') {
+        const drinkSideSign: 1 | -1 =
+          controlledHand.currentX < -4
+            ? -1
+            : controlledHand.currentX > 4
+              ? 1
+              : armIdx === 0
+                ? 1
+                : -1;
         zItems.push({
           depth: ph[3] - depthBoost - 2,
           item: {
@@ -689,6 +710,9 @@ function projectSkeletonToPose(
             side: controlledHand.side,
             item: controlledHand.equippedItem,
             potionColor: controlledHand.equippedPotionColor,
+            potionFill: controlledHand.potionFill,
+            drinkTilt: controlledHand.drinkTilt,
+            drinkSideSign,
             handX: ph[0],
             handY: ph[1],
             angle: itemAngle,
@@ -2278,9 +2302,18 @@ export function computeCombatGuardPose(
         const overrideX = (mouseHandX * mouseBlend + reachHandX * reachBlend) / totalBlend;
         const overrideY = (mouseHandY * mouseBlend + reachHandY * reachBlend) / totalBlend;
 
+        const drinkPull =
+          controlledHand.equippedItem === 'POTION' ? controlledHand.drinkTilt * mouseBlend : 0;
+        const drinkSide: 1 | -1 =
+          controlledHand.currentX < -4 ? -1 : controlledHand.currentX > 4 ? 1 : armIdx === 0 ? 1 : -1;
+        const mouthTargetX = headP[0] + drinkSide * 22 * headP[2];
+        const mouthTargetY = headP[1] + 5 * headP[2];
+        const finalOverrideX = lerp(overrideX, mouthTargetX, drinkPull * 0.85);
+        const finalOverrideY = lerp(overrideY, mouthTargetY, drinkPull * 0.85);
+
         const blendedHand: Vec2 = [
-          lerp(ph[0], overrideX, totalBlend),
-          lerp(ph[1], overrideY, totalBlend),
+          lerp(ph[0], finalOverrideX, totalBlend),
+          lerp(ph[1], finalOverrideY, totalBlend),
         ];
 
         const extraReach =
@@ -2365,6 +2398,14 @@ export function computeCombatGuardPose(
         );
       }
 
+      const drinkSideSign: 1 | -1 =
+        (controlledHand?.currentX ?? 0) < -4
+          ? -1
+          : (controlledHand?.currentX ?? 0) > 4
+            ? 1
+            : armIdx === 0
+              ? 1
+              : -1;
       zItems.push({
         depth: ph[3] - depthBoost - 4,
         item: {
@@ -2372,6 +2413,9 @@ export function computeCombatGuardPose(
           side,
           item: itemKind,
           potionColor: controlledHand?.equippedPotionColor,
+          potionFill: controlledHand?.potionFill,
+          drinkTilt: controlledHand?.drinkTilt,
+          drinkSideSign,
           handX: ph[0],
           handY: ph[1],
           angle: itemAngle,

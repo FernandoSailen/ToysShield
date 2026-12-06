@@ -59,6 +59,14 @@ export interface CombatantActor {
   readonly maxHealth: number;
   /** Cooldown interno para não registrar o mesmo choque 60x por segundo */
   hitCooldown: number;
+  /** Multiplicador de força física do golpe (1.0 padrão; elevado por Poções Laranja/Vermelha) */
+  attackForceMultiplier?: number;
+  /** Multiplicador de dano causado (1.0 padrão; elevado por Poções Laranja/Vermelha) */
+  damageMultiplier?: number;
+  /** Multiplicador de dano sofrido (1.0 padrão; reduzido para 0.75 pela Poção Verde!) */
+  incomingDamageMultiplier?: number;
+  /** True quando a trajetória da espada NÃO pode ser interrompida em choques (Poção Vermelha) */
+  unstoppableTrajectory?: boolean;
   /** Callback de reação visual/física ao tomar golpe */
   onDamaged?: (damage: number, knockX: number, knockY: number) => void;
   /** Callback quando um choque forte sem fôlego faz o personagem soltar a arma/escudo */
@@ -265,6 +273,10 @@ function getPunchWorldSegment(actor: CombatantActor, hand: Hand): WorldSegment |
 }
 
 function isHandAttacking(hand: Hand): boolean {
+  // Se a mão acabou de ser rebatida/projetada por um golpe mais forte, precisa se recompor antes de acertar!
+  if (hand.deflectYieldTimer > 0.06) {
+    return false;
+  }
   if (hand.equippedItem === 'SWORD') {
     return (
       hand.isActive &&
@@ -284,13 +296,58 @@ function isHandAttacking(hand: Hand): boolean {
 }
 
 /**
- * Aplica rebote físico na mão ao chocar contra outra espada ou escudo,
- * afastando o alvo da mão na direção de repulsão para dar peso real ao impacto!
+ * Etapa 6.5 — Calcula a força física efetiva de um golpe ou defesa no momento do choque.
+ * O golpe com maior força domina o impacto e projeta o mais fraco no sentido da força maior!
  */
-function applyHandRebound(hand: Hand, awayDirX: number, awayDirY: number, impulse: number): void {
-  hand.moveTargetBy(awayDirX * impulse, awayDirY * impulse);
-  hand.vx = awayDirX * impulse * 7;
-  hand.vy = awayDirY * impulse * 7;
+function computeStrikeForce(actor: CombatantActor, hand: Hand): number {
+  const power = actor.stamina.getPowerFactor();
+  const buff = actor.attackForceMultiplier ?? 1.0;
+
+  if (hand.equippedItem === 'SHIELD') {
+    const isBraced = hand.isActive && hand.motionMode === 'GUARD_ACTIVE';
+    const baseStability = isBraced ? 300 : 130;
+    return (baseStability + hand.smoothedSpeed * 0.45) * power * buff;
+  }
+
+  if (hand.equippedItem === 'EMPTY') {
+    const basePunch = hand.motionMode === 'COMBO_PUNCH' ? 235 : 95;
+    return (basePunch + hand.smoothedSpeed * 0.25) * power * buff;
+  }
+
+  // Espada: Estocada Linear concentrada > Corte amplo > Giro frenético > Parada
+  const modeBonus =
+    hand.motionMode === 'THRUST'
+      ? 150
+      : hand.motionMode === 'SWING'
+        ? 122
+        : hand.motionMode === 'FRENETIC'
+          ? 98
+          : 35;
+
+  return (
+    (hand.smoothedSpeed * 0.65 + Math.abs(hand.angularSpeed) * 26 + modeBonus) *
+    power *
+    buff
+  );
+}
+
+/**
+ * Retorna a direção unitária real em que o golpe está viajando (velocidade real da mão
+ * no instante do choque, com fallback na linha atacante -> defensor).
+ */
+function getStrikeDirection(
+  source: CombatantActor,
+  target: CombatantActor,
+  hand: Hand,
+): { x: number; y: number } {
+  const spd = Math.hypot(hand.vx, hand.vy);
+  if (spd > 45) {
+    return { x: hand.vx / spd, y: hand.vy / spd };
+  }
+  const dx = target.position.x - source.position.x;
+  const dy = target.position.y - source.position.y;
+  const len = Math.hypot(dx, dy) || 1;
+  return { x: dx / len, y: dy / len };
 }
 
 export class CombatPhysics {
@@ -344,14 +401,52 @@ export class CombatPhysics {
           const nx = dx / len;
           const ny = dy / len;
 
-          // Rebote físico nas duas mãos e leve afastamento dos corpos
-          applyHandRebound(hA, -nx, -ny, 24 + 22 * intensity);
-          applyHandRebound(hB, nx, ny, 24 + 22 * intensity);
+          // Etapa 6.5 — Domínio de Impacto: compara a força dos dois golpes!
+          // O golpe mais fraco é projetado e rebatido na direção do golpe mais forte!
+          const forceA = computeStrikeForce(actorA, hA);
+          const forceB = computeStrikeForce(actorB, hB);
+          const dirA = getStrikeDirection(actorA, actorB, hA);
+          const dirB = getStrikeDirection(actorB, actorA, hB);
+          const ratio = forceA / Math.max(1, forceB);
 
-          actorA.velocity.x -= nx * (65 * intensity);
-          actorA.velocity.y -= ny * (65 * intensity);
-          actorB.velocity.x += nx * (65 * intensity);
-          actorB.velocity.y += ny * (65 * intensity);
+          const aUnstoppable = Boolean(actorA.unstoppableTrajectory);
+          const bUnstoppable = Boolean(actorB.unstoppableTrajectory);
+          const aDominates = (aUnstoppable && !bUnstoppable) || ratio > 1.18;
+          const bDominates = (bUnstoppable && !aUnstoppable) || ratio < 1 / 1.18;
+
+          if (aDominates) {
+            // Golpe de A é mais forte -> B é projetado no sentido do golpe de A!
+            hB.applyDeflection(dirA.x, dirA.y, 440 + 260 * intensity, 0.27, 20);
+            if (!aUnstoppable) {
+              hA.applyDeflection(dirB.x, dirB.y, 95, 0.07, 0);
+            }
+            actorA.velocity.x -= nx * (22 * intensity);
+            actorA.velocity.y -= ny * (22 * intensity);
+            actorB.velocity.x += nx * (95 * intensity);
+            actorB.velocity.y += ny * (95 * intensity);
+          } else if (bDominates) {
+            // Golpe de B é mais forte -> A é projetado no sentido do golpe de B!
+            hA.applyDeflection(dirB.x, dirB.y, 440 + 260 * intensity, 0.27, 20);
+            if (!bUnstoppable) {
+              hB.applyDeflection(dirA.x, dirA.y, 95, 0.07, 0);
+            }
+            actorA.velocity.x -= nx * (95 * intensity);
+            actorA.velocity.y -= ny * (95 * intensity);
+            actorB.velocity.x += nx * (22 * intensity);
+            actorB.velocity.y += ny * (22 * intensity);
+          } else {
+            // Forças equivalentes -> choque equilibrado, cada espada reboteia no sentido do golpe rival!
+            if (!aUnstoppable) {
+              hA.applyDeflection(dirB.x, dirB.y, 310 + 180 * intensity, 0.19, 12);
+            }
+            if (!bUnstoppable) {
+              hB.applyDeflection(dirA.x, dirA.y, 310 + 180 * intensity, 0.19, 12);
+            }
+            actorA.velocity.x -= nx * (65 * intensity);
+            actorA.velocity.y -= ny * (65 * intensity);
+            actorB.velocity.x += nx * (65 * intensity);
+            actorB.velocity.y += ny * (65 * intensity);
+          }
 
           // Defender/chocar usando espada consome bastante stamina (pune giro frenético!)
           const swordClashStamina = 11 + 9 * intensity;
@@ -442,14 +537,47 @@ export class CombatPhysics {
             const awayX = dx / len;
             const awayY = dy / len;
 
-            // Rebote na mão do atacante:
-            // - Soco normal contra escudo NÃO abala o defensor (apenas o especial COMBO_PUNCH empurra leve!)
-            applyHandRebound(atkHand, awayX, awayY, (isPunch ? 24 : 32) + 18 * intensity);
-            attacker.velocity.x += awayX * 55 * intensity;
-            attacker.velocity.y += awayY * 55 * intensity;
-            if (isComboPunch) {
-              defender.velocity.x -= awayX * 68;
-              defender.velocity.y -= awayY * 68;
+            // Etapa 6.5 — Domínio no choque contra Escudo:
+            // Compara a força do golpe contra a firmeza do escudo!
+            const atkForce = computeStrikeForce(attacker, atkHand);
+            const shieldForce = computeStrikeForce(defender, defHand);
+            const atkDir = getStrikeDirection(attacker, defender, atkHand);
+
+            // Direção de repulsão do escudo (combina afastamento + empurrão ativo do escudo)
+            const shSpd = Math.hypot(defHand.vx, defHand.vy);
+            const shieldPushX =
+              shSpd > 50 ? awayX * 0.65 + (defHand.vx / shSpd) * 0.35 : awayX;
+            const shieldPushY =
+              shSpd > 50 ? awayY * 0.65 + (defHand.vy / shSpd) * 0.35 : awayY;
+
+            const atkUnstoppable = Boolean(attacker.unstoppableTrajectory) && !isPunch;
+            const attackOverpowersShield =
+              atkUnstoppable || (!isPunch && atkForce > shieldForce * 1.32);
+
+            if (attackOverpowersShield) {
+              // Golpe muito mais forte que o escudo (ou Poção Vermelha) projeta o escudo no sentido do golpe!
+              defHand.applyDeflection(atkDir.x, atkDir.y, 380 + 190 * intensity, 0.25, 16);
+              defender.velocity.x += atkDir.x * (85 * intensity);
+              defender.velocity.y += atkDir.y * (85 * intensity);
+              if (!atkUnstoppable) {
+                atkHand.applyDeflection(shieldPushX, shieldPushY, 115, 0.08, 0);
+              }
+            } else {
+              // Escudo firme vence: rebate e projeta o golpe mais fraco no sentido contrário!
+              atkHand.applyDeflection(
+                shieldPushX,
+                shieldPushY,
+                (isPunch ? 320 : 450) + 210 * intensity,
+                0.25,
+                18,
+              );
+              attacker.velocity.x += awayX * 55 * intensity;
+              attacker.velocity.y += awayY * 55 * intensity;
+              if (isComboPunch) {
+                defender.velocity.x -= awayX * 68;
+                defender.velocity.y -= awayY * 68;
+                defHand.applyDeflection(atkDir.x, atkDir.y, 90, 0.08, 0);
+              }
             }
 
             // Rebalanceamento: soco normal no escudo quase não gasta stamina do defensor;
@@ -533,7 +661,12 @@ export class CombatPhysics {
                 : 19;
         const damage = Math.max(
           isPunch ? 2 : 5,
-          Math.round(baseDamage * attacker.stamina.getPowerFactor()),
+          Math.round(
+            baseDamage *
+              attacker.stamina.getPowerFactor() *
+              (attacker.damageMultiplier ?? 1.0) *
+              (defender.incomingDamageMultiplier ?? 1.0),
+          ),
         );
 
         const dx = defender.position.x - attacker.position.x;
@@ -554,8 +687,15 @@ export class CombatPhysics {
         defender.hitCooldown = isComboPunch ? 0.28 : isPunch ? 0.24 : 0.34;
         defender.onDamaged?.(damage, knockX, knockY);
 
-        // Leve recuo na arma/punho ao acertar o alvo
-        applyHandRebound(atkHand, -(dx / len), -(dy / len), isPunch ? 10 : 14);
+        // Etapa 6.5 — Sem parede invisível para a espada no corpo inimigo!
+        // A espada atravessa/invade o alvo seguindo a intenção do mouse (apenas leve peso de corte),
+        // enquanto o punho desarmado sofre um pequeno recuo tátil ao bater no tronco.
+        if (isPunch) {
+          atkHand.applyDeflection(-(dx / len), -(dy / len), 130, 0.07, 0);
+        } else {
+          atkHand.vx *= 0.86;
+          atkHand.vy *= 0.86;
+        }
 
         events.push({
           kind: isPunch ? 'PUNCH_HIT' : 'BODY_HIT',

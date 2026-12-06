@@ -201,6 +201,7 @@ export class Player {
     world: WorldMap,
     guardInput: PlayerGuardInput,
     crouchInput = false,
+    moveSpeedMultiplier = 1.0,
   ): void {
     // Etapa 6.4: Atualiza suavemente a postura de Agachar (reflexo ágil para bloquear golpes baixos!)
     const targetCrouch = crouchInput ? 1 : 0;
@@ -386,14 +387,16 @@ export class Player {
     }
     this.bankDeg = lerp(this.bankDeg, targetBankDeg, 1 - Math.exp(-14 * dt));
 
-    // Velocidade alvo interpolada entre WALK_SPEED e MAX_SPEED (reduzida ao caminhar agachado!)
+    // Velocidade alvo interpolada entre WALK_SPEED e MAX_SPEED (com agachar e Poção Azul!)
     const crouchSpeedMult = lerp(1.0, 0.58, this.crouchAmount);
     const targetSpeed =
       lerp(
         LOCOMOTION_CONSTANTS.WALK_SPEED,
         LOCOMOTION_CONSTANTS.MAX_SPEED,
         this.gaitBlend,
-      ) * crouchSpeedMult;
+      ) *
+      crouchSpeedMult *
+      moveSpeedMultiplier;
     const accelRate =
       this.currentSpeed < targetSpeed
         ? lerp(this.walkAcceleration, this.sprintAcceleration, this.gaitBlend)
