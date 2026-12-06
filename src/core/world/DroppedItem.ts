@@ -17,8 +17,10 @@ import { Vector2 } from '../math/Vector2.ts';
 import type { WorldMap } from './WorldMap.ts';
 
 export class DroppedItem {
-  public readonly item: GameItem;
+  public item: GameItem;
   public readonly position: Vector2;
+  /** True enquanto este slot do Object Pool estiver ativo no chão do mundo */
+  public active = true;
   /** Altura acima do chão (para arco parabólico e quique ao dropar com Q) */
   public z = 22;
 
@@ -35,6 +37,28 @@ export class DroppedItem {
     this.vx = throwDirX * speed;
     this.vy = throwDirY * speed;
     this.rotationDeg = (Math.random() - 0.5) * 44;
+  }
+
+  /**
+   * Reutiliza esta instância no Object Pool sem alocar novos objetos/Vector2!
+   */
+  public reset(
+    item: GameItem,
+    x: number,
+    y: number,
+    throwDirX: number,
+    throwDirY: number,
+  ): void {
+    this.item = item;
+    this.active = true;
+    this.position.set(x, y);
+    this.z = 22;
+    this.vz = 135;
+    const speed = 95 + Math.random() * 35;
+    this.vx = throwDirX * speed;
+    this.vy = throwDirY * speed;
+    this.rotationDeg = (Math.random() - 0.5) * 44;
+    this.age = 0;
   }
 
   public update(dt: number, world: WorldMap): void {

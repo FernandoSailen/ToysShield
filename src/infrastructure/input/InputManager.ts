@@ -33,6 +33,8 @@ export interface MouseFrameSnapshot {
 export class InputManager {
   private readonly pressedCodes = new Set<string>();
   public readonly mouseScreenPos = new Vector2(0, 0);
+  /** Vetor reutilizado para intenção de movimento WASD (zero alocação por frame!) */
+  private readonly movementIntentScratch = new Vector2(0, 0);
   public leftMouseDown = false;
   public rightMouseDown = false;
 
@@ -181,7 +183,8 @@ export class InputManager {
   }
 
   /**
-   * Lê W/A/S/D (e setas como apoio) e retorna o vetor de direção NORMALIZADO.
+   * Lê W/A/S/D (e setas como apoio) e retorna o vetor de direção NORMALIZADO
+   * reutilizando o scratch interno (zero alocação por frame!).
    */
   public getMovementIntent(): Vector2 {
     let x = 0;
@@ -192,7 +195,7 @@ export class InputManager {
     if (this.isCodeDown('KeyW') || this.isCodeDown('ArrowUp')) y -= 1;
     if (this.isCodeDown('KeyS') || this.isCodeDown('ArrowDown')) y += 1;
 
-    return new Vector2(x, y).normalized();
+    return this.movementIntentScratch.set(x, y).normalizeInPlace();
   }
 
   /**

@@ -28,6 +28,7 @@ import {
   LOCOMOTION_CONSTANTS,
   type Player,
 } from '../../core/entities/Player.ts';
+import { Vector2 } from '../../core/math/Vector2.ts';
 import {
   computeCombatGuardPose,
   computeSkid360Pose,
@@ -77,6 +78,9 @@ function strokeColorForDepth(
 }
 
 export class StickmanRenderer {
+  /** Vetor reutilizado para projeção na tela (zero alocação em render!) */
+  private readonly screenPosScratch = new Vector2(0, 0);
+
   public render(
     ctx: CanvasRenderingContext2D,
     viewportWidth: number,
@@ -87,11 +91,12 @@ export class StickmanRenderer {
     style: StickmanVisualStyle = DEFAULT_STYLE,
   ): void {
     const pose = this.resolvePose(player, hands);
-    const screenPos = camera.worldToScreen(
+    const screenPos = camera.worldToScreenInto(
       player.position.x,
       player.position.y,
       viewportWidth,
       viewportHeight,
+      this.screenPosScratch,
     );
     const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
 

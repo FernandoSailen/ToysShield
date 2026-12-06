@@ -15,6 +15,7 @@
  */
 
 import type { CombatEvent } from '../../core/combat/CombatPhysics.ts';
+import type { GameEventBus } from '../../core/events/GameEventBus.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 
 export class SoundEffects {
@@ -23,6 +24,26 @@ export class SoundEffects {
 
   constructor(settings: GameSettings) {
     this.settings = settings;
+  }
+
+  /**
+   * Inscreve todos os efeitos sonoros no GameEventBus (Observer),
+   * desacoplando completamente áudio da lógica de simulação!
+   */
+  public bindToEventBus(bus: GameEventBus): () => void {
+    const unsubs = [
+      bus.on('combat:event', (ev) => this.playForEvent(ev)),
+      bus.on('world:plantCut', () => this.playPlantCut()),
+      bus.on('player:pickup', () => this.playPickup()),
+      bus.on('player:punchSnap', ({ isCombo }) => this.playPunchSnap(isCombo)),
+      bus.on('player:drinkGlug', () => this.playDrinkGlug()),
+      bus.on('player:waterFill', () => this.playWaterFill()),
+      bus.on('player:chime', () => this.playBuffActivated()),
+    ];
+
+    return () => {
+      for (const unsub of unsubs) unsub();
+    };
   }
 
   public playForEvent(event: CombatEvent): void {

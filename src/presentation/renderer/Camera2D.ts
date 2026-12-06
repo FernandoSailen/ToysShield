@@ -59,6 +59,23 @@ export class Camera2D {
   }
 
   /**
+   * Converte um ponto do Mundo (wx, wy) para coordenadas em pixels da Tela
+   * escrevendo direto em `out` (zero alocação por frame!).
+   */
+  public worldToScreenInto(
+    wx: number,
+    wy: number,
+    viewportWidth: number,
+    viewportHeight: number,
+    out: Vector2,
+  ): Vector2 {
+    return out.set(
+      wx - this.position.x + viewportWidth * 0.5,
+      wy - this.position.y + viewportHeight * 0.5,
+    );
+  }
+
+  /**
    * Converte um ponto do Mundo (wx, wy) para coordenadas em pixels da Tela.
    */
   public worldToScreen(

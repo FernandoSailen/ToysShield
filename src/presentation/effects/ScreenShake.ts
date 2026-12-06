@@ -13,6 +13,7 @@
  * ============================================================================
  */
 
+import type { GameEventBus } from '../../core/events/GameEventBus.ts';
 import { clamp } from '../../core/math/MathUtils.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 
@@ -26,6 +27,38 @@ export class ScreenShake {
 
   constructor(settings: GameSettings) {
     this.settings = settings;
+  }
+
+  /**
+   * Inscreve o ScreenShake no Event Bus para reagir automaticamente a impactos
+   * de combate, combos de soco e queda de arma por exaustão!
+   */
+  public bindToEventBus(bus: GameEventBus): () => void {
+    const unsubs = [
+      bus.on('combat:event', (ev) => {
+        if (ev.kind === 'SWORD_CLASH') {
+          this.addTrauma(0.42 + ev.intensity * 0.48);
+        } else if (ev.kind === 'SHIELD_BLOCK') {
+          this.addTrauma(0.24 + ev.intensity * 0.25);
+        } else if (ev.kind === 'BODY_HIT') {
+          this.addTrauma(0.32 + ev.intensity * 0.28);
+        } else if (ev.kind === 'PUNCH_HIT') {
+          this.addTrauma(ev.intensity >= 0.92 ? 0.52 : 0.28 + ev.intensity * 0.22);
+        }
+      }),
+      bus.on('player:punchSnap', ({ isCombo }) => {
+        if (isCombo) {
+          this.addTrauma(0.18);
+        }
+      }),
+      bus.on('player:exhaustionDrop', () => {
+        this.addTrauma(0.28);
+      }),
+    ];
+
+    return () => {
+      for (const unsub of unsubs) unsub();
+    };
   }
 
   /**

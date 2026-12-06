@@ -59,6 +59,8 @@ export class DuelOpponent {
   private attackCounter = 0;
   private swingDir: 1 | -1 = 1;
   private readonly homePos: Vector2;
+  /** Vetor reutilizado para intenção de movimento da IA (zero alocação por frame!) */
+  private readonly moveIntentScratch = new Vector2(0, 0);
 
   constructor(startX = 240, startY = -10) {
     this.homePos = new Vector2(startX, startY);
@@ -122,7 +124,7 @@ export class DuelOpponent {
     // Ângulo 2D na tela apontando para o jogador (para posicionar mão/espada/escudo)
     const screenAngle = Math.atan2(dy, dx);
 
-    let moveIntent = new Vector2(0, 0);
+    const moveIntent = this.moveIntentScratch.set(0, 0);
     let shieldActive = false;
     let swordActive = false;
     let thrustVisual = 0;
@@ -143,13 +145,13 @@ export class DuelOpponent {
       const hx = this.homePos.x - this.body.position.x;
       const hy = this.homePos.y - this.body.position.y;
       if (Math.hypot(hx, hy) > 20) {
-        moveIntent = new Vector2(hx, hy).normalized();
+        moveIntent.set(hx, hy).normalizeInPlace();
       }
       this.phase = 'WAIT';
     } else if (this.phase === 'WAIT' || this.phase === 'APPROACH') {
       if (dist > 64) {
         this.phase = 'APPROACH';
-        moveIntent = new Vector2(dirX, dirY);
+        moveIntent.set(dirX, dirY);
         // Caminha em postura alerta com escudo erguido ao se aproximar
         shieldActive = dist < 140;
       } else {
@@ -166,7 +168,7 @@ export class DuelOpponent {
         this.phase = 'APPROACH';
       } else if (dist < 42) {
         // Recua um passinho se o jogador colar demais
-        moveIntent = new Vector2(-dirX, -dirY);
+        moveIntent.set(-dirX, -dirY);
       } else if (this.phaseTimer <= 0 && !this.stamina.exhausted) {
         // Alterna entre Estocada Alta, Corte em Arco e Ataque Baixo Agachado (Etapa 6.4)!
         this.attackCounter++;
@@ -294,7 +296,7 @@ export class DuelOpponent {
 
     // Perturbação de passo se alguém encostou por trás/por baixo
     if (this.stumbleTimer > 0) {
-      moveIntent = moveIntent.scale(0.35);
+      moveIntent.scaleInPlace(0.35);
     }
 
     const guardInput: PlayerGuardInput = {

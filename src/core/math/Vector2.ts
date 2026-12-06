@@ -60,6 +60,30 @@ export class Vector2 {
     return new Vector2(this.x * scalar, this.y * scalar);
   }
 
+  /**
+   * Normaliza o vetor IN-PLACE (zero alocação de memória em loops de 60+ FPS!).
+   */
+  public normalizeInPlace(): this {
+    const len = Math.hypot(this.x, this.y);
+    if (len < 1e-6) {
+      this.x = 0;
+      this.y = 0;
+      return this;
+    }
+    this.x /= len;
+    this.y /= len;
+    return this;
+  }
+
+  /**
+   * Escala o vetor IN-PLACE (zero alocação de memória em loops de 60+ FPS!).
+   */
+  public scaleInPlace(scalar: number): this {
+    this.x *= scalar;
+    this.y *= scalar;
+    return this;
+  }
+
   public add(other: Vector2): Vector2 {
     return new Vector2(this.x + other.x, this.y + other.y);
   }

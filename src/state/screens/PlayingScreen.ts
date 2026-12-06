@@ -35,17 +35,23 @@ import { PotionEffectSystem } from '../../core/combat/PotionEffectSystem.ts';
 import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
 import { DuelOpponent } from '../../core/entities/DuelOpponent.ts';
 import type { HandSide } from '../../core/entities/Hand.ts';
-import { createCutFlowerItem, POTION_HEX } from '../../core/entities/Item.ts';
+import {
+  createCutFlowerItem,
+  POTION_HEX,
+  type PotionColor,
+} from '../../core/entities/Item.ts';
 import {
   LOCOMOTION_CONSTANTS,
   Player,
   type PlayerGuardInput,
 } from '../../core/entities/Player.ts';
+import { GameEventBus } from '../../core/events/GameEventBus.ts';
 import { InventorySystem } from '../../core/inventory/InventorySystem.ts';
 import { clamp, DEG, positiveMod, smoothstep, TAU } from '../../core/math/MathUtils.ts';
 import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
-import { DroppedItem } from '../../core/world/DroppedItem.ts';
+import type { DroppedItem } from '../../core/world/DroppedItem.ts';
+import { DroppedItemPool } from '../../core/world/DroppedItemPool.ts';
 import {
   GrassSimulation,
   type GrassDisturber,
@@ -102,9 +108,15 @@ export class PlayingScreen implements ScreenState {
   private readonly inventory: InventorySystem;
   private readonly dualHands: DualHandController;
   private readonly combatPhysics: CombatPhysics;
-  private readonly droppedItems: DroppedItem[] = [];
+  private readonly eventBus: GameEventBus;
+  private readonly droppedItemPool: DroppedItemPool;
   /** Sequência curta de esticar a mão vazia -> agarrar -> recolher o drop ao apertar [F] */
   private activePickup: ActivePickupReach | null = null;
+
+  /** Objetos reutilizados a cada frame (zero alocação / GC em update e render!) */
+  private readonly zeroIntentScratch = new Vector2(0, 0);
+  private readonly playerScreenScratch = new Vector2(0, 0);
+  private readonly activeBuffColorsScratch: PotionColor[] = [];
 
   // Estado de integridade / feedback físico do jogador no duelo
   private readonly playerMaxHealth = 100;
@@ -141,12 +153,16 @@ export class PlayingScreen implements ScreenState {
   private hudControlsHintPill: HTMLSpanElement | null = null;
   private staminaShellEl: HTMLDivElement | null = null;
   private staminaFillEl: HTMLDivElement | null = null;
-  private potionBuffsColEl: HTMLDivElement | null = null;
+  private potionBuffOrbs: Record<
+    PotionColor,
+    { root: HTMLDivElement; fill: HTMLDivElement }
+  > | null = null;
   private leftHandChipEl: HTMLSpanElement | null = null;
   private rightHandChipEl: HTMLSpanElement | null = null;
   private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
   private unsubscribeInventory: (() => void) | null = null;
   private unsubscribeSettings: (() => void) | null = null;
+  private unsubscribeEventBus: Array<() => void> = [];
   private hudSyncAccumulator = 0;
   private currentContext: ScreenContext | null = null;
 
@@ -175,6 +191,8 @@ export class PlayingScreen implements ScreenState {
       this.inventory.rightHandItem,
     );
     this.combatPhysics = new CombatPhysics();
+    this.eventBus = new GameEventBus();
+    this.droppedItemPool = new DroppedItemPool(64);
 
     this.camera = new Camera2D();
     this.worldRenderer = new WorldRenderer(settings);
@@ -190,7 +208,7 @@ export class PlayingScreen implements ScreenState {
         }
       },
       () => {
-        this.soundEffects.playBuffActivated();
+        this.eventBus.emit('player:chime', {});
       },
     );
   }
@@ -253,6 +271,13 @@ export class PlayingScreen implements ScreenState {
       this.syncHud();
     });
 
+    // Conecta apresentação (faíscas, screen shake e SFX) ao Event Bus leve (Observer!)
+    this.unsubscribeEventBus = [
+      this.sparkSystem.bindToEventBus(this.eventBus),
+      this.screenShake.bindToEventBus(this.eventBus),
+      this.soundEffects.bindToEventBus(this.eventBus),
+    ];
+
     this.input.consumeMouseFrame();
     this.input.consumeShiftToggle();
     this.input.consumeInventoryToggle();
@@ -293,7 +318,27 @@ export class PlayingScreen implements ScreenState {
     context.uiLayer.appendChild(staminaDock);
     this.staminaShellEl = staminaDock.querySelector<HTMLDivElement>('.stamina-vertical-shell');
     this.staminaFillEl = staminaDock.querySelector<HTMLDivElement>('#stamina-fill');
-    this.potionBuffsColEl = staminaDock.querySelector<HTMLDivElement>('#potion-buffs-col');
+    const buffsCol = staminaDock.querySelector<HTMLDivElement>('#potion-buffs-col');
+    if (buffsCol) {
+      // Pré-cria os 4 nós DOM de buff (ZERO innerHTML durante o combate ativo!)
+      const makeOrb = (color: PotionColor): { root: HTMLDivElement; fill: HTMLDivElement } => {
+        const root = document.createElement('div');
+        root.className = 'potion-buff-orb';
+        root.style.display = 'none';
+        const fill = document.createElement('div');
+        fill.className = 'potion-buff-orb-fill';
+        fill.style.background = POTION_HEX[color].fill;
+        root.appendChild(fill);
+        buffsCol.appendChild(root);
+        return { root, fill };
+      };
+      this.potionBuffOrbs = {
+        blue: makeOrb('blue'),
+        orange: makeOrb('orange'),
+        red: makeOrb('red'),
+        green: makeOrb('green'),
+      };
+    }
 
     // HUD Inferior das Duas Mãos (UI do sistema — ocultável ao vivo nas Configurações!)
     const bottomDock = document.createElement('div');
@@ -359,6 +404,8 @@ export class PlayingScreen implements ScreenState {
     this.unsubscribeInventory = null;
     this.unsubscribeSettings?.();
     this.unsubscribeSettings = null;
+    for (const unsub of this.unsubscribeEventBus) unsub();
+    this.unsubscribeEventBus = [];
 
     this.storage.savePlayerData({
       playerPosition: {
@@ -379,7 +426,7 @@ export class PlayingScreen implements ScreenState {
     this.hudControlsHintPill = null;
     this.staminaShellEl = null;
     this.staminaFillEl = null;
-    this.potionBuffsColEl = null;
+    this.potionBuffOrbs = null;
     this.leftHandChipEl = null;
     this.rightHandChipEl = null;
     this.currentContext = null;
@@ -400,14 +447,14 @@ export class PlayingScreen implements ScreenState {
     }
 
     const isPlayingActive = this.overlayMode === 'CLOSED';
-    let intent = isPlayingActive
+    const intent = isPlayingActive
       ? this.input.getMovementIntent()
-      : new Vector2(0, 0);
+      : this.zeroIntentScratch.set(0, 0);
 
     // Leve perturbação de passo se o oponente encostou por trás/por baixo!
     this.playerStumbleTimer = Math.max(0, this.playerStumbleTimer - dt);
     if (this.playerStumbleTimer > 0) {
-      intent = intent.scale(0.45);
+      intent.scaleInPlace(0.45);
     }
 
     // Etapa 6.6: Atualiza timers dos buffs de poção e sincroniza multiplicadores!
@@ -460,11 +507,12 @@ export class PlayingScreen implements ScreenState {
     const viewportH = context.canvas.clientHeight;
     const mouse = this.input.consumeMouseFrame();
 
-    const playerScreen = this.camera.worldToScreen(
+    const playerScreen = this.camera.worldToScreenInto(
       this.player.position.x,
       this.player.position.y,
       viewportW,
       viewportH,
+      this.playerScreenScratch,
     );
 
     if (this.input.consumeDropTrigger() && isPlayingActive) {
@@ -505,13 +553,13 @@ export class PlayingScreen implements ScreenState {
         this.inventory.setHandPotionFill(fillUpdate.side, fillUpdate.fill);
       }
       if (handStep.isDrinkingAny && this.drinkGlugCooldown <= 0) {
-        this.soundEffects.playDrinkGlug();
+        this.eventBus.emit('player:drinkGlug', undefined);
         this.drinkGlugCooldown = 0.3;
       }
       for (const drunk of handStep.consumedPotions) {
         this.inventory.setHandPotionFill(drunk.side, 0);
         this.potionEffects.applyPotion(drunk.color);
-        this.soundEffects.playBuffActivated();
+        this.eventBus.emit('player:chime', { color: drunk.color });
 
         // Poção Verde também concede surto imediato de vitalidade e fôlego pleno!
         if (drunk.color === 'green') {
@@ -528,10 +576,9 @@ export class PlayingScreen implements ScreenState {
         this.punchLungeVy += handStep.punchBodyLungeY;
       }
       if (handStep.triggeredComboPunch) {
-        this.soundEffects.playPunchSnap(true);
-        this.screenShake.addTrauma(0.18);
+        this.eventBus.emit('player:punchSnap', { isCombo: true });
       } else if (handStep.triggeredPunch) {
-        this.soundEffects.playPunchSnap(false);
+        this.eventBus.emit('player:punchSnap', { isCombo: false });
       }
 
       // Etapa 6.1 refinada: feedback progressivo de screen shake ao longo dos 5s de fadiga!
@@ -681,34 +728,19 @@ export class PlayingScreen implements ScreenState {
     }
     this.opponent.applyCombatantSync(opponentCombatant);
 
-    // Dispara faíscas de fogo, screen shake e SFX conforme Configurações ao vivo!
-    for (const ev of combatEvents) {
-      this.sparkSystem.emitForEvent(ev);
-      this.soundEffects.playForEvent(ev);
-
-      if (ev.kind === 'SWORD_CLASH') {
-        this.screenShake.addTrauma(0.42 + ev.intensity * 0.48);
-      } else if (ev.kind === 'SHIELD_BLOCK') {
-        this.screenShake.addTrauma(0.24 + ev.intensity * 0.25);
-      } else if (ev.kind === 'BODY_HIT') {
-        this.screenShake.addTrauma(0.32 + ev.intensity * 0.28);
-      } else if (ev.kind === 'PUNCH_HIT') {
-        this.screenShake.addTrauma(
-          ev.intensity >= 0.92 ? 0.52 : 0.28 + ev.intensity * 0.22,
-        );
-      }
+    // Emite os eventos puros de combate no Event Bus (SparkSystem, ScreenShake e SoundEffects escutam!)
+    for (let i = 0; i < combatEvents.length; i++) {
+      this.eventBus.emit('combat:event', combatEvents[i]);
     }
 
-    // 6. Atualiza flora cortável, lago (encher garrafas), drops, esticada vazia, câmera, vento e grama
+    // 6. Atualiza flora cortável, lago (encher garrafas), pool de drops, esticada vazia, câmera, vento e grama
     this.world.updateFlora(dt);
     if (isPlayingActive) {
       this.updateSwordFloraCutting();
     }
     this.updateLakeWaterFilling(dt, isPlayingActive);
 
-    for (const drop of this.droppedItems) {
-      drop.update(dt, this.world);
-    }
+    this.droppedItemPool.updateAll(dt, this.world);
 
     this.updateEmptyHandDropReach(dt, isPlayingActive);
 
@@ -769,20 +801,25 @@ export class PlayingScreen implements ScreenState {
     // Camada 1: chão verde suave + grama e flores ATRÁS dos duelistas
     this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitY);
 
-    // Camada 1.5: itens dropados fisicamente no chão
+    // Camada 1.5: itens dropados fisicamente no chão (Object Pool)
     const nearest = this.overlayMode === 'CLOSED' ? this.findNearestDroppedItem() : null;
     this.worldRenderer.renderDroppedItems(
       ctx,
       width,
       height,
       this.camera,
-      this.droppedItems,
+      this.droppedItemPool.activeItems,
       nearest,
     );
 
     // Camada 2: Jogador e Oponente ordenados por profundidade Y (2.5D natural!)
     const activeMods = this.potionEffects.getModifiers();
     const effectivePlayerMaxHp = this.playerMaxHealth + activeMods.maxHealthBonus;
+    this.activeBuffColorsScratch.length = 0;
+    for (let i = 0; i < activeMods.activeBuffs.length; i++) {
+      this.activeBuffColorsScratch.push(activeMods.activeBuffs[i].color);
+    }
+
     const drawPlayer = (): void => {
       this.stickmanRenderer.render(
         ctx,
@@ -795,7 +832,7 @@ export class PlayingScreen implements ScreenState {
           baseRgb: [17, 17, 19],
           damageFlash: this.playerDamageFlash,
           healthRatio: this.playerHealth / effectivePlayerMaxHp,
-          activeBuffColors: activeMods.activeBuffs.map((b) => b.color),
+          activeBuffColors: this.activeBuffColorsScratch,
         },
       );
     };
@@ -855,16 +892,14 @@ export class PlayingScreen implements ScreenState {
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
 
-    this.droppedItems.push(
-      new DroppedItem(
-        dropped,
-        this.player.position.x + dx * 18,
-        this.player.position.y + dy * 14,
-        dx * 1.15,
-        dy * 1.15,
-      ),
+    this.droppedItemPool.acquire(
+      dropped,
+      this.player.position.x + dx * 18,
+      this.player.position.y + dy * 14,
+      dx * 1.15,
+      dy * 1.15,
     );
-    this.screenShake.addTrauma(0.28);
+    this.eventBus.emit('player:exhaustionDrop', { side });
   }
 
   private handleDropFromActiveHands(leftDown: boolean, rightDown: boolean): void {
@@ -878,14 +913,12 @@ export class PlayingScreen implements ScreenState {
         const dx = Math.cos(angle) * 0.7 + forwardX * 0.3;
         const dy = Math.sin(angle) * 0.7 + forwardY * 0.3;
         const len = Math.hypot(dx, dy) || 1;
-        this.droppedItems.push(
-          new DroppedItem(
-            dropped,
-            this.player.position.x + (dx / len) * 14,
-            this.player.position.y + (dy / len) * 10,
-            dx / len,
-            dy / len,
-          ),
+        this.droppedItemPool.acquire(
+          dropped,
+          this.player.position.x + (dx / len) * 14,
+          this.player.position.y + (dy / len) * 10,
+          dx / len,
+          dy / len,
         );
       }
     }
@@ -897,14 +930,12 @@ export class PlayingScreen implements ScreenState {
         const dx = Math.cos(angle) * 0.7 + forwardX * 0.3;
         const dy = Math.sin(angle) * 0.7 + forwardY * 0.3;
         const len = Math.hypot(dx, dy) || 1;
-        this.droppedItems.push(
-          new DroppedItem(
-            dropped,
-            this.player.position.x + (dx / len) * 14,
-            this.player.position.y + (dy / len) * 10,
-            dx / len,
-            dy / len,
-          ),
+        this.droppedItemPool.acquire(
+          dropped,
+          this.player.position.x + (dx / len) * 14,
+          this.player.position.y + (dy / len) * 10,
+          dx / len,
+          dy / len,
         );
       }
     }
@@ -913,8 +944,10 @@ export class PlayingScreen implements ScreenState {
   private findNearestDroppedItem(maxRadius = PICKUP_RADIUS): DroppedItem | null {
     let best: DroppedItem | null = null;
     let bestDist = maxRadius;
+    const active = this.droppedItemPool.activeItems;
 
-    for (const drop of this.droppedItems) {
+    for (let i = 0; i < active.length; i++) {
+      const drop = active[i];
       const d = this.player.position.distanceTo(drop.position);
       if (d <= bestDist) {
         bestDist = d;
@@ -992,8 +1025,7 @@ export class PlayingScreen implements ScreenState {
       ap.elapsed += dt;
 
       if (ap.phase === 'EXTENDING') {
-        const dropIdx = this.droppedItems.indexOf(ap.drop);
-        if (dropIdx === -1 || activeHand.equippedItem !== 'EMPTY') {
+        if (!this.droppedItemPool.contains(ap.drop) || activeHand.equippedItem !== 'EMPTY') {
           this.activePickup = null;
           activeHand.stepAutoReach(dt, 0, 0, 0, 16);
           return;
@@ -1005,9 +1037,10 @@ export class PlayingScreen implements ScreenState {
         activeHand.stepAutoReach(dt, 1.0, local.x, local.y, 34);
 
         if (ap.elapsed >= PICKUP_GRAB_DURATION) {
-          this.droppedItems.splice(dropIdx, 1);
-          this.inventory.pickupItemIntoHand(ap.drop.item, ap.side);
-          this.soundEffects.playPickup();
+          const item = ap.drop.item;
+          this.droppedItemPool.release(ap.drop);
+          this.inventory.pickupItemIntoHand(item, ap.side);
+          this.eventBus.emit('player:pickup', { side: ap.side });
           ap.phase = 'RETRACTING';
           ap.elapsed = 0;
         }
@@ -1077,11 +1110,9 @@ export class PlayingScreen implements ScreenState {
     }
 
     // Ambas as mãos ocupadas: guarda direto na bolsa sem esticar nenhum braço!
-    const idx = this.droppedItems.indexOf(nearest);
-    if (idx !== -1) {
-      this.droppedItems.splice(idx, 1);
+    if (this.droppedItemPool.release(nearest)) {
       this.inventory.pickupItem(nearest.item);
-      this.soundEffects.playPickup();
+      this.eventBus.emit('player:pickup', {});
     }
   }
 
@@ -1134,17 +1165,18 @@ export class PlayingScreen implements ScreenState {
           const dirX = spd > 20 ? hand.vx / spd : Math.cos(hand.itemAngle);
           const dirY = spd > 20 ? hand.vy / spd : Math.sin(hand.itemAngle);
 
-          this.droppedItems.push(
-            new DroppedItem(
-              createCutFlowerItem(flower.color),
-              flower.x,
-              flower.y - 4,
-              dirX * 0.65,
-              dirY * 0.65,
-            ),
+          this.droppedItemPool.acquire(
+            createCutFlowerItem(flower.color),
+            flower.x,
+            flower.y - 4,
+            dirX * 0.65,
+            dirY * 0.65,
           );
-          this.soundEffects.playPlantCut();
-          this.sparkSystem.emitPlantCut(flower.x, flower.y - 10, flower.color);
+          this.eventBus.emit('world:plantCut', {
+            worldX: flower.x,
+            worldY: flower.y - 10,
+            color: flower.color,
+          });
         }
       });
     }
@@ -1176,7 +1208,7 @@ export class PlayingScreen implements ScreenState {
         hand.waterFillProgress = Math.min(1, hand.waterFillProgress + dt / 1.1);
 
         if (this.waterFillSfxCooldown <= 0) {
-          this.soundEffects.playWaterFill();
+          this.eventBus.emit('player:waterFill', undefined);
           this.waterFillSfxCooldown = 0.28;
         }
 
@@ -1184,7 +1216,7 @@ export class PlayingScreen implements ScreenState {
           hand.waterFillProgress = 0;
           hand.isFillingWater = false;
           if (this.inventory.fillHandBottleWithWater(hand.side)) {
-            this.soundEffects.playBuffActivated();
+            this.eventBus.emit('player:chime', {});
           }
         }
       } else {
@@ -1232,20 +1264,25 @@ export class PlayingScreen implements ScreenState {
       this.staminaShellEl.classList.toggle('overload', isOverloading);
     }
 
-    if (this.potionBuffsColEl) {
+    if (this.potionBuffOrbs) {
       const buffs = this.potionEffects.getModifiers().activeBuffs;
-      if (buffs.length === 0) {
-        if (this.potionBuffsColEl.childElementCount > 0) {
-          this.potionBuffsColEl.innerHTML = '';
+      const colors: PotionColor[] = ['blue', 'orange', 'red', 'green'];
+      for (let i = 0; i < colors.length; i++) {
+        const c = colors[i];
+        const orb = this.potionBuffOrbs[c];
+        let foundPct = 0;
+        for (let j = 0; j < buffs.length; j++) {
+          if (buffs[j].color === c) {
+            foundPct = Math.round((buffs[j].remaining / buffs[j].duration) * 100);
+            break;
+          }
         }
-      } else {
-        this.potionBuffsColEl.innerHTML = buffs
-          .map((b) => {
-            const pct = Math.round((b.remaining / b.duration) * 100);
-            const hex = POTION_HEX[b.color].fill;
-            return `<div class="potion-buff-orb" title="${b.color}"><div class="potion-buff-orb-fill" style="height:${pct}%;background:${hex}"></div></div>`;
-          })
-          .join('');
+        if (foundPct > 0) {
+          orb.root.style.display = '';
+          orb.fill.style.height = `${foundPct}%`;
+        } else {
+          orb.root.style.display = 'none';
+        }
       }
     }
 
