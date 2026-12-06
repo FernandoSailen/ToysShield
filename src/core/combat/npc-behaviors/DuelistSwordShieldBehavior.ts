@@ -2,9 +2,13 @@
  * ============================================================================
  * ARQUIVO: src/core/combat/npc-behaviors/DuelistSwordShieldBehavior.ts
  * CAMADA: core/combat/npc-behaviors (Simulação Pura — Strategy Duelista)
- * RESPONSABILIDADE: Estratégia tática justa e legível para NPCs duelistas com
- *                   Escudo + Espada (aproximação, guarda ativa, estocada alta,
- *                   corte em arco e ataque baixo agachado).
+ * RESPONSABILIDADE: Implementar a Ética de Duelo (esgrima de distância compacta):
+ *                   - Mantém distância neutra de guarda (~86..104 px) orbitando
+ *                     lateralmente (sem fugir para longe e sem colar no peito!);
+ *                   - Avança com passo firme (lunge-in) ao atacar, abrindo a
+ *                     brecha obrigatória do escudo para contra-ataque;
+ *                   - Dá 1 passo curto de recomposição pós-golpe reerguendo o
+ *                     escudo para retomar a distância de duelo.
  * ============================================================================
  */
 
@@ -23,7 +27,8 @@ type DuelistPhase =
   | 'STRIKE_THRUST'
   | 'WINDUP_LOW'
   | 'STRIKE_LOW'
-  | 'STRIKE_SWING';
+  | 'STRIKE_SWING'
+  | 'POST_STRIKE_RESET';
 
 export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
   public readonly id = 'duelist-sword-shield';
@@ -36,10 +41,11 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
   private phaseTimer = 0;
   private attackCounter = 0;
   private swingDir: 1 | -1 = 1;
+  private strafeDir: 1 | -1 = 1;
 
   public onRoundReset(): void {
     this.phase = 'GUARD';
-    this.phaseTimer = 0.9;
+    this.phaseTimer = 0.85;
   }
 
   public decide(ctx: NpcPerceptionContext, out: NpcActionIntent): void {
@@ -52,7 +58,7 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
     out.sprintMode = false;
     out.thrustVisual = 0;
 
-    if (ctx.dist > 360) {
+    if (ctx.dist > 390) {
       const hx = ctx.homePos.x - ctx.selfPos.x;
       const hy = ctx.homePos.y - ctx.selfPos.y;
       if (Math.hypot(hx, hy) > 20) {
@@ -62,125 +68,171 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
       return;
     }
 
+    // Vetor lateral (strafe) perpendicular à linha do oponente
+    const perpX = -ctx.dirY * this.strafeDir;
+    const perpY = ctx.dirX * this.strafeDir;
+
     if (this.phase === 'WAIT' || this.phase === 'APPROACH') {
-      if (ctx.dist > 64) {
+      if (ctx.dist > 94) {
         this.phase = 'APPROACH';
         out.moveIntent.set(ctx.dirX, ctx.dirY);
-        out.shieldActive = ctx.dist < 140;
+        out.shieldActive = ctx.dist < 165;
       } else {
         this.phase = 'GUARD';
-        this.phaseTimer = 0.85 + Math.random() * 0.65;
+        this.phaseTimer = 0.72 + Math.random() * 0.55;
+        this.strafeDir = Math.random() > 0.5 ? 1 : -1;
       }
     } else if (this.phase === 'GUARD') {
       out.shieldActive = true;
       out.swordActive = true;
-      out.thrustVisual = 0.35;
+      out.thrustVisual = 0.3;
 
-      if (ctx.dist > 78) {
+      // Ética de Duelo: mantém faixa neutra de esgrima (~82..106 px) sem fugir pelo mapa!
+      if (ctx.dist > 108) {
         this.phase = 'APPROACH';
-      } else if (ctx.dist < 42) {
-        out.moveIntent.set(-ctx.dirX, -ctx.dirY);
-      } else if (this.phaseTimer <= 0 && !ctx.stamina.exhausted) {
+      } else if (ctx.dist < 66) {
+        // Muito colado: combina passinho lateral + leve recuo (nunca foge em linha reta infinita!)
+        out.moveIntent.set(-ctx.dirX * 0.55 + perpX * 0.83, -ctx.dirY * 0.55 + perpY * 0.83);
+      } else {
+        // Órbita tática sutil mantendo tensão de duelo
+        out.moveIntent.set(perpX * 0.35, perpY * 0.35);
+      }
+
+      if (this.phaseTimer <= 0 && !ctx.stamina.exhausted) {
         this.attackCounter++;
         const pattern = this.attackCounter % 3;
         if (pattern === 1) {
           this.phase = 'WINDUP_THRUST';
-          this.phaseTimer = 0.38;
+          this.phaseTimer = 0.34;
         } else if (pattern === 2) {
           this.phase = 'STRIKE_SWING';
           this.swingDir = this.swingDir === 1 ? -1 : 1;
-          this.phaseTimer = 0.46;
+          this.phaseTimer = 0.44;
         } else {
           this.phase = 'WINDUP_LOW';
-          this.phaseTimer = 0.48;
+          this.phaseTimer = 0.42;
         }
       }
     } else if (this.phase === 'WINDUP_THRUST') {
+      // Telegrafia clara: arma a espada e começa a fechar a distância!
       out.shieldActive = true;
       out.swordActive = true;
-      out.thrustVisual = 0.15;
+      out.thrustVisual = 0.2;
+      if (ctx.dist > 64) {
+        out.moveIntent.set(ctx.dirX * 0.85, ctx.dirY * 0.85);
+      }
       if (this.phaseTimer <= 0) {
         this.phase = 'STRIKE_THRUST';
-        this.phaseTimer = 0.32;
+        this.phaseTimer = 0.3;
       }
     } else if (this.phase === 'STRIKE_THRUST') {
+      // Avanço firme (lunge-in) + brecha obrigatória do escudo ao atacar!
+      out.shieldActive = false;
       out.swordActive = true;
       out.thrustVisual = 1.0;
+      if (ctx.dist > 46) {
+        out.moveIntent.set(ctx.dirX, ctx.dirY);
+      }
       if (this.phaseTimer <= 0) {
-        this.phase = 'GUARD';
-        this.phaseTimer = 1.0 + Math.random() * 0.7;
+        this.phase = 'POST_STRIKE_RESET';
+        this.phaseTimer = 0.34;
       }
     } else if (this.phase === 'WINDUP_LOW') {
       out.shieldActive = true;
       out.swordActive = true;
       out.crouching = true;
-      out.thrustVisual = 0.2;
+      out.thrustVisual = 0.25;
+      if (ctx.dist > 60) {
+        out.moveIntent.set(ctx.dirX * 0.8, ctx.dirY * 0.8);
+      }
       if (this.phaseTimer <= 0) {
         this.phase = 'STRIKE_LOW';
-        this.phaseTimer = 0.36;
+        this.phaseTimer = 0.34;
       }
     } else if (this.phase === 'STRIKE_LOW') {
+      // Estocada baixa avançando + brecha obrigatória do escudo!
+      out.shieldActive = false;
       out.swordActive = true;
       out.crouching = true;
       out.thrustVisual = 0.95;
+      if (ctx.dist > 44) {
+        out.moveIntent.set(ctx.dirX, ctx.dirY);
+      }
       if (this.phaseTimer <= 0) {
-        this.phase = 'GUARD';
-        this.phaseTimer = 1.05 + Math.random() * 0.65;
+        this.phase = 'POST_STRIKE_RESET';
+        this.phaseTimer = 0.36;
       }
     } else if (this.phase === 'STRIKE_SWING') {
-      out.shieldActive = true;
+      // Corte em arco abrindo o escudo durante a passagem da lâmina!
+      out.shieldActive = false;
       out.swordActive = true;
       out.thrustVisual = 0.85;
+      if (ctx.dist > 52) {
+        out.moveIntent.set(ctx.dirX * 0.9, ctx.dirY * 0.9);
+      }
+      if (this.phaseTimer <= 0) {
+        this.phase = 'POST_STRIKE_RESET';
+        this.phaseTimer = 0.38;
+      }
+    } else if (this.phase === 'POST_STRIKE_RESET') {
+      // 1 passinho curto de recomposição pós-ataque reerguendo o escudo até ~90px
+      out.shieldActive = true;
+      out.swordActive = true;
+      out.thrustVisual = 0.15;
+      if (ctx.dist < 86) {
+        out.moveIntent.set(-ctx.dirX * 0.72 + perpX * 0.45, -ctx.dirY * 0.72 + perpY * 0.45);
+      }
       if (this.phaseTimer <= 0) {
         this.phase = 'GUARD';
-        this.phaseTimer = 1.1 + Math.random() * 0.7;
+        this.phaseTimer = 0.75 + Math.random() * 0.55;
+        this.strafeDir = this.strafeDir === 1 ? -1 : 1;
       }
     }
 
     // Posicionamento físico das duas mãos conforme a fase atual
     if (out.shieldActive) {
-      const shieldAng = ctx.screenAngle - 0.25;
+      const shieldAng = ctx.screenAngle - 0.22;
       ctx.leftHand.setTargetClamped(
-        Math.cos(shieldAng) * 44,
-        Math.sin(shieldAng) * 44,
+        Math.cos(shieldAng) * 46,
+        Math.sin(shieldAng) * 46,
       );
     }
 
     if (out.swordActive) {
       if (this.phase === 'WINDUP_THRUST') {
-        const backAng = ctx.screenAngle + 0.32;
+        const backAng = ctx.screenAngle + 0.38;
         ctx.rightHand.setTargetClamped(
           Math.cos(backAng) * 24,
-          Math.sin(backAng) * 24 - 10,
+          Math.sin(backAng) * 24 - 14,
         );
       } else if (this.phase === 'STRIKE_THRUST') {
         ctx.rightHand.setTargetClamped(
-          Math.cos(ctx.screenAngle) * 70,
-          Math.sin(ctx.screenAngle) * 70,
+          Math.cos(ctx.screenAngle) * 71,
+          Math.sin(ctx.screenAngle) * 71,
         );
       } else if (this.phase === 'WINDUP_LOW') {
-        const backAng = ctx.screenAngle + 0.3;
+        const backAng = ctx.screenAngle + 0.32;
         ctx.rightHand.setTargetClamped(
           Math.cos(backAng) * 26,
           Math.sin(backAng) * 26 + 18,
         );
       } else if (this.phase === 'STRIKE_LOW') {
         ctx.rightHand.setTargetClamped(
-          Math.cos(ctx.screenAngle) * 68,
-          Math.sin(ctx.screenAngle) * 68 + 16,
+          Math.cos(ctx.screenAngle) * 70,
+          Math.sin(ctx.screenAngle) * 70 + 16,
         );
       } else if (this.phase === 'STRIKE_SWING') {
-        const progress = clamp(1 - this.phaseTimer / 0.46, 0, 1);
-        const sweepAngle = ctx.screenAngle + this.swingDir * (-1.05 + 2.1 * progress);
+        const progress = clamp(1 - this.phaseTimer / 0.44, 0, 1);
+        const sweepAngle = ctx.screenAngle + this.swingDir * (-1.1 + 2.2 * progress);
         ctx.rightHand.setTargetClamped(
-          Math.cos(sweepAngle) * 66,
-          Math.sin(sweepAngle) * 66,
+          Math.cos(sweepAngle) * 68,
+          Math.sin(sweepAngle) * 68,
         );
       } else {
-        const readyAng = ctx.screenAngle + 0.38;
+        const readyAng = ctx.screenAngle + 0.42;
         ctx.rightHand.setTargetClamped(
           Math.cos(readyAng) * 42,
-          Math.sin(readyAng) * 42 - 8,
+          Math.sin(readyAng) * 42 - 12,
         );
       }
     }

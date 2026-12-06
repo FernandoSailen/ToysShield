@@ -51,10 +51,14 @@ export interface StickmanVisualStyle {
   damageFlash: number;
   /** Razão de vida (0..1) para exibir barra minimalista acima quando ferido */
   healthRatio?: number;
+  /** Razão de vida atrasada (0..1) para desenhar a trilha amarela de dano recente */
+  delayedHealthRatio?: number;
   /** Exibir faixa/bandana carmesim discreta para identificar o oponente no duelo */
   isOpponent?: boolean;
   /** Cores das poções atualmente ativas no personagem (auras diegéticas sutis — Etapa 6.6) */
   activeBuffColors?: PotionColor[];
+  /** True durante o espasmo tóxico da sobrecarga (muda cor da barra de vida para roxo-veneno!) */
+  toxicSpasmActive?: boolean;
 }
 
 const DEFAULT_STYLE: StickmanVisualStyle = {
@@ -271,21 +275,47 @@ export class StickmanRenderer {
       }
     }
 
-    // Barra minimalista de integridade (aparece discretamente quando ferido em duelo)
-    if (style.healthRatio !== undefined && style.healthRatio < 0.995) {
+    // Barra minimalista de integridade com trilha amarela de dano recente
+    const delayedRatio = style.delayedHealthRatio ?? style.healthRatio ?? 1;
+    const showHealthBar =
+      style.healthRatio !== undefined &&
+      (style.healthRatio < 0.995 ||
+        delayedRatio > style.healthRatio + 0.01 ||
+        Boolean(style.toxicSpasmActive));
+
+    if (showHealthBar && style.healthRatio !== undefined) {
       const barW = 74;
       const barH = 9;
       const bx = -barW * 0.5;
       const by = headTopY - 26;
 
-      ctx.fillStyle = 'rgba(29, 26, 22, 0.65)';
+      ctx.fillStyle = 'rgba(29, 26, 22, 0.68)';
       ctx.beginPath();
       ctx.roundRect(bx - 2, by - 2, barW + 4, barH + 4, 5);
       ctx.fill();
 
-      ctx.fillStyle = style.isOpponent ? '#cf4238' : '#3a9c52';
+      // Trilha amarela/dourada que recua suavemente mostrando o dano recém-recebido
+      const clampedDelayed = Math.min(1, Math.max(0, delayedRatio));
+      if (clampedDelayed > style.healthRatio + 0.005) {
+        ctx.fillStyle = '#f0c441';
+        ctx.beginPath();
+        ctx.roundRect(bx, by, barW * clampedDelayed, barH, 3.5);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = style.isOpponent
+        ? '#cf4238'
+        : style.toxicSpasmActive
+          ? '#a836d6'
+          : '#3a9c52';
       ctx.beginPath();
-      ctx.roundRect(bx, by, barW * Math.max(0, style.healthRatio), barH, 3.5);
+      ctx.roundRect(
+        bx,
+        by,
+        barW * Math.min(1, Math.max(0, style.healthRatio)),
+        barH,
+        3.5,
+      );
       ctx.fill();
     }
 
@@ -628,6 +658,10 @@ export class StickmanRenderer {
     const poseHands: DualHandPoseOverride = {
       ...handsOverride,
       crouchAmount: player.crouchAmount,
+      hitRecoil: player.hitRecoil,
+      hitRecoilDirX: player.hitRecoilDirX,
+      hitRecoilDirY: player.hitRecoilDirY,
+      blockRecoil: player.blockRecoil,
     };
 
     switch (player.locomotionState) {

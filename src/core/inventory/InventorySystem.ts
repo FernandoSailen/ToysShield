@@ -124,7 +124,8 @@ export class InventorySystem {
     const formula: PotionFormula = {};
 
     const addDose = (color: PotionColor, amount: number): void => {
-      formula[color] = Math.min(3, (formula[color] ?? 0) + amount);
+      // Sem teto rígido: o jogador pode fundir quantas doses quiser (acima de 3 gera sobrecarga de vida!)
+      formula[color] = (formula[color] ?? 0) + amount;
     };
 
     for (let i = 0; i < this.quickSlots.length; i++) {

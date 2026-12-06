@@ -128,6 +128,19 @@ export class Player {
   public isCrouching = false;
 
   /**
+   * Refinamento de Combate — Reação Física Real ao Tomar Golpe ou Bloquear:
+   * - knockbackVx / Vy: impulso de recuo físico que NÃO é apagado em IDLE/GUARD_STANCE!
+   * - hitRecoil (0..1): chicoteio do tronco para trás ao sofrer dano no corpo;
+   * - blockRecoil (0..1): absorção nos joelhos e tronco ao aparar golpe no escudo.
+   */
+  public knockbackVx = 0;
+  public knockbackVy = 0;
+  public hitRecoil = 0;
+  public hitRecoilDirX = 0;
+  public hitRecoilDirY = 0;
+  public blockRecoil = 0;
+
+  /**
    * Mistura contínua entre caminhada (0) e sprint (1) para transição fluida ao
    * apertar Shift em movimento sem corte seco!
    */
@@ -192,6 +205,28 @@ export class Player {
   }
 
   /**
+   * Aplica recuo físico real (knockback) + reação corporal ao tomar golpe ou bloquear!
+   */
+  public applyCombatRecoil(
+    knockVx: number,
+    knockVy: number,
+    kind: 'HIT' | 'BLOCK',
+    intensity = 1,
+  ): void {
+    this.knockbackVx += knockVx;
+    this.knockbackVy += knockVy;
+    const len = Math.hypot(knockVx, knockVy) || 1;
+    this.hitRecoilDirX = knockVx / len;
+    this.hitRecoilDirY = knockVy / len;
+
+    if (kind === 'HIT') {
+      this.hitRecoil = Math.max(this.hitRecoil, clamp(0.65 + intensity * 0.35, 0.65, 1.0));
+    } else {
+      this.blockRecoil = Math.max(this.blockRecoil, clamp(0.45 + intensity * 0.4, 0.45, 0.9));
+    }
+  }
+
+  /**
    * Atualiza locomoção 360° (Andar / Correr / Curvas / Frenagem 3D / Parada)
    * e a Base de Guarda Parado quando o mouse está ativo.
    */
@@ -203,6 +238,21 @@ export class Player {
     crouchInput = false,
     moveSpeedMultiplier = 1.0,
   ): void {
+    // 0. Integra recuo físico real de combate (knockback) + decaimento da reação corporal!
+    this.hitRecoil = Math.max(0, this.hitRecoil - dt * 3.1);
+    this.blockRecoil = Math.max(0, this.blockRecoil - dt * 5.2);
+    if (Math.hypot(this.knockbackVx, this.knockbackVy) > 2) {
+      this.position.x += this.knockbackVx * dt;
+      this.position.y += this.knockbackVy * dt;
+      world.clampPosition(this.position);
+      const kbDecay = Math.exp(-9.5 * dt);
+      this.knockbackVx *= kbDecay;
+      this.knockbackVy *= kbDecay;
+    } else {
+      this.knockbackVx = 0;
+      this.knockbackVy = 0;
+    }
+
     // Etapa 6.4: Atualiza suavemente a postura de Agachar (reflexo ágil para bloquear golpes baixos!)
     const targetCrouch = crouchInput ? 1 : 0;
     const crouchRate = crouchInput ? 15 : 12;

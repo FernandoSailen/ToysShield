@@ -67,8 +67,10 @@ export interface CombatantActor {
   incomingDamageMultiplier?: number;
   /** True quando a trajetória da espada NÃO pode ser interrompida em choques (Poção Vermelha) */
   unstoppableTrajectory?: boolean;
-  /** Callback de reação visual/física ao tomar golpe */
+  /** Callback de reação visual/física ao tomar golpe no corpo */
   onDamaged?: (damage: number, knockX: number, knockY: number) => void;
+  /** Callback de reação corporal ao bloquear golpe no escudo (recuo + absorção nos joelhos!) */
+  onBlocked?: (knockX: number, knockY: number, intensity: number) => void;
   /** Callback quando um choque forte sem fôlego faz o personagem soltar a arma/escudo */
   onExhaustedDisarm?: (side: HandSide) => void;
 }
@@ -183,20 +185,6 @@ function closestPointsBetweenSegments(
   return { dist: Math.sqrt(bestD2), cx: bestCx, cy: bestCy };
 }
 
-function pointToSegmentDist(
-  px: number,
-  py: number,
-  seg: WorldSegment,
-): { dist: number; cx: number; cy: number } {
-  const abx = seg.bx - seg.ax;
-  const aby = seg.by - seg.ay;
-  const len2 = abx * abx + aby * aby;
-  const t = len2 > 1e-6 ? clamp(((px - seg.ax) * abx + (py - seg.ay) * aby) / len2, 0, 1) : 0;
-  const cx = seg.ax + abx * t;
-  const cy = seg.ay + aby * t;
-  return { dist: Math.hypot(px - cx, py - cy), cx, cy };
-}
-
 /**
  * Calcula a posição mundial aproximada da mão de um combatente.
  */
@@ -278,12 +266,15 @@ function isHandAttacking(hand: Hand): boolean {
     return false;
   }
   if (hand.equippedItem === 'SWORD') {
+    if (!hand.isActive) return false;
+    const extendedReach = Math.hypot(hand.currentX, hand.currentY);
     return (
-      hand.isActive &&
-      (hand.motionMode === 'THRUST' ||
-        hand.motionMode === 'SWING' ||
-        hand.motionMode === 'FRENETIC' ||
-        hand.smoothedSpeed > 155)
+      hand.motionMode === 'THRUST' ||
+      hand.motionMode === 'SWING' ||
+      hand.motionMode === 'FRENETIC' ||
+      hand.smoothedSpeed > 130 ||
+      // Lâmina estendida à frente em estocada ativa (evita atravessar o corpo sem dar dano!)
+      (extendedReach > 46 && hand.smoothedSpeed > 42)
     );
   }
   if (hand.equippedItem === 'EMPTY') {
@@ -557,8 +548,7 @@ export class CombatPhysics {
             if (attackOverpowersShield) {
               // Golpe muito mais forte que o escudo (ou Poção Vermelha) projeta o escudo no sentido do golpe!
               defHand.applyDeflection(atkDir.x, atkDir.y, 380 + 190 * intensity, 0.25, 16);
-              defender.velocity.x += atkDir.x * (85 * intensity);
-              defender.velocity.y += atkDir.y * (85 * intensity);
+              defender.onBlocked?.(atkDir.x * (125 * intensity), atkDir.y * (125 * intensity), 1.0);
               if (!atkUnstoppable) {
                 atkHand.applyDeflection(shieldPushX, shieldPushY, 115, 0.08, 0);
               }
@@ -571,12 +561,12 @@ export class CombatPhysics {
                 0.25,
                 18,
               );
-              attacker.velocity.x += awayX * 55 * intensity;
-              attacker.velocity.y += awayY * 55 * intensity;
+              attacker.onBlocked?.(awayX * 70 * intensity, awayY * 70 * intensity, intensity * 0.55);
               if (isComboPunch) {
-                defender.velocity.x -= awayX * 68;
-                defender.velocity.y -= awayY * 68;
+                defender.onBlocked?.(-awayX * 95, -awayY * 95, 0.8);
                 defHand.applyDeflection(atkDir.x, atkDir.y, 90, 0.08, 0);
+              } else if (!isPunch) {
+                defender.onBlocked?.(-awayX * 75 * intensity, -awayY * 75 * intensity, intensity * 0.7);
               }
             }
 
@@ -632,15 +622,19 @@ export class CombatPhysics {
 
       if (blockedByShield) continue;
 
-      // 2B. Se não foi bloqueado pelo escudo, testa acerto direto no CORPO (e pernas se golpe baixo!)
+      // 2B. Se não foi bloqueado pelo escudo, testa acerto contra a CÁPSULA VERTICAL
+      //     completa do corpo do defensor (pés/pernas até ombros/peito — zero atravessagem sem dano!)
       if (defender.hitCooldown > 0) continue;
 
-      const bodyCenterX = defender.position.x;
-      const bodyCenterY =
-        defender.position.y - (34 - defender.crouchAmount * 11) + atkLowLevel * 14;
-      const { dist, cx, cy } = pointToSegmentDist(bodyCenterX, bodyCenterY, attackSeg);
+      const bodySeg: WorldSegment = {
+        ax: defender.position.x,
+        ay: defender.position.y - 6,
+        bx: defender.position.x,
+        by: defender.position.y - (52 - defender.crouchAmount * 16),
+      };
+      const { dist, cx, cy } = closestPointsBetweenSegments(bodySeg, attackSeg);
 
-      if (dist <= (isComboPunch ? 19.5 : 17.5)) {
+      if (dist <= (isComboPunch ? 16.5 : 13.5)) {
         const isThrust = atkHand.motionMode === 'THRUST';
         const isFrenetic = atkHand.motionMode === 'FRENETIC';
         const intensity = isComboPunch

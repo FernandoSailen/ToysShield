@@ -110,6 +110,13 @@ export interface DualHandPoseOverride {
   rightHand: Hand;
   /** Etapa 6.4: 0 = em pé, 1 = agachado pleno (recalcula joelhos 3D e abaixa torso/ombros!) */
   crouchAmount?: number;
+  /** Refinamento de Combate: reação corporal viva ao levar golpe (0..1) */
+  hitRecoil?: number;
+  /** Direção do empurrão sofrido no plano XZ/XY para chicotear o tronco no sentido do golpe */
+  hitRecoilDirX?: number;
+  hitRecoilDirY?: number;
+  /** Refinamento de Combate: absorção corporal ao bloquear no escudo (0..1) */
+  blockRecoil?: number;
 }
 
 export type StickmanDrawItem =
@@ -508,6 +515,63 @@ function applyCrouchToSkeleton3D(sk: Skeleton3D, crouchAmt: number): void {
   }
 }
 
+/**
+ * Refinamento de Combate — Aplica reação corporal viva de impacto (hitRecoil) e
+ * absorção de bloqueio (blockRecoil) sobre o Skeleton3D SEM substituir nenhuma
+ * animação validada: o tronco chicoteia no sentido do golpe e os joelhos absorvem!
+ */
+function applyCombatRecoilToSkeleton3D(
+  sk: Skeleton3D,
+  hitRecoil: number,
+  dirX: number,
+  dirY: number,
+  blockRecoil: number,
+): void {
+  const h = clamp(hitRecoil, 0, 1);
+  const b = clamp(blockRecoil, 0, 1);
+  if (h <= 0.005 && b <= 0.005) return;
+
+  // Curva de impacto: pico imediato e recomposição suave
+  const hitCurve = Math.sin(h * Math.PI * 0.5);
+  const blockCurve = Math.sin(b * Math.PI * 0.5);
+
+  const rx = dirX * (22 * hitCurve + 9 * blockCurve);
+  const rz = -dirY * (16 * hitCurve + 7 * blockCurve);
+  const kneeDip = 10 * hitCurve + 9 * blockCurve;
+
+  sk.H = Math.max(44, sk.H - kneeDip);
+  sk.hipC = [sk.hipC[0] + rx * 0.35, Math.max(42, sk.hipC[1] - kneeDip), sk.hipC[2] + rz * 0.35];
+  sk.neck = [sk.neck[0] + rx * 1.15, sk.neck[1] - kneeDip * 0.75 - 4 * hitCurve, sk.neck[2] + rz * 1.15];
+  sk.head = [sk.head[0] + rx * 1.55, sk.head[1] - kneeDip * 0.65 - 6 * hitCurve, sk.head[2] + rz * 1.55];
+  sk.headRot += clamp(dirX * 18 * hitCurve, -20, 20);
+
+  for (let i = 0; i < sk.arms.length; i++) {
+    const arm = sk.arms[i];
+    const spread = (i === 0 ? 1 : -1) * 14 * hitCurve;
+    arm.sh = [arm.sh[0] + rx * 1.05, arm.sh[1] - kneeDip * 0.75, arm.sh[2] + rz * 1.05];
+    arm.el = [arm.el[0] + rx * 1.2 + spread * 0.6, arm.el[1] - kneeDip * 0.5 + 6 * hitCurve, arm.el[2] + rz * 1.2];
+    arm.hand = [arm.hand[0] + rx * 1.3 + spread, arm.hand[1] - kneeDip * 0.3 + 10 * hitCurve, arm.hand[2] + rz * 1.3];
+  }
+
+  // Recalcula joelhos absorvendo o peso sem tirar os pés do chão!
+  for (let i = 0; i < sk.legs.length; i++) {
+    const leg = sk.legs[i];
+    const loweredHip: Vec3 = [
+      leg.hip[0] + rx * 0.35,
+      Math.max(40, leg.hip[1] - kneeDip),
+      leg.hip[2] + rz * 0.35,
+    ];
+    const kdx = leg.knee[0] - (leg.hip[0] + leg.ankle[0]) * 0.5;
+    const kdz = leg.knee[2] - (leg.hip[2] + leg.ankle[2]) * 0.5;
+    const klen = Math.hypot(kdx, kdz) || 1;
+    const pole: Vec3 = [kdx / klen, 0.1, kdz / klen];
+    const solved = ik2Generic3D(loweredHip, leg.ankle, C.L1, C.L2, pole);
+    leg.hip = loweredHip;
+    leg.knee = solved.mid;
+    leg.ankle = solved.end;
+  }
+}
+
 function projectSkeletonToPose(
   sk: Skeleton3D,
   shadowBaseRx: number,
@@ -523,6 +587,15 @@ function projectSkeletonToPose(
   const crouchAmt = clamp(handsOverride?.crouchAmount ?? 0, 0, 1);
   if (crouchAmt > 0.004) {
     applyCrouchToSkeleton3D(sk, crouchAmt);
+  }
+  if ((handsOverride?.hitRecoil ?? 0) > 0.005 || (handsOverride?.blockRecoil ?? 0) > 0.005) {
+    applyCombatRecoilToSkeleton3D(
+      sk,
+      handsOverride?.hitRecoil ?? 0,
+      handsOverride?.hitRecoilDirX ?? 0,
+      handsOverride?.hitRecoilDirY ?? 0,
+      handsOverride?.blockRecoil ?? 0,
+    );
   }
 
   const shP = proj([sk.hipC[0], 0, sk.hipC[2]]);
@@ -2064,13 +2137,20 @@ export function computeCombatGuardPose(
   const bodyR: Vec3 = [cy, 0, -sy];
 
   const crouchAmt = clamp(handsOverride?.crouchAmount ?? 0, 0, 1);
+  const hitRecoil = clamp(handsOverride?.hitRecoil ?? 0, 0, 1);
+  const blockRecoil = clamp(handsOverride?.blockRecoil ?? 0, 0, 1);
+  const hitCurve = Math.sin(hitRecoil * Math.PI * 0.5);
+  const blockCurve = Math.sin(blockRecoil * Math.PI * 0.5);
+  const recoilDip = 10 * hitCurve + 9 * blockCurve;
+
   const H =
     lerp(C.H_IDLE, H_GUARD, activeAmt) -
     4.5 * thrustAmt -
-    36 * crouchAmt +
+    36 * crouchAmt -
+    recoilDip +
     1.4 * breath;
-  const lunge = 11.0 * thrustAmt * activeAmt;
-  const hipC: Vec3 = [aimF[0] * lunge, Math.max(46, H), aimF[2] * lunge];
+  const lunge = 11.0 * thrustAmt * activeAmt - 12 * hitCurve - 5 * blockCurve;
+  const hipC: Vec3 = [aimF[0] * lunge, Math.max(44, H), aimF[2] * lunge];
 
   const liftL = footStep ? Math.max(0, Math.sin(footStep * TAU)) * 5.0 : 0;
   const liftR = footStep ? Math.max(0, -Math.sin(footStep * TAU)) * 5.0 : 0;
@@ -2103,6 +2183,8 @@ export function computeCombatGuardPose(
     lerp(3, 14 - 4 * frontW, activeAmt) +
     (9 - 3 * frontW) * thrustAmt +
     12 * crouchAmt -
+    26 * hitCurve -
+    12 * blockCurve -
     1.5 * breath;
   const leanRad = baseLean * DEG;
 

@@ -110,7 +110,7 @@ export function resolveMixedPotionMeta(formula: PotionFormula): {
 
   for (let i = 0; i < colors.length; i++) {
     const c = colors[i];
-    const count = Math.min(3, Math.max(0, Math.round(formula[c] ?? 0)));
+    const count = Math.max(0, Math.round(formula[c] ?? 0));
     if (count > 0) {
       present.push({ color: c, count });
       totalDoses += count;
@@ -130,11 +130,11 @@ export function resolveMixedPotionMeta(formula: PotionFormula): {
     };
   }
 
-  // 1 única cor (pode ter 1, 2 ou 3 flores da mesma cor -> Forte / Suprema!)
+  // 1 única cor (sem limite de doses: 1=Normal, 2=Forte, 3=Suprema, 4+=Proibida ★N!)
   if (present.length === 1) {
     const { color, count } = present[0];
     const base = POTION_RGB[color];
-    const boost = count === 3 ? 1.16 : count === 2 ? 1.07 : 1.0;
+    const boost = count >= 4 ? 1.24 : count === 3 ? 1.16 : count === 2 ? 1.07 : 1.0;
     const fill =
       count === 1
         ? POTION_HEX[color].fill
@@ -143,11 +143,18 @@ export function resolveMixedPotionMeta(formula: PotionFormula): {
       count === 1
         ? POTION_HEX[color].highlight
         : rgbToHex(
-            base[0] + (255 - base[0]) * 0.58,
-            base[1] + (255 - base[1]) * 0.58,
-            base[2] + (255 - base[2]) * 0.58,
+            base[0] + (255 - base[0]) * 0.62,
+            base[1] + (255 - base[1]) * 0.62,
+            base[2] + (255 - base[2]) * 0.62,
           );
-    const tierSuffix = count === 3 ? ' Suprema' : count === 2 ? ' Forte' : '';
+    const tierSuffix =
+      count >= 4
+        ? ` Proibida ★${count}`
+        : count === 3
+          ? ' Suprema'
+          : count === 2
+            ? ' Forte'
+            : '';
     const baseName = POTION_NAMES[color].split(' (')[0];
     const attrPart = POTION_NAMES[color].includes('(')
       ? ` (${POTION_NAMES[color].split('(')[1]}`
@@ -215,7 +222,7 @@ export function resolveMixedPotionMeta(formula: PotionFormula): {
   return {
     primaryColor,
     palette: { fill, highlight },
-    name: totalDoses >= 3 && present.length === 2 ? `${mixTitle} ★` : mixTitle,
+    name: totalDoses >= 4 ? `${mixTitle} ★${totalDoses}` : totalDoses >= 3 && present.length === 2 ? `${mixTitle} ★` : mixTitle,
     totalDoses,
   };
 }
@@ -280,7 +287,7 @@ export function createFusedPotion(formula: PotionFormula): GameItem {
   const colors: PotionColor[] = ['red', 'blue', 'orange', 'green'];
   for (let i = 0; i < colors.length; i++) {
     const c = colors[i];
-    const v = Math.min(3, Math.max(0, Math.round(formula[c] ?? 0)));
+    const v = Math.max(0, Math.round(formula[c] ?? 0));
     if (v > 0) cleanFormula[c] = v;
   }
 

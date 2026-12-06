@@ -43,6 +43,8 @@ export class NpcEntity {
 
   public readonly maxHealth: number;
   public health: number;
+  /** Vida atrasada para desenhar a trilha amarela de dano recente na barra */
+  public delayedHealth: number;
   public hitCooldown = 0;
   public damageFlash = 0;
   public stumbleTimer = 0;
@@ -89,6 +91,7 @@ export class NpcEntity {
     this.body.yaw = Math.PI * 1.5;
     this.maxHealth = behavior.maxHealth;
     this.health = behavior.maxHealth;
+    this.delayedHealth = behavior.maxHealth;
     this.stamina = new StaminaSystem(behavior.maxStamina);
     this.leftHand = new Hand('LEFT', behavior.initialLeftItem);
     this.rightHand = new Hand('RIGHT', behavior.initialRightItem);
@@ -106,8 +109,12 @@ export class NpcEntity {
       health: this.health,
       maxHealth: this.maxHealth,
       hitCooldown: this.hitCooldown,
-      onDamaged: () => {
+      onDamaged: (_dmg, kx, ky) => {
         this.damageFlash = 1.0;
+        this.body.applyCombatRecoil(kx, ky, 'HIT', 1.0);
+      },
+      onBlocked: (kx, ky, intensity) => {
+        this.body.applyCombatRecoil(kx, ky, 'BLOCK', intensity);
       },
     };
   }
@@ -127,6 +134,13 @@ export class NpcEntity {
   public update(dt: number, targetPos: Vector2, world: WorldMap): void {
     this.damageFlash = Math.max(0, this.damageFlash - dt * 3.8);
     this.stumbleTimer = Math.max(0, this.stumbleTimer - dt);
+
+    // Trilha amarela de dano recente: acompanha instantaneamente curas, mas recua suave ao levar golpe
+    if (this.delayedHealth > this.health) {
+      this.delayedHealth = Math.max(this.health, this.delayedHealth - 46 * dt);
+    } else {
+      this.delayedHealth = this.health;
+    }
 
     const dx = targetPos.x - this.body.position.x;
     const dy = targetPos.y - this.body.position.y;
