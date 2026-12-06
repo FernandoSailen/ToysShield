@@ -62,7 +62,7 @@ export class DuelOpponent {
     this.homePos = new Vector2(startX, startY);
     this.body = new Player(startX, startY);
     this.body.yaw = Math.PI * 1.5; // Começa olhando para a esquerda (em direção ao jogador)
-    this.stamina = new StaminaSystem(100);
+    this.stamina = new StaminaSystem(160);
     this.leftHand = new Hand('LEFT', 'SHIELD');
     this.rightHand = new Hand('RIGHT', 'SWORD');
   }

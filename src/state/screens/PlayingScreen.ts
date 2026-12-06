@@ -33,6 +33,7 @@ import {
 import { DualHandController } from '../../core/combat/DualHandController.ts';
 import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
 import { DuelOpponent } from '../../core/entities/DuelOpponent.ts';
+import type { HandSide } from '../../core/entities/Hand.ts';
 import {
   LOCOMOTION_CONSTANTS,
   Player,
@@ -140,7 +141,7 @@ export class PlayingScreen implements ScreenState {
     this.grassSimulation = new GrassSimulation();
     this.player = new Player(0, 0);
     this.opponent = new DuelOpponent(230, -10);
-    this.stamina = new StaminaSystem(100);
+    this.stamina = new StaminaSystem(160);
     this.inventory = new InventorySystem();
     this.dualHands = new DualHandController(settings, this.stamina);
     this.dualHands.syncInventory(
@@ -354,8 +355,32 @@ export class PlayingScreen implements ScreenState {
       this.playerHealth = Math.min(this.playerMaxHealth, this.playerHealth + 3.2 * dt);
     }
 
+    // Clique único em Shift alterna ANDAR <-> CORRER (bloqueado enquanto estiver sem fôlego!)
     if (this.input.consumeShiftToggle() && isPlayingActive) {
-      this.player.toggleSprintMode();
+      if (!this.player.sprintMode && this.stamina.exhausted) {
+        // Sem fôlego: não consegue disparar corrida até recuperar stamina
+      } else {
+        this.player.toggleSprintMode();
+      }
+    }
+
+    // Etapa 6.1: CORRER consome stamina continuamente; se zerar, força voltar para Caminhada!
+    const isRunningFast =
+      this.player.locomotionState === 'SPRINT' ||
+      this.player.locomotionState === 'ACCEL' ||
+      this.player.locomotionState === 'SKID_TURN' ||
+      this.player.locomotionState === 'PIVOT_3D';
+
+    if (isRunningFast) {
+      const isExplosiveTurn =
+        this.player.locomotionState === 'SKID_TURN' ||
+        this.player.locomotionState === 'PIVOT_3D';
+      const sprintDrain = (isExplosiveTurn ? 18.0 : 12.5) * dt;
+      this.stamina.consume(sprintDrain);
+    }
+
+    if (this.stamina.exhausted && this.player.sprintMode) {
+      this.player.sprintMode = false;
     }
 
     const viewportW = context.canvas.clientWidth;
@@ -377,30 +402,43 @@ export class PlayingScreen implements ScreenState {
       this.handlePickupNearest();
     }
 
-    // 1. Atualiza as Duas Mãos e Stamina do jogador
+    // 1. Atualiza as Duas Mãos e Stamina do jogador (inclui esforço de corrida!)
     if (isPlayingActive) {
-      this.dualHands.update(dt, {
-        cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
-        cursorRelPlayerScreenY: mouse.screenY - playerScreen.y,
-        mouseDeltaScreenX: mouse.deltaX,
-        mouseDeltaScreenY: mouse.deltaY,
-        leftDown: mouse.leftDown,
-        rightDown: mouse.rightDown,
-        leftJustPressed: mouse.leftJustPressed,
-        rightJustPressed: mouse.rightJustPressed,
-      });
+      const handStep = this.dualHands.update(
+        dt,
+        {
+          cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
+          cursorRelPlayerScreenY: mouse.screenY - playerScreen.y,
+          mouseDeltaScreenX: mouse.deltaX,
+          mouseDeltaScreenY: mouse.deltaY,
+          leftDown: mouse.leftDown,
+          rightDown: mouse.rightDown,
+          leftJustPressed: mouse.leftJustPressed,
+          rightJustPressed: mouse.rightJustPressed,
+        },
+        isRunningFast,
+      );
+
+      // Etapa 6.1: se exigiu demais sem stamina, a mão perde firmeza e solta a arma/escudo!
+      for (const droppedSide of handStep.exhaustionDroppedSides) {
+        this.dropHandByExhaustion(droppedSide);
+      }
     } else {
       this.dualHands.releaseHands();
-      this.dualHands.update(dt, {
-        cursorRelPlayerScreenX: 0,
-        cursorRelPlayerScreenY: 0,
-        mouseDeltaScreenX: 0,
-        mouseDeltaScreenY: 0,
-        leftDown: false,
-        rightDown: false,
-        leftJustPressed: false,
-        rightJustPressed: false,
-      });
+      this.dualHands.update(
+        dt,
+        {
+          cursorRelPlayerScreenX: 0,
+          cursorRelPlayerScreenY: 0,
+          mouseDeltaScreenX: 0,
+          mouseDeltaScreenY: 0,
+          leftDown: false,
+          rightDown: false,
+          leftJustPressed: false,
+          rightJustPressed: false,
+        },
+        isRunningFast,
+      );
     }
 
     // 2. Mira 3D da Base de Guarda Parado
@@ -472,6 +510,9 @@ export class PlayingScreen implements ScreenState {
       hitCooldown: this.playerHitCooldown,
       onDamaged: () => {
         this.playerDamageFlash = 1.0;
+      },
+      onExhaustedDisarm: (side) => {
+        this.dropHandByExhaustion(side);
       },
     };
     const opponentCombatant = this.opponent.asCombatant();
@@ -634,6 +675,31 @@ export class PlayingScreen implements ScreenState {
     this.sparkSystem.render(ctx, width, height, this.camera);
 
     ctx.restore();
+  }
+
+  /**
+   * Etapa 6.1: quando o personagem exige demais já sem stamina, a mão perde
+   * a firmeza e deixa a arma ou o escudo cair no chão (precisando pegar de volta!).
+   */
+  private dropHandByExhaustion(side: HandSide): void {
+    const dropped = this.inventory.dropFromHand(side);
+    if (!dropped) return;
+
+    const hand = side === 'LEFT' ? this.dualHands.leftHand : this.dualHands.rightHand;
+    const angle = hand.itemAngle + (Math.random() - 0.5) * 0.7;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+
+    this.droppedItems.push(
+      new DroppedItem(
+        dropped,
+        this.player.position.x + dx * 18,
+        this.player.position.y + dy * 14,
+        dx * 1.15,
+        dy * 1.15,
+      ),
+    );
+    this.screenShake.addTrauma(0.28);
   }
 
   private handleDropFromActiveHands(leftDown: boolean, rightDown: boolean): void {

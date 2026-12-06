@@ -1,18 +1,20 @@
 /**
  * ============================================================================
  * ARQUIVO: src/core/combat/StaminaSystem.ts
- * CAMADA: core/combat (Simulação Pura — Economia de Stamina)
- * RESPONSABILIDADE: Gerenciar o recurso de Stamina do jogador conforme a regra
- *                   tática do ToysShield:
- *                   - Movimentos lentos e estratégicos preservam 100% da stamina;
- *                   - Estocadas lineares consomem pouca stamina;
- *                   - Giros frenéticos drenam stamina rapidamente;
- *                   - Se zerar, entra em breve estado de exaustão até recuperar
- *                     o mínimo para atacar em força plena novamente.
+ * CAMADA: core/combat (Simulação Pura — Economia de Stamina e Fadiga de Pegada)
+ * RESPONSABILIDADE: Gerenciar o fôlego do personagem (corrida, frenagem, golpes
+ *                   e bloqueios):
+ *                   - Tanque ampliado (160) para suportar duelos prolongados;
+ *                   - Caminhar e movimentos lentos preservam/regeneram stamina;
+ *                   - Correr e ataques intensos drenam stamina;
+ *                   - Exigir demais já sem fôlego acumula fadiga de pegada
+ *                     (gripOverload), podendo fazer o boneco soltar a arma ou
+ *                     o escudo no chão!
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/math/MathUtils.ts
- * - Usado por: DualHandController.ts, PlayingScreen.ts
+ * - Usado por: DualHandController.ts, CombatPhysics.ts, DuelOpponent.ts,
+ *              PlayingScreen.ts
  * ============================================================================
  */
 
@@ -22,29 +24,41 @@ export class StaminaSystem {
   public readonly max: number;
   public current: number;
 
-  /** True quando o jogador gastou tudo e precisa recuperar o limiar mínimo */
+  /** True quando o jogador gastou todo o fôlego e precisa recuperar o mínimo */
   public exhausted = false;
 
-  /** Tempo restante antes de iniciar a regeneração após um esforço intenso */
+  /**
+   * Acumulador de sobrecarga nas mãos quando o jogador insiste em forçar
+   * golpes/movimentos intensos já sem fôlego (0..1 -> ao atingir 1, solta o item!).
+   */
+  public gripOverload = 0;
+
+  /**
+   * Multiplicador de resistência à queda de arma (1.0 normal; reduzido pela
+   * Poção Vermelha na Etapa 6.6 para quase zerar a chance de soltar a arma!).
+   */
+  public dropSusceptibility = 1.0;
+
+  /** Tempo restante antes de iniciar a regeneração após um esforço */
   private regenCooldown = 0;
 
-  private readonly regenDelaySeconds = 0.45;
-  private readonly normalRegenPerSec = 26;
-  private readonly exhaustedRegenPerSec = 19;
-  private readonly recoverExhaustionThreshold = 25;
+  private readonly regenDelaySeconds = 0.5;
+  private readonly normalRegenPerSec = 24;
+  private readonly exhaustedRegenPerSec = 18;
+  private readonly recoverExhaustionThreshold: number;
 
-  constructor(maxStamina = 100) {
+  constructor(maxStamina = 160) {
     this.max = maxStamina;
     this.current = maxStamina;
+    this.recoverExhaustionThreshold = maxStamina * 0.24;
   }
 
   /**
-   * Consome uma quantidade de stamina (ex: giro rápido, estocada ou bloqueio).
-   * Retorna false se o jogador estiver sem fôlego.
+   * Consome stamina. Retorna false se o jogador estiver sem fôlego (zerado).
    */
   public consume(amount: number): boolean {
     if (amount <= 0) {
-      return true;
+      return !this.exhausted;
     }
 
     this.current = clamp(this.current - amount, 0, this.max);
@@ -60,12 +74,32 @@ export class StaminaSystem {
   }
 
   /**
-   * Atualiza o atraso e a regeneração natural da stamina em dt segundos.
-   *
-   * @param dt Delta de tempo em segundos
-   * @param isExertingEffort True se alguma mão gastou stamina neste frame
+   * Registra sobrecarga de pegada quando o jogador continua exigindo das mãos
+   * já estando exausto (ou muito próximo de zero).
+   * Retorna true no instante em que a pegada falha e a arma/escudo deve cair!
+   */
+  public registerOverexertion(amount: number): boolean {
+    if (!this.exhausted && this.current > this.max * 0.06) {
+      return false;
+    }
+
+    this.gripOverload += amount * this.dropSusceptibility;
+    if (this.gripOverload >= 1.0) {
+      this.gripOverload = 0;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Atualiza o atraso de regeneração, a recuperação de fôlego e o alívio
+   * da sobrecarga de pegada quando o jogador descansa.
    */
   public update(dt: number, isExertingEffort: boolean): void {
+    if (!isExertingEffort || !this.exhausted) {
+      this.gripOverload = Math.max(0, this.gripOverload - dt * 1.15);
+    }
+
     if (isExertingEffort) {
       this.regenCooldown = this.regenDelaySeconds;
       return;
@@ -83,21 +117,15 @@ export class StaminaSystem {
 
     if (this.exhausted && this.current >= this.recoverExhaustionThreshold) {
       this.exhausted = false;
+      this.gripOverload = 0;
     }
   }
 
-  /**
-   * Retorna a fração atual de stamina (0.0 a 1.0) para o HUD e multiplicadores.
-   */
   public getRatio(): number {
     return this.current / this.max;
   }
 
-  /**
-   * Multiplicador de firmeza/velocidade das mãos: cai levemente durante exaustão
-   * para punir o giro frenético sem controle.
-   */
   public getPowerFactor(): number {
-    return this.exhausted ? 0.52 : 1.0;
+    return this.exhausted ? 0.56 : 1.0;
   }
 }

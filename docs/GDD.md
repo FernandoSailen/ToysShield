@@ -105,3 +105,17 @@ O jogo **não possui tela de "fim de jogo" definitivo** — o mundo é contínuo
     2. **Frenagem, Derrapagem e Giro 3D em 360° (`Frenada-validada-mudanca-de-sentido-horizontal` + `vertical`):** inversões opostas (`|Δθ| ≥ 150°`) em qualquer eixo — **Horizontal (`D ↔ A`), Vertical (`W ↔ S`) e Diagonais (`WD ↔ SA`, `WA ↔ SD`)** — com giro 3D em `0,74 s` (< `0,8 s`) e partículas de terra ordenadas em Z real.
     3. **Parada Suave, Recomposição e Idle Vivo (`Parada-transicao-suave-validada`):** ao soltar as teclas, desacelera com peso e poeira leve (`0,48 s`), dá um passo curto de recomposição erguendo o corpo (`0,52 s`) e assenta num Idle respirando na última direção `yaw` (100% cancelável a qualquer instante).
   * **Pendentes para etapas futuras:** ciclo de caminhada/trote (`Animacoes-0-de-4-sentidos-andar/`) e desacoplamento dos braços em combate via Cinemática Inversa (IK) controlada pelo mouse.
+
+---
+
+## 8. Roadmap de Expansão de Gameplay (Etapas 6.1 a 6.7)
+
+Antes da Etapa 7 (empacotamento `.exe` e servidor online), o núcleo jogável será concluído em 7 adições incrementais:
+
+* **Etapa 6.1 — Stamina na Corrida, Maior Fôlego e Queda de Equipamento:** correr consome stamina (caminhar preserva/regenera); reserva maior para duelos mais longos; exigir demais sem fôlego faz o personagem soltar a espada ou escudo no chão, precisando recolher.
+* **Etapa 6.2 — Animação Física de Coleta:** a mão vazia estica automaticamente em direção ao drop ao recolher (não ocorre quando ambas as mãos estão ocupadas).
+* **Etapa 6.3 — Combate Desarmado (Mãos Vazias):** guarda alta de boxe/luta, socos agressivos de grande impulso e combo de *timing* (soltar Mão Esquerda no tempo certo seguido da Mão Direita estica com potência e velocidade extras).
+* **Etapa 6.4 — Agachar (`Espaço` / `C`, trocável nas Configurações):** ataques baixos, defesa baixa obrigatória com escudo e alcance ao lago para encher garrafas.
+* **Etapa 6.5 — Física de Domínio de Impacto:** espada invade/atravessa o corpo inimigo sem parede invisível; no choque entre armas/escudo, o golpe mais forte domina e projeta o mais fraco no sentido da força maior.
+* **Etapa 6.6 — Poções Bebíveis + Atributos:** frascos maiores e visíveis; segurar e levantar o mouse aponta o bico para a boca para beber; **Azul** (velocidade), **Laranja** (velocidade e força das mãos), **Vermelha** (força irrefreável sem interrupção de trajetória + resistência a soltar arma), **Verde** (vitalidade/virtude).
+* **Etapa 6.7 — Lago, Coleta de Flores/Arbustos e Craft 2×2:** encher garrafas vazias no lago (agachando e apontando mouse para baixo), cortar flores coloridas e arbustos verdes densos com a espada e combinar no Craft 2×2 do inventário.

@@ -21,7 +21,7 @@
  * ============================================================================
  */
 
-import type { Hand } from '../entities/Hand.ts';
+import type { Hand, HandSide } from '../entities/Hand.ts';
 import { LOCOMOTION_CONSTANTS } from '../entities/Player.ts';
 import { clamp } from '../math/MathUtils.ts';
 import type { Vector2 } from '../math/Vector2.ts';
@@ -59,6 +59,8 @@ export interface CombatantActor {
   hitCooldown: number;
   /** Callback de reação visual/física ao tomar golpe */
   onDamaged?: (damage: number, knockX: number, knockY: number) => void;
+  /** Callback quando um choque forte sem fôlego faz o personagem soltar a arma/escudo */
+  onExhaustedDisarm?: (side: HandSide) => void;
 }
 
 interface WorldSegment {
@@ -291,8 +293,16 @@ export class CombatPhysics {
 
           // Defender/chocar usando espada consome bastante stamina (pune giro frenético!)
           const swordClashStamina = 11 + 9 * intensity;
-          actorA.stamina.consume(swordClashStamina);
-          actorB.stamina.consume(swordClashStamina);
+          const aHasStamina = actorA.stamina.consume(swordClashStamina);
+          const bHasStamina = actorB.stamina.consume(swordClashStamina);
+
+          // Etapa 6.1: receber choque forte estando sem fôlego pode arrancar a espada da mão!
+          if (!aHasStamina && actorA.stamina.registerOverexertion(0.75 + 0.4 * intensity)) {
+            actorA.onExhaustedDisarm?.(hA.side);
+          }
+          if (!bHasStamina && actorB.stamina.registerOverexertion(0.75 + 0.4 * intensity)) {
+            actorB.onExhaustedDisarm?.(hB.side);
+          }
 
           this.clashCooldown = 0.16;
           events.push({
@@ -355,8 +365,18 @@ export class CombatPhysics {
             // REGRA DO GDD: defender com o escudo ativo gasta MUITO MENOS stamina
             // do que aparar com a espada (~4 vs ~15)!
             const shieldActive = defHand.isActive && defHand.motionMode === 'GUARD_ACTIVE';
-            defender.stamina.consume(shieldActive ? 3.5 + 2.5 * intensity : 9.0);
-            attacker.stamina.consume(8.0 + 4.0 * intensity);
+            const defHasStamina = defender.stamina.consume(
+              shieldActive ? 3.5 + 2.5 * intensity : 9.0,
+            );
+            const atkHasStamina = attacker.stamina.consume(8.0 + 4.0 * intensity);
+
+            // Etapa 6.1: segurar bloqueio ou bater no escudo já totalmente exausto pode derrubar o item!
+            if (!defHasStamina && defender.stamina.registerOverexertion(0.7 + 0.35 * intensity)) {
+              defender.onExhaustedDisarm?.(defHand.side);
+            }
+            if (!atkHasStamina && attacker.stamina.registerOverexertion(0.75 + 0.35 * intensity)) {
+              attacker.onExhaustedDisarm?.(atkHand.side);
+            }
 
             this.clashCooldown = 0.18;
             events.push({
