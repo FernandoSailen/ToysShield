@@ -38,6 +38,20 @@ export class ScreenShake {
     this.trauma = clamp(this.trauma + amount, 0, 1);
   }
 
+  /**
+   * Mantém um piso mínimo de tremor progressivo enquanto o personagem estiver
+   * forçando a arma nos 5 segundos de fadiga antes do drop (respeita Settings!).
+   */
+  public applySustainedFloor(minTrauma: number): void {
+    if (!this.settings.getSnapshot().visuals.screenShake) {
+      return;
+    }
+    const clampedFloor = clamp(minTrauma, 0, 0.78);
+    if (clampedFloor > this.trauma) {
+      this.trauma = clampedFloor;
+    }
+  }
+
   public update(dt: number): void {
     this.elapsed += dt;
     const { visuals } = this.settings.getSnapshot();

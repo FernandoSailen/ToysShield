@@ -296,11 +296,12 @@ export class CombatPhysics {
           const aHasStamina = actorA.stamina.consume(swordClashStamina);
           const bHasStamina = actorB.stamina.consume(swordClashStamina);
 
-          // Etapa 6.1: receber choque forte estando sem fôlego pode arrancar a espada da mão!
-          if (!aHasStamina && actorA.stamina.registerOverexertion(0.75 + 0.4 * intensity)) {
+          // Etapa 6.1 refinada: choque sem fôlego soma apenas fadiga moderada (~0.14 = ~0.7s dos 5s),
+          // evitando drop instantâneo e frustrante no primeiro impacto!
+          if (!aHasStamina && actorA.stamina.registerOverexertion(0.14 * intensity)) {
             actorA.onExhaustedDisarm?.(hA.side);
           }
-          if (!bHasStamina && actorB.stamina.registerOverexertion(0.75 + 0.4 * intensity)) {
+          if (!bHasStamina && actorB.stamina.registerOverexertion(0.14 * intensity)) {
             actorB.onExhaustedDisarm?.(hB.side);
           }
 
@@ -370,11 +371,11 @@ export class CombatPhysics {
             );
             const atkHasStamina = attacker.stamina.consume(8.0 + 4.0 * intensity);
 
-            // Etapa 6.1: segurar bloqueio ou bater no escudo já totalmente exausto pode derrubar o item!
-            if (!defHasStamina && defender.stamina.registerOverexertion(0.7 + 0.35 * intensity)) {
+            // Etapa 6.1 refinada: impacto sem fôlego soma fadiga progressiva (sem drop imediato)
+            if (!defHasStamina && defender.stamina.registerOverexertion(0.12 * intensity)) {
               defender.onExhaustedDisarm?.(defHand.side);
             }
-            if (!atkHasStamina && attacker.stamina.registerOverexertion(0.75 + 0.35 * intensity)) {
+            if (!atkHasStamina && attacker.stamina.registerOverexertion(0.14 * intensity)) {
               attacker.onExhaustedDisarm?.(atkHand.side);
             }
 
@@ -407,8 +408,9 @@ export class CombatPhysics {
         const isFrenetic = atkHand.motionMode === 'FRENETIC';
         const intensity = clamp(atkHand.smoothedSpeed / 600, 0.35, 1.0);
 
-        // Estocada Linear precisa dá ótimo dano com baixo custo de stamina!
-        const damage = isThrust ? 18 : isFrenetic ? 12 : 14;
+        // Estocada Linear precisa dá ótimo dano; durante fadiga de pegada (5s) a força cai progressivamente!
+        const baseDamage = isThrust ? 18 : isFrenetic ? 12 : 14;
+        const damage = Math.max(3, Math.round(baseDamage * attacker.stamina.getPowerFactor()));
 
         const dx = defender.position.x - attacker.position.x;
         const dy = defender.position.y - attacker.position.y;

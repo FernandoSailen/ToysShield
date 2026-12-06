@@ -23,7 +23,10 @@ import { Hand, type HandSide } from '../entities/Hand.ts';
 import type { GameItem } from '../entities/Item.ts';
 import { LOCOMOTION_CONSTANTS } from '../entities/Player.ts';
 import type { GameSettings } from '../settings/GameSettings.ts';
-import type { StaminaSystem } from './StaminaSystem.ts';
+import {
+  EXHAUSTION_DROP_DURATION_SEC,
+  type StaminaSystem,
+} from './StaminaSystem.ts';
 
 export interface DualHandInput {
   cursorRelPlayerScreenX: number;
@@ -37,8 +40,10 @@ export interface DualHandInput {
 }
 
 export interface DualHandStepResult {
-  /** Mãos cuja pegada falhou por exigir demais sem stamina (devem dropar o item!) */
+  /** Mãos cuja pegada falhou após os 5s de sobrecarga em exaustão (devem dropar o item!) */
   exhaustionDroppedSides: HandSide[];
+  /** True enquanto o jogador estiver ativamente forçando alguma mão já sem fôlego */
+  isPushingWhileExhausted: boolean;
 }
 
 const APPROX_SHOULDER_Y_PROTO = -140;
@@ -100,50 +105,61 @@ export class DualHandController {
       );
     }
 
-    // 3. Integra física das mãos e consumo de stamina (0 em movimentos lentos!)
+    // 3. Integra física das mãos (passando powerFactor e fadiga de pegada para lentidão + tremor!)
     const powerFactor = this.stamina.getPowerFactor();
-    const leftCost = this.leftHand.stepPhysics(dt, powerFactor);
-    const rightCost = this.rightHand.stepPhysics(dt, powerFactor);
+    const fatigueFactor = this.stamina.exhausted ? this.stamina.gripOverload : 0;
+    const leftCost = this.leftHand.stepPhysics(dt, powerFactor, fatigueFactor);
+    const rightCost = this.rightHand.stepPhysics(dt, powerFactor, fatigueFactor);
     const totalHandCost = leftCost + rightCost;
 
     if (totalHandCost > 0) {
       this.stamina.consume(totalHandCost);
     }
 
-    const isExerting = totalHandCost > 0 || externalExertion;
-    this.stamina.update(dt, isExerting);
-
-    // 4. Regra da Etapa 6.1: exigir demais já sem fôlego pode fazer soltar
-    //    a espada ou o escudo da mão que está sendo forçada!
+    // 4. Regra da Etapa 6.1 refinada: exige PELO MENOS 5 segundos contínuos forçando
+    //    sem fôlego (gripOverload: 0 -> 1 em 5.0s) antes de a arma/escudo cair!
     const exhaustionDroppedSides: HandSide[] = [];
+    let isPushingWhileExhausted = false;
 
     if (this.stamina.exhausted) {
-      const checkHandOverload = (hand: Hand, handCost: number): void => {
-        if (hand.equippedItem === 'EMPTY' || !hand.isActive) return;
+      const mouseDemand = Math.hypot(baseDeltaProtoX, baseDeltaProtoY);
+      const measureDemand = (hand: Hand, handCost: number): number => {
+        if (hand.equippedItem === 'EMPTY' || !hand.isActive) return 0;
 
-        // Considera "forçando" quando há golpe/giro rápido com arma ou esforço intenso segurando escudo
-        const pushingHard =
+        // Mesmo quando a arma fica lenta/pesada nos últimos segundos, o atraso
+        // entre o alvo do mouse e a mão (lag) confirma que o jogador ainda está forçando!
+        const lag = Math.hypot(hand.targetX - hand.currentX, hand.targetY - hand.currentY);
+        const pushing =
           handCost > 0 ||
+          lag > 7.5 ||
+          mouseDemand > 2.2 ||
           hand.motionMode === 'FRENETIC' ||
           hand.motionMode === 'SWING' ||
           hand.motionMode === 'THRUST' ||
-          (hand.equippedItem === 'SHIELD' && hand.smoothedSpeed > 260);
+          hand.smoothedSpeed > 130;
 
-        if (!pushingHard) return;
-
-        // ~0.65s de insistência contínua já exausto faz a mão perder a firmeza e soltar o item
-        const overloadDelta =
-          (hand.motionMode === 'FRENETIC' ? 1.85 : 1.35) * dt;
-        if (this.stamina.registerOverexertion(overloadDelta)) {
-          exhaustionDroppedSides.push(hand.side);
-        }
+        if (!pushing) return 0;
+        return 1 + handCost * 20 + lag * 0.08 + hand.smoothedSpeed * 0.005;
       };
 
-      checkHandOverload(this.rightHand, rightCost);
-      checkHandOverload(this.leftHand, leftCost);
+      const rightEffort = measureDemand(this.rightHand, rightCost);
+      const leftEffort = measureDemand(this.leftHand, leftCost);
+
+      if (rightEffort > 0 || leftEffort > 0) {
+        isPushingWhileExhausted = true;
+        // Avança UMA única vez por frame (máximo 1/5.0 por segundo) -> mínimo de 5s garantido!
+        const overloadDelta = dt / EXHAUSTION_DROP_DURATION_SEC;
+        if (this.stamina.registerOverexertion(overloadDelta)) {
+          const dropSide: HandSide = rightEffort >= leftEffort ? 'RIGHT' : 'LEFT';
+          exhaustionDroppedSides.push(dropSide);
+        }
+      }
     }
 
-    return { exhaustionDroppedSides };
+    const isExerting = totalHandCost > 0 || externalExertion || isPushingWhileExhausted;
+    this.stamina.update(dt, isExerting);
+
+    return { exhaustionDroppedSides, isPushingWhileExhausted };
   }
 
   public syncInventory(leftItem: GameItem | null, rightItem: GameItem | null): void {

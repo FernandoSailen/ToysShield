@@ -109,6 +109,8 @@ export class Hand {
   /** Posição anterior da polar do ombro para calcular velocidade angular */
   private prevPolarAngle = 0;
   private hasPrevAngle = false;
+  /** Acumulador de fase para tremor muscular orgânico durante a fadiga de 5s */
+  private fatigueTremorClock = 0;
 
   constructor(side: HandSide, initialItem: EquippedItemKind) {
     this.side = side;
@@ -180,10 +182,14 @@ export class Hand {
    * tangencial e angular, classifica o golpe (CONTROLLED / THRUST / SWING /
    * FRENETIC / GUARD_ACTIVE) e orienta o ângulo da espada ou do escudo.
    *
+   * Durante a fadiga de 5s (fatigueFactor: 0 -> 1), a arma fica progressivamente
+   * mais pesada/lenta, perde força (intensity) e treme fisicamente na mão!
+   *
    * Retorna o custo de stamina calculado para este frame (0 em movimento lento!).
    */
-  public stepPhysics(dt: number, powerFactor: number): number {
+  public stepPhysics(dt: number, powerFactor: number, fatigueFactor = 0): number {
     const safeDt = Math.max(dt, 1e-4);
+    const clampedFatigue = clamp(fatigueFactor, 0, 1);
 
     // 1. Transição suave de controle (blend sobe rápido ao ativar e desce suave ao soltar)
     const blendRate = this.isActive ? 14 : 7.5;
@@ -212,15 +218,32 @@ export class Hand {
       return 0;
     }
 
-    // 3. Acompanhamento físico do alvo (escudo é levemente mais firme/pesado que espada)
+    // 3. Acompanhamento físico do alvo:
+    //    Com powerFactor caindo (1.0 -> 0.68 -> 0.22 nos 5s de exaustão), a arma
+    //    fica progressivamente mais lenta e pesada na mão!
     const baseFollow = this.equippedItem === 'SHIELD' ? 22 : 28;
-    const followRate = baseFollow * powerFactor;
+    const agilityCurve = 0.14 + 0.86 * powerFactor * powerFactor;
+    const followRate = baseFollow * agilityCurve;
     const alpha = 1 - Math.exp(-followRate * safeDt);
+
+    // Tremor muscular progressivo nos 5s de fadiga antes do drop da arma/escudo
+    let tremorTargetX = 0;
+    let tremorTargetY = 0;
+    let tremorAngle = 0;
+    if (clampedFatigue > 0.03 && this.equippedItem !== 'EMPTY') {
+      this.fatigueTremorClock += safeDt * (32 + clampedFatigue * 34);
+      const sideOffset = this.side === 'LEFT' ? 1.7 : 0;
+      const posAmp = clampedFatigue * clampedFatigue * 7.5 + clampedFatigue * 2.4;
+      tremorTargetX = Math.sin(this.fatigueTremorClock + sideOffset) * posAmp;
+      tremorTargetY = Math.cos(this.fatigueTremorClock * 1.29 + sideOffset) * posAmp;
+      tremorAngle =
+        Math.sin(this.fatigueTremorClock * 1.47 + sideOffset) * (0.04 + clampedFatigue * 0.16);
+    }
 
     const prevX = this.currentX;
     const prevY = this.currentY;
-    this.currentX += (this.targetX - this.currentX) * alpha;
-    this.currentY += (this.targetY - this.currentY) * alpha;
+    this.currentX += (this.targetX + tremorTargetX - this.currentX) * alpha;
+    this.currentY += (this.targetY + tremorTargetY - this.currentY) * alpha;
 
     this.vx = (this.currentX - prevX) / safeDt;
     this.vy = (this.currentY - prevY) / safeDt;
@@ -260,11 +283,11 @@ export class Hand {
       // Escudo portátil: ao ativar com o clique, firma à frente do corpo protegendo
       // perpendicularmente ao vetor ombro->mão, com custo zero em movimento estratégico!
       this.motionMode = 'GUARD_ACTIVE';
-      const targetAngle = polarAngle;
+      const targetAngle = polarAngle + tremorAngle;
       const dItem = shortestAngleDelta(this.itemAngle, targetAngle);
       this.itemAngle += dItem * (1 - Math.exp(-20 * safeDt));
 
-      this.intensity = clamp(this.smoothedSpeed / 420, 0.15, 1);
+      this.intensity = clamp(this.smoothedSpeed / 420, 0.15, 1) * powerFactor;
       // Só gasta um mínimo de stamina se o jogador chacoalhar o escudo freneticamente
       if (this.smoothedSpeed > 440) {
         staminaCost = ((this.smoothedSpeed - 440) / 140) * 9 * safeDt;
@@ -285,35 +308,36 @@ export class Hand {
       this.motionMode = 'FRENETIC';
       // No giro frenético, a lâmina inclina seguindo o impulso tangencial do giro
       const swingLead = clamp(this.angularSpeed * 0.06, -0.78, 0.78);
-      const targetAngle = polarAngle + swingLead;
+      const targetAngle = polarAngle + swingLead + tremorAngle;
       this.itemAngle += shortestAngleDelta(this.itemAngle, targetAngle) * (1 - Math.exp(-22 * safeDt));
 
-      this.intensity = 1.0;
+      this.intensity = 1.0 * powerFactor;
       const excess = Math.max(0, this.smoothedSpeed - 300) / 100;
       staminaCost = (14 + excess * excess * 4.5) * safeDt;
     } else if (isLinearThrust) {
       // REGRA DO DESIGN: movimento curto e direto -> espada NÃO gira, segue linha reta ("facada/espadada direta")!
       this.motionMode = 'THRUST';
-      const thrustAngle = Math.atan2(this.vy, this.vx);
+      const thrustAngle = Math.atan2(this.vy, this.vx) + tremorAngle;
       this.itemAngle += shortestAngleDelta(this.itemAngle, thrustAngle) * (1 - Math.exp(-26 * safeDt));
 
-      this.intensity = clamp((radialSpeed - 150) / 360, 0.35, 0.9);
+      this.intensity = clamp((radialSpeed - 150) / 360, 0.35, 0.9) * powerFactor;
       // Estocada precisa consome pouca stamina (recompensa precisão!)
       staminaCost = (5.5 + (radialSpeed - 185) * 0.015) * safeDt;
     } else if (isSwing) {
       this.motionMode = 'SWING';
       const swingLead = clamp(this.angularSpeed * 0.055, -0.58, 0.58);
-      const targetAngle = polarAngle + swingLead;
+      const targetAngle = polarAngle + swingLead + tremorAngle;
       this.itemAngle += shortestAngleDelta(this.itemAngle, targetAngle) * (1 - Math.exp(-20 * safeDt));
 
-      this.intensity = clamp(this.smoothedSpeed / 560, 0.4, 0.88);
+      this.intensity = clamp(this.smoothedSpeed / 560, 0.4, 0.88) * powerFactor;
       const excess = Math.max(0, this.smoothedSpeed - 220) / 110;
       staminaCost = (8 + excess * 7.5) * safeDt;
     } else {
       // REGRA DO DESIGN: movimento lento/estratégico -> stamina permanece preservada (0 gasto!)
       this.motionMode = 'CONTROLLED';
-      this.itemAngle += shortestAngleDelta(this.itemAngle, polarAngle) * (1 - Math.exp(-16 * safeDt));
-      this.intensity = clamp(this.smoothedSpeed / 260, 0, 0.3);
+      this.itemAngle +=
+        shortestAngleDelta(this.itemAngle, polarAngle + tremorAngle) * (1 - Math.exp(-16 * safeDt));
+      this.intensity = clamp(this.smoothedSpeed / 260, 0, 0.3) * powerFactor;
       staminaCost = 0;
     }
 

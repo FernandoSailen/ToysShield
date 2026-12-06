@@ -425,6 +425,21 @@ body {
   border-radius: 999px;
   padding: 4px;
   box-shadow: 0 8px 22px rgba(15, 24, 14, 0.34), inset 0 1px 0 rgba(255, 252, 244, 0.8);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.stamina-vertical-shell.overload {
+  border-color: #c23028;
+  box-shadow: 0 0 18px rgba(219, 62, 52, 0.72), inset 0 0 8px rgba(219, 62, 52, 0.35);
+  animation: stamina-shell-tremble 0.14s linear infinite;
+}
+
+@keyframes stamina-shell-tremble {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(-1.5px, 1px); }
+  50% { transform: translate(1.5px, -1px); }
+  75% { transform: translate(-1px, -1px); }
+  100% { transform: translate(1px, 1px); }
 }
 
 .stamina-vertical-track {

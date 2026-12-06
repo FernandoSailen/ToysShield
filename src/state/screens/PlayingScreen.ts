@@ -116,6 +116,7 @@ export class PlayingScreen implements ScreenState {
   private topHudEl: HTMLDivElement | null = null;
   private bottomSystemUiEl: HTMLDivElement | null = null;
   private hudStatusPill: HTMLSpanElement | null = null;
+  private staminaShellEl: HTMLDivElement | null = null;
   private staminaFillEl: HTMLDivElement | null = null;
   private leftHandChipEl: HTMLSpanElement | null = null;
   private rightHandChipEl: HTMLSpanElement | null = null;
@@ -185,6 +186,7 @@ export class PlayingScreen implements ScreenState {
     this.playerStumbleTimer = 0;
     this.stamina.current = this.stamina.max;
     this.stamina.exhausted = false;
+    this.stamina.gripOverload = 0;
     this.dualHands.releaseHands();
     this.dualHands.syncInventory(
       this.inventory.leftHandItem,
@@ -245,6 +247,7 @@ export class PlayingScreen implements ScreenState {
       </div>
     `;
     context.uiLayer.appendChild(staminaDock);
+    this.staminaShellEl = staminaDock.querySelector<HTMLDivElement>('.stamina-vertical-shell');
     this.staminaFillEl = staminaDock.querySelector<HTMLDivElement>('#stamina-fill');
 
     // HUD Inferior das Duas Mãos (UI do sistema — ocultável ao vivo nas Configurações!)
@@ -318,6 +321,7 @@ export class PlayingScreen implements ScreenState {
     this.topHudEl = null;
     this.bottomSystemUiEl = null;
     this.hudStatusPill = null;
+    this.staminaShellEl = null;
     this.staminaFillEl = null;
     this.leftHandChipEl = null;
     this.rightHandChipEl = null;
@@ -419,7 +423,18 @@ export class PlayingScreen implements ScreenState {
         isRunningFast,
       );
 
-      // Etapa 6.1: se exigiu demais sem stamina, a mão perde firmeza e solta a arma/escudo!
+      // Etapa 6.1 refinada: feedback progressivo de screen shake ao longo dos 5s de fadiga!
+      if (
+        handStep.isPushingWhileExhausted &&
+        this.stamina.exhausted &&
+        this.stamina.gripOverload > 0.03
+      ) {
+        // Cresce de tremor sutil (0.16) até vibração intensa (0.64) no 5º segundo antes de cair!
+        const fatigueTrauma = 0.16 + this.stamina.gripOverload * 0.48;
+        this.screenShake.applySustainedFloor(fatigueTrauma);
+      }
+
+      // Etapa 6.1: após >= 5s exigindo sem stamina, a mão cede e solta a arma/escudo!
       for (const droppedSide of handStep.exhaustionDroppedSides) {
         this.dropHandByExhaustion(droppedSide);
       }
@@ -785,6 +800,11 @@ export class PlayingScreen implements ScreenState {
       this.staminaFillEl.style.height = `${pct}%`;
       this.staminaFillEl.classList.toggle('exhausted', this.stamina.exhausted);
       this.staminaFillEl.classList.toggle('low', !this.stamina.exhausted && pct < 30);
+    }
+
+    if (this.staminaShellEl) {
+      const isOverloading = this.stamina.exhausted && this.stamina.gripOverload > 0.04;
+      this.staminaShellEl.classList.toggle('overload', isOverloading);
     }
 
     if (this.leftHandChipEl) {

@@ -1,15 +1,15 @@
 /**
  * ============================================================================
  * ARQUIVO: src/core/combat/StaminaSystem.ts
- * CAMADA: core/combat (Simulação Pura — Economia de Stamina e Fadiga de Pegada)
- * RESPONSABILIDADE: Gerenciar o fôlego do personagem (corrida, frenagem, golpes
- *                   e bloqueios):
- *                   - Tanque ampliado (160) para suportar duelos prolongados;
- *                   - Caminhar e movimentos lentos preservam/regeneram stamina;
- *                   - Correr e ataques intensos drenam stamina;
- *                   - Exigir demais já sem fôlego acumula fadiga de pegada
- *                     (gripOverload), podendo fazer o boneco soltar a arma ou
- *                     o escudo no chão!
+ * CAMADA: core/combat (Simulação Pura — Economia de Stamina e Fadiga de 5s)
+ * RESPONSABILIDADE: Gerenciar o fôlego do personagem (tanque 160) e a curva
+ *                   progressiva de fadiga de pegada (gripOverload: 0 -> 1 ao
+ *                   longo de pelo menos 5 segundos de esforço contínuo sem
+ *                   fôlego):
+ *                   - Durante os 5s, a mão vai ficando progressivamente mais
+ *                     lenta e fraca (getPowerFactor() cai até 0.22);
+ *                   - Só ao atingir 1.0 (5s exigindo sem fôlego) a pegada cede
+ *                     e solta a arma/escudo no chão.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/math/MathUtils.ts
@@ -18,7 +18,10 @@
  * ============================================================================
  */
 
-import { clamp } from '../math/MathUtils.ts';
+import { clamp, lerp } from '../math/MathUtils.ts';
+
+/** Tempo mínimo (segundos) exigindo sem fôlego antes de a mão ceder e soltar a arma */
+export const EXHAUSTION_DROP_DURATION_SEC = 5.0;
 
 export class StaminaSystem {
   public readonly max: number;
@@ -28,14 +31,15 @@ export class StaminaSystem {
   public exhausted = false;
 
   /**
-   * Acumulador de sobrecarga nas mãos quando o jogador insiste em forçar
-   * golpes/movimentos intensos já sem fôlego (0..1 -> ao atingir 1, solta o item!).
+   * Progresso de fadiga de pegada (0.0 -> 1.0 em 5 segundos de sobrecarga).
+   * Usado para desacelerar a arma, reduzir força dos golpes, tremer a mão e
+   * aumentar progressivamente o screen shake antes do drop!
    */
   public gripOverload = 0;
 
   /**
-   * Multiplicador de resistência à queda de arma (1.0 normal; reduzido pela
-   * Poção Vermelha na Etapa 6.6 para quase zerar a chance de soltar a arma!).
+   * Multiplicador de suscetibilidade à queda de arma (1.0 normal; reduzido pela
+   * Poção Vermelha na Etapa 6.6).
    */
   public dropSusceptibility = 1.0;
 
@@ -54,7 +58,7 @@ export class StaminaSystem {
   }
 
   /**
-   * Consome stamina. Retorna false se o jogador estiver sem fôlego (zerado).
+   * Consome stamina. Retorna false se o jogador estiver sem fôlego.
    */
   public consume(amount: number): boolean {
     if (amount <= 0) {
@@ -74,16 +78,21 @@ export class StaminaSystem {
   }
 
   /**
-   * Registra sobrecarga de pegada quando o jogador continua exigindo das mãos
-   * já estando exausto (ou muito próximo de zero).
-   * Retorna true no instante em que a pegada falha e a arma/escudo deve cair!
+   * Acumula sobrecarga de pegada (0 -> 1 ao longo de >= 5s) quando o jogador
+   * continua exigindo já estando exausto.
+   * Retorna true somente quando atingir 1.0 (hora de soltar o item!).
    */
-  public registerOverexertion(amount: number): boolean {
-    if (!this.exhausted && this.current > this.max * 0.06) {
+  public registerOverexertion(fractionDelta: number): boolean {
+    if (!this.exhausted && this.current > this.max * 0.05) {
       return false;
     }
 
-    this.gripOverload += amount * this.dropSusceptibility;
+    this.gripOverload = clamp(
+      this.gripOverload + fractionDelta * this.dropSusceptibility,
+      0,
+      1.05,
+    );
+
     if (this.gripOverload >= 1.0) {
       this.gripOverload = 0;
       return true;
@@ -92,12 +101,13 @@ export class StaminaSystem {
   }
 
   /**
-   * Atualiza o atraso de regeneração, a recuperação de fôlego e o alívio
-   * da sobrecarga de pegada quando o jogador descansa.
+   * Atualiza o atraso de regeneração, recuperação de fôlego e alívio gradual
+   * da sobrecarga de pegada quando o jogador deixa de forçar.
    */
   public update(dt: number, isExertingEffort: boolean): void {
     if (!isExertingEffort || !this.exhausted) {
-      this.gripOverload = Math.max(0, this.gripOverload - dt * 1.15);
+      // Alivia gradualmente a tensão na mão quando o jogador dá uma folga
+      this.gripOverload = Math.max(0, this.gripOverload - dt * 0.42);
     }
 
     if (isExertingEffort) {
@@ -125,7 +135,17 @@ export class StaminaSystem {
     return this.current / this.max;
   }
 
+  /**
+   * Fator progressivo de velocidade e força das mãos:
+   * - Saudável: 1.0 (100% ágil e forte);
+   * - Exausto no início (gripOverload = 0): 0.68;
+   * - Ao longo dos 5 segundos de sobrecarga (gripOverload -> 1): cai
+   *   progressivamente até 0.22 (arma visivelmente lenta, pesada e sem força!).
+   */
   public getPowerFactor(): number {
-    return this.exhausted ? 0.56 : 1.0;
+    if (!this.exhausted) {
+      return 1.0;
+    }
+    return lerp(0.68, 0.22, clamp(this.gripOverload, 0, 1));
   }
 }
