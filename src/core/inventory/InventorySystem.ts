@@ -191,6 +191,28 @@ export class InventorySystem {
   }
 
   /**
+   * Recolhe um item do chão tentando equipá-lo primeiro na mão vazia específica
+   * que se esticou para pegá-lo (Etapa 6.2). Se a mão já estiver ocupada, cai no
+   * fluxo padrão (outra mão vazia ou bolsa).
+   */
+  public pickupItemIntoHand(
+    item: GameItem,
+    preferredSide: HandSide,
+  ): 'LEFT_HAND' | 'RIGHT_HAND' | 'BAG' {
+    if (preferredSide === 'LEFT' && !this.leftHandItem) {
+      this.leftHandItem = item;
+      this.notify();
+      return 'LEFT_HAND';
+    }
+    if (preferredSide === 'RIGHT' && !this.rightHandItem) {
+      this.rightHandItem = item;
+      this.notify();
+      return 'RIGHT_HAND';
+    }
+    return this.pickupItem(item);
+  }
+
+  /**
    * Recolhe um item do chão: prioriza uma mão vazia (coerente com escudo/espada),
    * senão guarda com posição orgânica dentro da bolsa.
    */

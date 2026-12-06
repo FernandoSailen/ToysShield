@@ -40,7 +40,7 @@ import {
   type PlayerGuardInput,
 } from '../../core/entities/Player.ts';
 import { InventorySystem } from '../../core/inventory/InventorySystem.ts';
-import { clamp, DEG, positiveMod, TAU } from '../../core/math/MathUtils.ts';
+import { clamp, DEG, positiveMod, smoothstep, TAU } from '../../core/math/MathUtils.ts';
 import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import { DroppedItem } from '../../core/world/DroppedItem.ts';
@@ -66,8 +66,20 @@ import { mountSettingsControls } from './SettingsScreen.ts';
 type OverlayMode = 'CLOSED' | 'INVENTORY' | 'ESC_MENU' | 'ESC_SETTINGS';
 
 const CAM_PITCH_SIN = Math.sin(26 * DEG);
-const PICKUP_RADIUS = 68;
+const PICKUP_RADIUS = 72;
+const AUTO_REACH_RADIUS = 112;
+const PICKUP_GRAB_DURATION = 0.11;
+const PICKUP_RETRACT_DURATION = 0.14;
 const SOLID_BODY_RADIUS = 16;
+
+interface ActivePickupReach {
+  side: HandSide;
+  drop: DroppedItem;
+  phase: 'EXTENDING' | 'RETRACTING';
+  elapsed: number;
+  lastLocalX: number;
+  lastLocalY: number;
+}
 
 export class PlayingScreen implements ScreenState {
   public readonly id: ScreenId = 'PLAYING';
@@ -88,6 +100,8 @@ export class PlayingScreen implements ScreenState {
   private readonly dualHands: DualHandController;
   private readonly combatPhysics: CombatPhysics;
   private readonly droppedItems: DroppedItem[] = [];
+  /** Sequência curta de esticar a mão vazia -> agarrar -> recolher o drop ao apertar [F] */
+  private activePickup: ActivePickupReach | null = null;
 
   // Estado de integridade / feedback físico do jogador no duelo
   private readonly playerMaxHealth = 100;
@@ -187,6 +201,9 @@ export class PlayingScreen implements ScreenState {
     this.stamina.current = this.stamina.max;
     this.stamina.exhausted = false;
     this.stamina.gripOverload = 0;
+    this.activePickup = null;
+    this.dualHands.leftHand.reachBlend = 0;
+    this.dualHands.rightHand.reachBlend = 0;
     this.dualHands.releaseHands();
     this.dualHands.syncInventory(
       this.inventory.leftHandItem,
@@ -560,10 +577,12 @@ export class PlayingScreen implements ScreenState {
       }
     }
 
-    // 6. Atualiza itens dropados, efeitos, câmera, vento e grama (com ambos os bonecos!)
+    // 6. Atualiza itens dropados, esticada automática da mão vazia (Etapa 6.2), efeitos, câmera, vento e grama
     for (const drop of this.droppedItems) {
       drop.update(dt, this.world);
     }
+
+    this.updateEmptyHandDropReach(dt, isPlayingActive);
 
     this.sparkSystem.update(dt);
     this.screenShake.update(dt);
@@ -760,9 +779,9 @@ export class PlayingScreen implements ScreenState {
     }
   }
 
-  private findNearestDroppedItem(): DroppedItem | null {
+  private findNearestDroppedItem(maxRadius = PICKUP_RADIUS): DroppedItem | null {
     let best: DroppedItem | null = null;
-    let bestDist = PICKUP_RADIUS;
+    let bestDist = maxRadius;
 
     for (const drop of this.droppedItems) {
       const d = this.player.position.distanceTo(drop.position);
@@ -774,14 +793,164 @@ export class PlayingScreen implements ScreenState {
     return best;
   }
 
+  /**
+   * Converte a posição atual de um drop no chão para o espaço local do boneco
+   * (unidades do protótipo relativo aos pés) para o IK da mão vazia mirar exato!
+   */
+  private dropToLocalProto(drop: DroppedItem): { x: number; y: number } {
+    const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
+    return {
+      x: (drop.position.x - this.player.position.x) / scale,
+      y: (drop.position.y - drop.z - 6 - this.player.position.y) / scale,
+    };
+  }
+
+  /**
+   * Escolhe qual mão VAZIA deve esticar em direção ao drop.
+   * Regra da Etapa 6.2: se ambas as mãos estiverem ocupadas, retorna null
+   * (mão ocupada NUNCA estica em direção ao drop!).
+   */
+  private selectEmptyHandForDrop(
+    drop: DroppedItem,
+    requireNotClicked: boolean,
+  ): HandSide | null {
+    const lh = this.dualHands.leftHand;
+    const rh = this.dualHands.rightHand;
+
+    const leftAvail = lh.equippedItem === 'EMPTY' && (!requireNotClicked || !lh.isActive);
+    const rightAvail = rh.equippedItem === 'EMPTY' && (!requireNotClicked || !rh.isActive);
+
+    if (!leftAvail && !rightAvail) return null;
+    if (leftAvail && !rightAvail) return 'LEFT';
+    if (rightAvail && !leftAvail) return 'RIGHT';
+
+    // Se uma das mãos vazias já está esticada em direção ao drop, mantém a continuidade dela!
+    if (lh.reachBlend > rh.reachBlend + 0.18) return 'LEFT';
+    if (rh.reachBlend > lh.reachBlend + 0.18) return 'RIGHT';
+
+    // Ambas vazias: escolhe o braço mais natural para o lado do drop (ou tipo do item)
+    const dx = drop.position.x - this.player.position.x;
+    if (dx < -10) return 'LEFT';
+    if (dx > 10) return 'RIGHT';
+    return drop.item.kind === 'SHIELD' ? 'LEFT' : 'RIGHT';
+  }
+
+  /**
+   * Etapa 6.2: estica automaticamente a mão vazia em direção ao drop próximo
+   * e anima o avanço + recolhimento ao coletar com [F].
+   */
+  private updateEmptyHandDropReach(dt: number, isPlayingActive: boolean): void {
+    const lh = this.dualHands.leftHand;
+    const rh = this.dualHands.rightHand;
+
+    if (!isPlayingActive) {
+      if (this.activePickup?.phase === 'EXTENDING') {
+        this.activePickup = null;
+      }
+      lh.stepAutoReach(dt, 0, 0, 0, 12);
+      rh.stepAutoReach(dt, 0, 0, 0, 12);
+      return;
+    }
+
+    // 1. Sequência ativa de coleta [F] com mão vazia (esticar -> pegar -> recolher)
+    if (this.activePickup) {
+      const ap = this.activePickup;
+      const activeHand = ap.side === 'LEFT' ? lh : rh;
+      const otherHand = ap.side === 'LEFT' ? rh : lh;
+      otherHand.stepAutoReach(dt, 0, 0, 0, 14);
+      ap.elapsed += dt;
+
+      if (ap.phase === 'EXTENDING') {
+        const dropIdx = this.droppedItems.indexOf(ap.drop);
+        if (dropIdx === -1 || activeHand.equippedItem !== 'EMPTY') {
+          this.activePickup = null;
+          activeHand.stepAutoReach(dt, 0, 0, 0, 16);
+          return;
+        }
+
+        const local = this.dropToLocalProto(ap.drop);
+        ap.lastLocalX = local.x;
+        ap.lastLocalY = local.y;
+        activeHand.stepAutoReach(dt, 1.0, local.x, local.y, 34);
+
+        if (ap.elapsed >= PICKUP_GRAB_DURATION) {
+          this.droppedItems.splice(dropIdx, 1);
+          this.inventory.pickupItemIntoHand(ap.drop.item, ap.side);
+          this.soundEffects.playPickup();
+          ap.phase = 'RETRACTING';
+          ap.elapsed = 0;
+        }
+        return;
+      }
+
+      // Fase RETRACTING: puxa o item recém-agarrado do chão de volta à postura natural
+      if (activeHand.isActive) {
+        this.activePickup = null;
+        activeHand.stepAutoReach(dt, 0, 0, 0, 28);
+        return;
+      }
+
+      const retractT = clamp(ap.elapsed / PICKUP_RETRACT_DURATION, 0, 1);
+      activeHand.stepAutoReach(dt, 1 - retractT, ap.lastLocalX, ap.lastLocalY, 24);
+      if (retractT >= 1) {
+        this.activePickup = null;
+      }
+      return;
+    }
+
+    // 2. Proximidade passiva: se houver um drop perto e uma mão VAZIA livre, estica automaticamente!
+    const nearDrop = this.findNearestDroppedItem(AUTO_REACH_RADIUS);
+    const chosenSide = nearDrop ? this.selectEmptyHandForDrop(nearDrop, true) : null;
+
+    if (nearDrop && chosenSide) {
+      const dist = this.player.position.distanceTo(nearDrop.position);
+      const reachFactor = smoothstep(AUTO_REACH_RADIUS, 54, dist) * 0.94;
+      const local = this.dropToLocalProto(nearDrop);
+
+      if (chosenSide === 'LEFT') {
+        lh.stepAutoReach(dt, reachFactor, local.x, local.y, 12);
+        rh.stepAutoReach(dt, 0, 0, 0, 12);
+      } else {
+        rh.stepAutoReach(dt, reachFactor, local.x, local.y, 12);
+        lh.stepAutoReach(dt, 0, 0, 0, 12);
+      }
+    } else {
+      // Mãos ocupadas ou nenhum drop próximo -> nenhuma mão estica!
+      lh.stepAutoReach(dt, 0, 0, 0, 12);
+      rh.stepAutoReach(dt, 0, 0, 0, 12);
+    }
+  }
+
   private handlePickupNearest(): void {
-    const nearest = this.findNearestDroppedItem();
+    const nearest = this.findNearestDroppedItem(PICKUP_RADIUS);
     if (!nearest) return;
 
+    // Evita duplicar coleta caso já esteja no meio da animação de 0.11s para este mesmo item
+    if (this.activePickup?.phase === 'EXTENDING' && this.activePickup.drop === nearest) {
+      return;
+    }
+
+    // Se há uma mão vazia, dispara a animação de esticar e agarrar diretamente com ela!
+    const emptySide = this.selectEmptyHandForDrop(nearest, false);
+    if (emptySide) {
+      const local = this.dropToLocalProto(nearest);
+      this.activePickup = {
+        side: emptySide,
+        drop: nearest,
+        phase: 'EXTENDING',
+        elapsed: 0,
+        lastLocalX: local.x,
+        lastLocalY: local.y,
+      };
+      return;
+    }
+
+    // Ambas as mãos ocupadas: guarda direto na bolsa sem esticar nenhum braço!
     const idx = this.droppedItems.indexOf(nearest);
     if (idx !== -1) {
       this.droppedItems.splice(idx, 1);
       this.inventory.pickupItem(nearest.item);
+      this.soundEffects.playPickup();
     }
   }
 

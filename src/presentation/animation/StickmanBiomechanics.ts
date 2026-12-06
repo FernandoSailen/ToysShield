@@ -545,17 +545,25 @@ function projectSkeletonToPose(
     let itemAngle = Math.atan2(ph[1] - pe[1], ph[0] - pe[0]);
 
     if (controlledHand) {
-      const blend = controlledHand.controlBlend;
+      const mouseBlend = controlledHand.controlBlend;
+      // Etapa 6.2: esticada automática da mão vazia rumo ao drop (cede espaço suave se o mouse clicar!)
+      const reachBlend = controlledHand.reachBlend * (1 - mouseBlend);
+      const totalBlend = clamp(mouseBlend + reachBlend, 0, 1);
 
-      if (blend > 0.005) {
+      if (totalBlend > 0.005) {
         const sc = ps[2];
         const mouseHandX = ps[0] + controlledHand.currentX * sc;
         const mouseHandY = ps[1] + controlledHand.currentY * sc;
+        const reachHandX = controlledHand.reachTargetLocalX;
+        const reachHandY = controlledHand.reachTargetLocalY;
 
-        // Blend suave entre a posição da animação de corrida/idle e o alvo do mouse
+        const overrideX = (mouseHandX * mouseBlend + reachHandX * reachBlend) / totalBlend;
+        const overrideY = (mouseHandY * mouseBlend + reachHandY * reachBlend) / totalBlend;
+
+        // Blend suave entre a posição da animação de corrida/idle e o alvo (mouse ou drop)
         const blendedHand: Vec2 = [
-          lerp(ph[0], mouseHandX, blend),
-          lerp(ph[1], mouseHandY, blend),
+          lerp(ph[0], overrideX, totalBlend),
+          lerp(ph[1], overrideY, totalBlend),
         ];
 
         const bendSide: 1 | -1 = armIdx === 0 ? 1 : -1;
@@ -569,17 +577,17 @@ function projectSkeletonToPose(
 
         // Suaviza o cotovelo também para evitar salto no início do blend
         pe = [
-          lerp(pe[0], solved.elbow[0], blend),
-          lerp(pe[1], solved.elbow[1], blend),
+          lerp(pe[0], solved.elbow[0], totalBlend),
+          lerp(pe[1], solved.elbow[1], totalBlend),
           sc,
-          ps[3] - 12 * blend,
+          ps[3] - 12 * totalBlend,
         ];
-        ph = [solved.hand[0], solved.hand[1], sc, ps[3] - 24 * blend];
-        depthBoost = 28 * blend;
+        ph = [solved.hand[0], solved.hand[1], sc, ps[3] - 24 * totalBlend];
+        depthBoost = 28 * totalBlend;
 
         const naturalAngle = Math.atan2(ph[1] - pe[1], ph[0] - pe[0]);
         itemAngle =
-          naturalAngle + shortestAngleDelta(naturalAngle, controlledHand.itemAngle) * blend;
+          naturalAngle + shortestAngleDelta(naturalAngle, controlledHand.itemAngle) * mouseBlend;
       }
 
       // Registra rastro da ponta da espada em ataques ativos (Estocada / Corte / Giro)
@@ -2146,38 +2154,52 @@ export function computeCombatGuardPose(
       itemAngle = Math.atan2(tipRefP[1] - ph[1], tipRefP[0] - ph[0]);
     }
 
-    // Liberdade total 360° de tela via IK 2D para a Espada (e qualquer mão não-Escudo)
-    if (controlledHand && !isShield && controlledHand.controlBlend > 0.005) {
-      const blend = controlledHand.controlBlend;
-      const sc = ps[2];
-      const mouseHandX = ps[0] + controlledHand.currentX * sc;
-      const mouseHandY = ps[1] + controlledHand.currentY * sc;
+    // Liberdade total 360° de tela via IK 2D para a Espada (e esticada automática da mão vazia!)
+    if (controlledHand) {
+      const mouseBlend = !isShield ? controlledHand.controlBlend : 0;
+      const reachBlend = controlledHand.reachBlend * (1 - controlledHand.controlBlend);
+      const totalBlend = clamp(mouseBlend + reachBlend, 0, 1);
 
-      const blendedHand: Vec2 = [
-        lerp(ph[0], mouseHandX, blend),
-        lerp(ph[1], mouseHandY, blend),
-      ];
+      if (totalBlend > 0.005) {
+        const sc = ps[2];
+        const mouseHandX = ps[0] + controlledHand.currentX * sc;
+        const mouseHandY = ps[1] + controlledHand.currentY * sc;
+        const reachHandX = controlledHand.reachTargetLocalX;
+        const reachHandY = controlledHand.reachTargetLocalY;
 
-      const bendSide: 1 | -1 = armIdx === 0 ? 1 : -1;
-      const solved = solveArmIK2D(
-        [ps[0], ps[1]],
-        blendedHand,
-        C.UA * sc,
-        C.FA * sc,
-        bendSide,
-      );
+        const overrideX = (mouseHandX * mouseBlend + reachHandX * reachBlend) / totalBlend;
+        const overrideY = (mouseHandY * mouseBlend + reachHandY * reachBlend) / totalBlend;
 
-      pe = [
-        lerp(pe[0], solved.elbow[0], blend),
-        lerp(pe[1], solved.elbow[1], blend),
-        sc,
-        ps[3] - 12 * blend,
-      ];
-      ph = [solved.hand[0], solved.hand[1], sc, ps[3] - 24 * blend];
-      depthBoost = 28 * blend;
+        const blendedHand: Vec2 = [
+          lerp(ph[0], overrideX, totalBlend),
+          lerp(ph[1], overrideY, totalBlend),
+        ];
 
-      itemAngle =
-        itemAngle + shortestAngleDelta(itemAngle, controlledHand.itemAngle) * blend;
+        const bendSide: 1 | -1 = armIdx === 0 ? 1 : -1;
+        const solved = solveArmIK2D(
+          [ps[0], ps[1]],
+          blendedHand,
+          C.UA * sc,
+          C.FA * sc,
+          bendSide,
+        );
+
+        pe = [
+          lerp(pe[0], solved.elbow[0], totalBlend),
+          lerp(pe[1], solved.elbow[1], totalBlend),
+          sc,
+          ps[3] - 12 * totalBlend,
+        ];
+        ph = [solved.hand[0], solved.hand[1], sc, ps[3] - 24 * totalBlend];
+        depthBoost = 28 * totalBlend;
+
+        const naturalAngle = Math.atan2(ph[1] - pe[1], ph[0] - pe[0]);
+        const targetAngle =
+          mouseBlend > 0.01
+            ? itemAngle + shortestAngleDelta(itemAngle, controlledHand.itemAngle) * mouseBlend
+            : naturalAngle;
+        itemAngle = itemAngle + shortestAngleDelta(itemAngle, targetAngle) * totalBlend;
+      }
     }
 
     const d1 = (ps[3] + pe[3]) * 0.5 - depthBoost * 0.6;

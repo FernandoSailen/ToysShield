@@ -76,6 +76,17 @@ export class Hand {
    */
   public controlBlend = 0;
 
+  /**
+   * Etapa 6.2 — Esticada automática da mão vazia em direção a um drop no chão:
+   * - reachBlend (0..1): intensidade da esticada automática rumo ao item;
+   * - reachTargetLocalX / Y: posição do drop no espaço local do boneco relativo
+   *   aos pés (unidades do protótipo, para IK exata a partir do ombro real!).
+   * - Jamais ativa quando a mão está ocupada (exceto retração suave pós-pegar).
+   */
+  public reachBlend = 0;
+  public reachTargetLocalX = 0;
+  public reachTargetLocalY = 0;
+
   /** Alvo desejado relativo ao ombro (unidades do protótipo, +x direita, +y baixo) */
   public targetX: number;
   public targetY: number;
@@ -175,6 +186,40 @@ export class Hand {
    */
   public moveTargetBy(dx: number, dy: number): void {
     this.setTargetClamped(this.targetX + dx, this.targetY + dy);
+  }
+
+  /**
+   * Atualiza suavemente a esticada automática da mão vazia em direção a um drop
+   * no chão (Etapa 6.2). Se targetBlend === 0, relaxa suavemente de volta à
+   * animação natural do corpo.
+   */
+  public stepAutoReach(
+    dt: number,
+    targetBlend: number,
+    targetLocalX: number,
+    targetLocalY: number,
+    blendSpeed = 12,
+  ): void {
+    const safeDt = Math.max(dt, 1e-4);
+    const clampedTarget = clamp(targetBlend, 0, 1);
+
+    if (clampedTarget > 0.005) {
+      if (this.reachBlend <= 0.02) {
+        // Inicia já apontando para o drop sem arrastar de uma coordenada antiga
+        this.reachTargetLocalX = targetLocalX;
+        this.reachTargetLocalY = targetLocalY;
+      } else {
+        const posAlpha = 1 - Math.exp(-18 * safeDt);
+        this.reachTargetLocalX += (targetLocalX - this.reachTargetLocalX) * posAlpha;
+        this.reachTargetLocalY += (targetLocalY - this.reachTargetLocalY) * posAlpha;
+      }
+    }
+
+    const rate = clampedTarget > this.reachBlend ? blendSpeed : Math.max(8, blendSpeed * 0.85);
+    this.reachBlend += (clampedTarget - this.reachBlend) * (1 - Math.exp(-rate * safeDt));
+    if (clampedTarget <= 0.001 && this.reachBlend < 0.008) {
+      this.reachBlend = 0;
+    }
   }
 
   /**
