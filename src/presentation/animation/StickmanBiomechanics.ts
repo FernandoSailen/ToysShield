@@ -146,6 +146,15 @@ export type StickmanDrawItem =
       scale: number;
       motionMode: HandMotionMode;
       activeBlend: number;
+    }
+  | {
+      kind: 'fist';
+      side: HandSide;
+      handX: number;
+      handY: number;
+      scale: number;
+      motionMode: HandMotionMode;
+      comboReadyGlow: number;
     };
 
 export interface RenderableStickmanPose {
@@ -548,7 +557,13 @@ function projectSkeletonToPose(
       const mouseBlend = controlledHand.controlBlend;
       // Etapa 6.2: esticada automática da mão vazia rumo ao drop (cede espaço suave se o mouse clicar!)
       const reachBlend = controlledHand.reachBlend * (1 - mouseBlend);
-      const totalBlend = clamp(mouseBlend + reachBlend, 0, 1);
+      const activeBlend = clamp(mouseBlend + reachBlend, 0, 1);
+      // Etapa 6.3: guarda alta quando mão vazia está pronta (punhos erguidos junto ao queixo/rosto!)
+      const guardBlend =
+        controlledHand.equippedItem === 'EMPTY'
+          ? controlledHand.highGuardBlend * (1 - activeBlend)
+          : 0;
+      const totalBlend = clamp(activeBlend + guardBlend, 0, 1);
 
       if (totalBlend > 0.005) {
         const sc = ps[2];
@@ -556,22 +571,39 @@ function projectSkeletonToPose(
         const mouseHandY = ps[1] + controlledHand.currentY * sc;
         const reachHandX = controlledHand.reachTargetLocalX;
         const reachHandY = controlledHand.reachTargetLocalY;
+        // Postura de Guarda Alta: punhos levantados protegendo rosto/queixo, cotovelos fechados!
+        const guardHandX = headP[0] + (armIdx === 0 ? 15 : -13) * headP[2];
+        const guardHandY = headP[1] + 15 * headP[2];
 
-        const overrideX = (mouseHandX * mouseBlend + reachHandX * reachBlend) / totalBlend;
-        const overrideY = (mouseHandY * mouseBlend + reachHandY * reachBlend) / totalBlend;
+        const overrideX =
+          (mouseHandX * mouseBlend + reachHandX * reachBlend + guardHandX * guardBlend) /
+          totalBlend;
+        const overrideY =
+          (mouseHandY * mouseBlend + reachHandY * reachBlend + guardHandY * guardBlend) /
+          totalBlend;
 
-        // Blend suave entre a posição da animação de corrida/idle e o alvo (mouse ou drop)
+        // Blend suave entre a posição da animação de corrida/idle e o alvo (mouse, drop ou guarda alta)
         const blendedHand: Vec2 = [
           lerp(ph[0], overrideX, totalBlend),
           lerp(ph[1], overrideY, totalBlend),
         ];
 
+        // No COMBO_PUNCH (mão direita após soltar a esquerda no timer), o ombro gira e o braço estica mais!
+        const extraReach =
+          controlledHand.equippedItem === 'EMPTY' && mouseBlend > 0.05
+            ? controlledHand.comboChargeTimer > 0
+              ? 16 * mouseBlend
+              : controlledHand.motionMode === 'PUNCH'
+                ? 5 * mouseBlend
+                : 0
+            : 0;
+
         const bendSide: 1 | -1 = armIdx === 0 ? 1 : -1;
         const solved = solveArmIK2D(
           [ps[0], ps[1]],
           blendedHand,
-          C.UA * sc,
-          C.FA * sc,
+          (C.UA + extraReach * 0.52) * sc,
+          (C.FA + extraReach * 0.48) * sc,
           bendSide,
         );
 
@@ -590,15 +622,22 @@ function projectSkeletonToPose(
           naturalAngle + shortestAngleDelta(naturalAngle, controlledHand.itemAngle) * mouseBlend;
       }
 
-      // Registra rastro da ponta da espada em ataques ativos (Estocada / Corte / Giro)
+      // Registra rastro da ponta da espada OU do punho em socos agressivos / COMBO_PUNCH!
       if (controlledHand.equippedItem === 'SWORD' && controlledHand.controlBlend > 0.35) {
         const swordLen = 58 * ph[2];
         const tipX = ph[0] + Math.cos(itemAngle) * swordLen;
         const tipY = ph[1] + Math.sin(itemAngle) * swordLen;
         controlledHand.pushTrailTip(tipX, tipY);
+      } else if (
+        controlledHand.equippedItem === 'EMPTY' &&
+        controlledHand.controlBlend > 0.3 &&
+        (controlledHand.motionMode === 'PUNCH' ||
+          controlledHand.motionMode === 'COMBO_PUNCH')
+      ) {
+        controlledHand.pushTrailTip(ph[0], ph[1]);
       }
 
-      // Item equipado (Espada, Escudo ou Poção) acompanha a mão no Z-sort real!
+      // Item equipado (Espada, Escudo ou Poção) OU punho fechado em guarda alta/soco no Z-sort real!
       if (controlledHand.equippedItem !== 'EMPTY') {
         zItems.push({
           depth: ph[3] - depthBoost - 2,
@@ -613,6 +652,23 @@ function projectSkeletonToPose(
             scale: ph[2],
             motionMode: controlledHand.motionMode,
             activeBlend: controlledHand.controlBlend,
+          },
+        });
+      } else if (
+        controlledHand.highGuardBlend > 0.25 ||
+        controlledHand.controlBlend > 0.2 ||
+        controlledHand.comboReadyGlow > 0.05
+      ) {
+        zItems.push({
+          depth: ph[3] - depthBoost - 3,
+          item: {
+            kind: 'fist',
+            side: controlledHand.side,
+            handX: ph[0],
+            handY: ph[1],
+            scale: ph[2],
+            motionMode: controlledHand.motionMode,
+            comboReadyGlow: controlledHand.comboReadyGlow,
           },
         });
       }
@@ -2154,11 +2210,16 @@ export function computeCombatGuardPose(
       itemAngle = Math.atan2(tipRefP[1] - ph[1], tipRefP[0] - ph[0]);
     }
 
-    // Liberdade total 360° de tela via IK 2D para a Espada (e esticada automática da mão vazia!)
+    // Liberdade total 360° de tela via IK 2D para Espada, esticada vazia e Guarda Alta/Socos!
     if (controlledHand) {
       const mouseBlend = !isShield ? controlledHand.controlBlend : 0;
       const reachBlend = controlledHand.reachBlend * (1 - controlledHand.controlBlend);
-      const totalBlend = clamp(mouseBlend + reachBlend, 0, 1);
+      const activeBlend = clamp(mouseBlend + reachBlend, 0, 1);
+      const guardBlend =
+        controlledHand.equippedItem === 'EMPTY'
+          ? controlledHand.highGuardBlend * (1 - activeBlend)
+          : 0;
+      const totalBlend = clamp(activeBlend + guardBlend, 0, 1);
 
       if (totalBlend > 0.005) {
         const sc = ps[2];
@@ -2166,21 +2227,36 @@ export function computeCombatGuardPose(
         const mouseHandY = ps[1] + controlledHand.currentY * sc;
         const reachHandX = controlledHand.reachTargetLocalX;
         const reachHandY = controlledHand.reachTargetLocalY;
+        const guardHandX = headP[0] + (armIdx === 0 ? 15 : -13) * headP[2];
+        const guardHandY = headP[1] + 15 * headP[2];
 
-        const overrideX = (mouseHandX * mouseBlend + reachHandX * reachBlend) / totalBlend;
-        const overrideY = (mouseHandY * mouseBlend + reachHandY * reachBlend) / totalBlend;
+        const overrideX =
+          (mouseHandX * mouseBlend + reachHandX * reachBlend + guardHandX * guardBlend) /
+          totalBlend;
+        const overrideY =
+          (mouseHandY * mouseBlend + reachHandY * reachBlend + guardHandY * guardBlend) /
+          totalBlend;
 
         const blendedHand: Vec2 = [
           lerp(ph[0], overrideX, totalBlend),
           lerp(ph[1], overrideY, totalBlend),
         ];
 
+        const extraReach =
+          controlledHand.equippedItem === 'EMPTY' && mouseBlend > 0.05
+            ? controlledHand.comboChargeTimer > 0
+              ? 16 * mouseBlend
+              : controlledHand.motionMode === 'PUNCH'
+                ? 5 * mouseBlend
+                : 0
+            : 0;
+
         const bendSide: 1 | -1 = armIdx === 0 ? 1 : -1;
         const solved = solveArmIK2D(
           [ps[0], ps[1]],
           blendedHand,
-          C.UA * sc,
-          C.FA * sc,
+          (C.UA + extraReach * 0.52) * sc,
+          (C.FA + extraReach * 0.48) * sc,
           bendSide,
         );
 
@@ -2269,6 +2345,33 @@ export function computeCombatGuardPose(
             : controlledHand?.controlBlend ?? 0,
         },
       });
+    } else if (controlledHand) {
+      if (
+        controlledHand.controlBlend > 0.3 &&
+        (controlledHand.motionMode === 'PUNCH' ||
+          controlledHand.motionMode === 'COMBO_PUNCH')
+      ) {
+        controlledHand.pushTrailTip(ph[0], ph[1]);
+      }
+
+      if (
+        controlledHand.highGuardBlend > 0.25 ||
+        controlledHand.controlBlend > 0.2 ||
+        controlledHand.comboReadyGlow > 0.05
+      ) {
+        zItems.push({
+          depth: ph[3] - depthBoost - 4,
+          item: {
+            kind: 'fist',
+            side,
+            handX: ph[0],
+            handY: ph[1],
+            scale: ph[2],
+            motionMode: controlledHand.motionMode,
+            comboReadyGlow: controlledHand.comboReadyGlow,
+          },
+        });
+      }
     }
   }
 

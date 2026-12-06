@@ -191,6 +191,28 @@ export class StickmanRenderer {
           item.motionMode,
           item.activeBlend,
         );
+      } else if (item.kind === 'fist') {
+        // Etapa 6.3: punho fechado em guarda alta / soco + brilho sutil da janela de combo!
+        ctx.save();
+        if (item.comboReadyGlow > 0.05) {
+          const glowR = (9.5 + (1 - item.comboReadyGlow) * 6) * item.scale;
+          ctx.beginPath();
+          ctx.arc(item.handX, item.handY, glowR, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255, 198, 62, ${(0.85 * item.comboReadyGlow).toFixed(2)})`;
+          ctx.lineWidth = 3.0 * item.scale;
+          ctx.stroke();
+        }
+        if (item.motionMode === 'COMBO_PUNCH') {
+          ctx.beginPath();
+          ctx.arc(item.handX, item.handY, 10.5 * item.scale, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 206, 92, 0.45)';
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(item.handX, item.handY, 5.1 * item.scale, 0, Math.PI * 2);
+        ctx.fillStyle = mainHeadColor;
+        ctx.fill();
+        ctx.restore();
       } else if (item.kind === 'frag') {
         ctx.save();
         ctx.translate(item.x, item.y);
@@ -249,6 +271,12 @@ export class StickmanRenderer {
       } else if (b.mode === 'FRENETIC') {
         rgb = '255, 168, 76';
         baseWidth = 9.0;
+      } else if (b.mode === 'PUNCH') {
+        rgb = '244, 248, 255';
+        baseWidth = 8.2;
+      } else if (b.mode === 'COMBO_PUNCH') {
+        rgb = '255, 204, 72';
+        baseWidth = 11.5;
       }
 
       ctx.strokeStyle = `rgba(${rgb}, ${(0.55 * lifeRatio).toFixed(3)})`;

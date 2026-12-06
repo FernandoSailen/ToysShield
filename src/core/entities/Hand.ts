@@ -34,7 +34,10 @@ export type EquippedItemKind = 'EMPTY' | 'SWORD' | 'SHIELD' | 'POTION';
  * - THRUST: movimento curto e reto para frente -> "estocada linear" sem girar;
  * - SWING: corte em arco com velocidade angular moderada/alta;
  * - FRENETIC: giro frenético de alta intensidade -> dreno alto de stamina;
- * - GUARD_ACTIVE: escudo firmado ativamente à frente do corpo.
+ * - GUARD_ACTIVE: escudo firmado ativamente à frente do corpo;
+ * - HIGH_GUARD: mão vazia erguida em guarda alta de combate perto do rosto;
+ * - PUNCH: soco agressivo de grande impulso com a mão vazia;
+ * - COMBO_PUNCH: soco direito turbinado no timing após soltar a mão esquerda!
  */
 export type HandMotionMode =
   | 'RELAXED'
@@ -42,7 +45,10 @@ export type HandMotionMode =
   | 'THRUST'
   | 'SWING'
   | 'FRENETIC'
-  | 'GUARD_ACTIVE';
+  | 'GUARD_ACTIVE'
+  | 'HIGH_GUARD'
+  | 'PUNCH'
+  | 'COMBO_PUNCH';
 
 export interface WeaponTrailPoint {
   /** Posição relativa ao centro do quadril/chão do boneco (unidades do protótipo) */
@@ -51,7 +57,7 @@ export interface WeaponTrailPoint {
   /** Idade do ponto em segundos */
   age: number;
   /** Modo de ataque que originou este ponto (muda cor/estilo do rastro) */
-  mode: 'THRUST' | 'SWING' | 'FRENETIC';
+  mode: 'THRUST' | 'SWING' | 'FRENETIC' | 'PUNCH' | 'COMBO_PUNCH';
 }
 
 /** Alcance máximo anatômico do braço em unidades do protótipo (UA=40 + FA=32 -> 71) */
@@ -86,6 +92,19 @@ export class Hand {
   public reachBlend = 0;
   public reachTargetLocalX = 0;
   public reachTargetLocalY = 0;
+
+  /**
+   * Etapa 6.3 — Combate Desarmado (Mãos Vazias):
+   * - highGuardBlend (0..1): postura de guarda alta (punhos junto ao queixo/rosto);
+   * - punchImpulse (0..1.25): impulso cinético do soco atual (para empurrão e dano);
+   * - comboChargeTimer: tempo restante de soco turbinado da mão direita (COMBO_PUNCH);
+   * - comboReadyGlow (0..1): brilho breve na mão direita avisando que a janela de
+   *   combo após soltar a mão esquerda está aberta!
+   */
+  public highGuardBlend = 0;
+  public punchImpulse = 0;
+  public comboChargeTimer = 0;
+  public comboReadyGlow = 0;
 
   /** Alvo desejado relativo ao ombro (unidades do protótipo, +x direita, +y baixo) */
   public targetX: number;
@@ -163,8 +182,25 @@ export class Hand {
   }
 
   /**
+   * Alcance máximo efetivo do braço: em COMBO_PUNCH (mão direita após soltar a
+   * esquerda no timer certo), o ombro avança e o braço estica ainda mais longe!
+   */
+  public getEffectiveMaxReach(): number {
+    if (this.equippedItem !== 'EMPTY') {
+      return HAND_MAX_REACH;
+    }
+    if (this.comboChargeTimer > 0) {
+      return HAND_MAX_REACH + 18;
+    }
+    if (this.motionMode === 'PUNCH') {
+      return HAND_MAX_REACH + 6;
+    }
+    return HAND_MAX_REACH;
+  }
+
+  /**
    * Define o alvo imediato da mão (ex: no instante do clique inicial),
-   * já respeitando o alcance anatômico [HAND_MIN_REACH, HAND_MAX_REACH].
+   * já respeitando o alcance anatômico [HAND_MIN_REACH, getEffectiveMaxReach()].
    */
   public setTargetClamped(x: number, y: number): void {
     const dist = Math.hypot(x, y);
@@ -174,7 +210,7 @@ export class Hand {
       return;
     }
 
-    const clamped = clamp(dist, HAND_MIN_REACH, HAND_MAX_REACH);
+    const clamped = clamp(dist, HAND_MIN_REACH, this.getEffectiveMaxReach());
     const scale = clamped / dist;
     this.targetX = x * scale;
     this.targetY = y * scale;
@@ -244,7 +280,10 @@ export class Hand {
       this.controlBlend = 0;
     }
 
-    // 2. Atualiza rastro existente (fade out rápido em 0.14s)
+    // 2. Atualiza rastro existente (fade out rápido em 0.14s) e timers de combo desarmado
+    this.comboChargeTimer = Math.max(0, this.comboChargeTimer - safeDt);
+    this.comboReadyGlow = Math.max(0, this.comboReadyGlow - safeDt * 2.4);
+
     for (let i = this.trail.length - 1; i >= 0; i--) {
       this.trail[i].age += safeDt;
       if (this.trail[i].age > 0.14) {
@@ -258,15 +297,40 @@ export class Hand {
       this.smoothedSpeed *= Math.exp(-12 * safeDt);
       this.angularSpeed = 0;
       this.intensity = 0;
-      this.motionMode = 'RELAXED';
+      this.punchImpulse = 0;
+      this.motionMode =
+        this.equippedItem === 'EMPTY' && this.highGuardBlend > 0.35
+          ? 'HIGH_GUARD'
+          : 'RELAXED';
       this.hasPrevAngle = false;
+
+      // Quando mão vazia está solta em guarda alta, retorna a posição física interna
+      // para próximo do queixo/rosto para que o próximo clique dispare um soco explosivo!
+      if (this.equippedItem === 'EMPTY') {
+        const guardX = this.side === 'LEFT' ? -15 : 16;
+        const guardY = -14;
+        const retAlpha = 1 - Math.exp(-14 * safeDt);
+        this.currentX += (guardX - this.currentX) * retAlpha;
+        this.currentY += (guardY - this.currentY) * retAlpha;
+        this.targetX = this.currentX;
+        this.targetY = this.currentY;
+      }
       return 0;
     }
 
     // 3. Acompanhamento físico do alvo:
-    //    Com powerFactor caindo (1.0 -> 0.68 -> 0.22 nos 5s de exaustão), a arma
-    //    fica progressivamente mais lenta e pesada na mão!
-    const baseFollow = this.equippedItem === 'SHIELD' ? 22 : 28;
+    //    - Mão vazia (soco) é super leve e explosiva (38, e 1.48x mais rápida no COMBO_PUNCH!);
+    //    - Com powerFactor caindo (1.0 -> 0.68 -> 0.22 nos 5s de exaustão), fica mais pesada!
+    const isUnarmed = this.equippedItem === 'EMPTY';
+    const isComboActive = isUnarmed && this.comboChargeTimer > 0;
+    const baseFollow =
+      this.equippedItem === 'SHIELD'
+        ? 22
+        : isUnarmed
+          ? isComboActive
+            ? 56
+            : 38
+          : 28;
     const agilityCurve = 0.14 + 0.86 * powerFactor * powerFactor;
     const followRate = baseFollow * agilityCurve;
     const alpha = 1 - Math.exp(-followRate * safeDt);
@@ -323,6 +387,40 @@ export class Hand {
 
     // 5. Classificação tática + orientação da arma/escudo + custo de stamina
     let staminaCost = 0;
+
+    if (this.equippedItem === 'EMPTY') {
+      // Etapa 6.3 — Combate Desarmado: guarda alta firme perto do rosto e socos
+      // agressivos de grande impulso (além do COMBO_PUNCH turbinado da mão direita!)
+      const punchAngle =
+        this.smoothedSpeed > 110 ? Math.atan2(this.vy, this.vx) : polarAngle;
+      this.itemAngle += shortestAngleDelta(this.itemAngle, punchAngle) * (1 - Math.exp(-26 * safeDt));
+
+      const isComboStrike =
+        this.comboChargeTimer > 0 &&
+        (radialSpeed > 70 || this.smoothedSpeed > 135 || radius > 42);
+      const isAggressivePunch =
+        radialSpeed > 135 || this.smoothedSpeed > 225;
+
+      if (isComboStrike) {
+        this.motionMode = 'COMBO_PUNCH';
+        this.intensity = clamp(0.88 + this.smoothedSpeed / 920, 0.88, 1.0) * powerFactor;
+        this.punchImpulse = clamp(0.95 + this.smoothedSpeed / 780, 0.95, 1.3) * powerFactor;
+        // Timing bem encaixado gasta menos stamina que socos aleatórios!
+        staminaCost = 5.5 * safeDt;
+      } else if (isAggressivePunch) {
+        this.motionMode = 'PUNCH';
+        this.intensity = clamp(this.smoothedSpeed / 440, 0.5, 0.96) * powerFactor;
+        this.punchImpulse = clamp(this.smoothedSpeed / 400, 0.58, 1.08) * powerFactor;
+        const excess = Math.max(0, this.smoothedSpeed - 210) / 110;
+        staminaCost = (7.2 + excess * 4.5) * safeDt;
+      } else {
+        this.motionMode = 'HIGH_GUARD';
+        this.intensity = clamp(this.smoothedSpeed / 260, 0, 0.25) * powerFactor;
+        this.punchImpulse = 0;
+        staminaCost = 0;
+      }
+      return staminaCost;
+    }
 
     if (this.equippedItem === 'SHIELD') {
       // Escudo portátil: ao ativar com o clique, firma à frente do corpo protegendo
@@ -390,15 +488,19 @@ export class Hand {
   }
 
   /**
-   * Registra a posição atual da ponta da espada no rastro quando em golpe ativo.
+   * Registra a posição atual da ponta da espada (ou do punho em soco!) no rastro.
    */
   public pushTrailTip(tipLocalX: number, tipLocalY: number): void {
-    if (
-      this.equippedItem !== 'SWORD' ||
-      (this.motionMode !== 'THRUST' &&
-        this.motionMode !== 'SWING' &&
-        this.motionMode !== 'FRENETIC')
-    ) {
+    const isSwordAttack =
+      this.equippedItem === 'SWORD' &&
+      (this.motionMode === 'THRUST' ||
+        this.motionMode === 'SWING' ||
+        this.motionMode === 'FRENETIC');
+    const isPunchAttack =
+      this.equippedItem === 'EMPTY' &&
+      (this.motionMode === 'PUNCH' || this.motionMode === 'COMBO_PUNCH');
+
+    if (!isSwordAttack && !isPunchAttack) {
       return;
     }
 
@@ -406,7 +508,7 @@ export class Hand {
       x: tipLocalX,
       y: tipLocalY,
       age: 0,
-      mode: this.motionMode,
+      mode: this.motionMode as WeaponTrailPoint['mode'],
     });
 
     if (this.trail.length > 10) {
@@ -428,6 +530,12 @@ export class Hand {
         return 'Giro Frenético!';
       case 'GUARD_ACTIVE':
         return 'Escudo Firme';
+      case 'HIGH_GUARD':
+        return 'Guarda Alta';
+      case 'PUNCH':
+        return 'Soco Direto!';
+      case 'COMBO_PUNCH':
+        return '⚡ COMBO POTENTE!';
     }
   }
 }

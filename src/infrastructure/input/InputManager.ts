@@ -24,6 +24,9 @@ export interface MouseFrameSnapshot {
   rightDown: boolean;
   leftJustPressed: boolean;
   rightJustPressed: boolean;
+  /** Borda de descida: true no exato frame em que o botão foi solto (combo de socos!) */
+  leftJustReleased: boolean;
+  rightJustReleased: boolean;
 }
 
 export class InputManager {
@@ -38,6 +41,8 @@ export class InputManager {
   private hasPreviousMousePos = false;
   private leftJustPressedFlag = false;
   private rightJustPressedFlag = false;
+  private leftJustReleasedFlag = false;
+  private rightJustReleasedFlag = false;
   /** Gatilho de borda de subida para clique único em Shift (toggle Andar <-> Correr) */
   private shiftJustPressedFlag = false;
   /** Gatilho de borda de subida para abrir/fechar Inventário (tecla E) */
@@ -99,8 +104,14 @@ export class InputManager {
     };
 
     this.onMouseUp = (event: MouseEvent) => {
-      if (event.button === 0) this.leftMouseDown = false;
-      if (event.button === 2) this.rightMouseDown = false;
+      if (event.button === 0) {
+        if (this.leftMouseDown) this.leftJustReleasedFlag = true;
+        this.leftMouseDown = false;
+      }
+      if (event.button === 2) {
+        if (this.rightMouseDown) this.rightJustReleasedFlag = true;
+        this.rightMouseDown = false;
+      }
     };
 
     this.onWindowBlur = () => {
@@ -177,12 +188,16 @@ export class InputManager {
       rightDown: this.rightMouseDown,
       leftJustPressed: this.leftJustPressedFlag,
       rightJustPressed: this.rightJustPressedFlag,
+      leftJustReleased: this.leftJustReleasedFlag,
+      rightJustReleased: this.rightJustReleasedFlag,
     };
 
     this.accumulatedDeltaX = 0;
     this.accumulatedDeltaY = 0;
     this.leftJustPressedFlag = false;
     this.rightJustPressedFlag = false;
+    this.leftJustReleasedFlag = false;
+    this.rightJustReleasedFlag = false;
 
     return snapshot;
   }
@@ -195,6 +210,8 @@ export class InputManager {
     this.accumulatedDeltaY = 0;
     this.leftJustPressedFlag = false;
     this.rightJustPressedFlag = false;
+    this.leftJustReleasedFlag = false;
+    this.rightJustReleasedFlag = false;
     this.shiftJustPressedFlag = false;
     this.inventoryToggleFlag = false;
     this.dropJustPressedFlag = false;

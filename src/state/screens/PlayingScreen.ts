@@ -109,6 +109,9 @@ export class PlayingScreen implements ScreenState {
   private playerHitCooldown = 0;
   private playerDamageFlash = 0;
   private playerStumbleTimer = 0;
+  /** Impulso corporal breve para frente ao desferir socos agressivos / COMBO_PUNCH */
+  private punchLungeVx = 0;
+  private punchLungeVy = 0;
 
   // Camada presentation/ (Renderização, Pós-Processamento, Áudio e UI)
   private readonly camera: Camera2D;
@@ -198,6 +201,8 @@ export class PlayingScreen implements ScreenState {
     this.playerHitCooldown = 0;
     this.playerDamageFlash = 0;
     this.playerStumbleTimer = 0;
+    this.punchLungeVx = 0;
+    this.punchLungeVy = 0;
     this.stamina.current = this.stamina.max;
     this.stamina.exhausted = false;
     this.stamina.gripOverload = 0;
@@ -423,7 +428,7 @@ export class PlayingScreen implements ScreenState {
       this.handlePickupNearest();
     }
 
-    // 1. Atualiza as Duas Mãos e Stamina do jogador (inclui esforço de corrida!)
+    // 1. Atualiza as Duas Mãos e Stamina do jogador (inclui esforço de corrida e combo de socos!)
     if (isPlayingActive) {
       const handStep = this.dualHands.update(
         dt,
@@ -436,9 +441,23 @@ export class PlayingScreen implements ScreenState {
           rightDown: mouse.rightDown,
           leftJustPressed: mouse.leftJustPressed,
           rightJustPressed: mouse.rightJustPressed,
+          leftJustReleased: mouse.leftJustReleased,
+          rightJustReleased: mouse.rightJustReleased,
         },
         isRunningFast,
       );
+
+      // Etapa 6.3: impulso atlético à frente ao socar (ainda mais explosivo no COMBO_PUNCH!)
+      if (handStep.punchBodyLungeX !== 0 || handStep.punchBodyLungeY !== 0) {
+        this.punchLungeVx += handStep.punchBodyLungeX;
+        this.punchLungeVy += handStep.punchBodyLungeY;
+      }
+      if (handStep.triggeredComboPunch) {
+        this.soundEffects.playPunchSnap(true);
+        this.screenShake.addTrauma(0.18);
+      } else if (handStep.triggeredPunch) {
+        this.soundEffects.playPunchSnap(false);
+      }
 
       // Etapa 6.1 refinada: feedback progressivo de screen shake ao longo dos 5s de fadiga!
       if (
@@ -468,6 +487,8 @@ export class PlayingScreen implements ScreenState {
           rightDown: false,
           leftJustPressed: false,
           rightJustPressed: false,
+          leftJustReleased: false,
+          rightJustReleased: false,
         },
         isRunningFast,
       );
@@ -485,9 +506,13 @@ export class PlayingScreen implements ScreenState {
     const lh = this.dualHands.leftHand;
     const engaged = isPlayingActive && (mouse.leftDown || mouse.rightDown);
     const thrustBoost =
-      rh.motionMode === 'THRUST' || rh.motionMode === 'FRENETIC'
+      rh.motionMode === 'THRUST' ||
+      rh.motionMode === 'FRENETIC' ||
+      rh.motionMode === 'COMBO_PUNCH'
         ? 1.0
-        : rh.motionMode === 'SWING'
+        : rh.motionMode === 'SWING' ||
+            rh.motionMode === 'PUNCH' ||
+            lh.motionMode === 'PUNCH'
           ? 0.85
           : engaged
             ? clamp(0.45 + Math.max(rh.intensity, lh.intensity) * 0.55, 0.45, 0.95)
@@ -503,6 +528,19 @@ export class PlayingScreen implements ScreenState {
 
     // 3. Atualiza locomoção do Player e do Oponente de Duelo
     this.player.update(dt, intent, this.world, guardInput);
+
+    // Aplica impulso corporal breve de soco (decaimento rápido e orgânico!)
+    if (Math.hypot(this.punchLungeVx, this.punchLungeVy) > 1.5) {
+      this.player.position.x += this.punchLungeVx * dt;
+      this.player.position.y += this.punchLungeVy * dt;
+      const decay = Math.exp(-12.5 * dt);
+      this.punchLungeVx *= decay;
+      this.punchLungeVy *= decay;
+    } else {
+      this.punchLungeVx = 0;
+      this.punchLungeVy = 0;
+    }
+
     this.opponent.update(dt, this.player.position, this.world);
 
     // 4. Física de Corpos Sólidos (não atravessáveis + perturbação por trás/baixo!)
@@ -574,6 +612,10 @@ export class PlayingScreen implements ScreenState {
         this.screenShake.addTrauma(0.24 + ev.intensity * 0.25);
       } else if (ev.kind === 'BODY_HIT') {
         this.screenShake.addTrauma(0.32 + ev.intensity * 0.28);
+      } else if (ev.kind === 'PUNCH_HIT') {
+        this.screenShake.addTrauma(
+          ev.intensity >= 0.92 ? 0.52 : 0.28 + ev.intensity * 0.22,
+        );
       }
     }
 
@@ -979,14 +1021,22 @@ export class PlayingScreen implements ScreenState {
     if (this.leftHandChipEl) {
       const lh = this.dualHands.leftHand;
       this.leftHandChipEl.textContent = `Mão Esq [Esq]: ${lh.equippedItemName} · ${lh.getModeLabel()}`;
-      this.leftHandChipEl.className = 'hand-chip' + (lh.isActive ? ' active' : '');
+      let extra = '';
+      if (lh.motionMode === 'PUNCH') extra = ' thrust';
+      else if (lh.isActive) extra = ' active';
+      this.leftHandChipEl.className = 'hand-chip' + extra;
     }
 
     if (this.rightHandChipEl) {
       const rh = this.dualHands.rightHand;
-      this.rightHandChipEl.textContent = `Mão Dir [Dir]: ${rh.equippedItemName} · ${rh.getModeLabel()}`;
+      const comboHint =
+        rh.equippedItem === 'EMPTY' && rh.comboReadyGlow > 0.1
+          ? '⚡ Combo Pronto!'
+          : rh.getModeLabel();
+      this.rightHandChipEl.textContent = `Mão Dir [Dir]: ${rh.equippedItemName} · ${comboHint}`;
       let extra = '';
-      if (rh.motionMode === 'THRUST') extra = ' thrust';
+      if (rh.motionMode === 'COMBO_PUNCH' || rh.comboReadyGlow > 0.1) extra = ' frenetic';
+      else if (rh.motionMode === 'THRUST' || rh.motionMode === 'PUNCH') extra = ' thrust';
       else if (rh.motionMode === 'FRENETIC') extra = ' frenetic';
       else if (rh.isActive) extra = ' active';
       this.rightHandChipEl.className = 'hand-chip' + extra;

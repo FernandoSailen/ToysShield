@@ -37,6 +37,8 @@ export interface DualHandInput {
   rightDown: boolean;
   leftJustPressed: boolean;
   rightJustPressed: boolean;
+  leftJustReleased: boolean;
+  rightJustReleased: boolean;
 }
 
 export interface DualHandStepResult {
@@ -44,6 +46,13 @@ export interface DualHandStepResult {
   exhaustionDroppedSides: HandSide[];
   /** True enquanto o jogador estiver ativamente forçando alguma mão já sem fôlego */
   isPushingWhileExhausted: boolean;
+  /** Impulso corporal à frente gerado por um soco agressivo ou COMBO_PUNCH (px/s no mundo) */
+  punchBodyLungeX: number;
+  punchBodyLungeY: number;
+  /** True no frame em que um soco normal agressivo disparou impulso */
+  triggeredPunch: boolean;
+  /** True no frame em que o combo cronometrado Esq->Dir disparou COMBO_PUNCH! */
+  triggeredComboPunch: boolean;
 }
 
 const APPROX_SHOULDER_Y_PROTO = -140;
@@ -54,6 +63,13 @@ export class DualHandController {
 
   private readonly settings: GameSettings;
   private readonly stamina: StaminaSystem;
+
+  // Etapa 6.3: controle de timing do combo Mão Esquerda (soltar) -> Mão Direita (soco potente)
+  private leftPunchHoldTime = 0;
+  private leftPunchCommitted = false;
+  private rightComboWindow = 0;
+  private leftPunchLungeCd = 0;
+  private rightPunchLungeCd = 0;
 
   constructor(settings: GameSettings, stamina: StaminaSystem) {
     this.settings = settings;
@@ -83,20 +99,97 @@ export class DualHandController {
     const baseDeltaProtoX = input.mouseDeltaScreenX / scale;
     const baseDeltaProtoY = input.mouseDeltaScreenY / scale;
 
+    this.leftPunchLungeCd = Math.max(0, this.leftPunchLungeCd - dt);
+    this.rightPunchLungeCd = Math.max(0, this.rightPunchLungeCd - dt);
+    this.rightComboWindow = Math.max(0, this.rightComboWindow - dt);
+
+    let punchBodyLungeX = 0;
+    let punchBodyLungeY = 0;
+    let triggeredPunch = false;
+    let triggeredComboPunch = false;
+
     // 1. Mão Esquerda (Botão Esquerdo + leftHandSensitivity)
     this.leftHand.isActive = input.leftDown;
     if (input.leftJustPressed) {
       this.leftHand.setTargetClamped(cursorRelShoulderX, cursorRelShoulderY);
+      if (this.leftHand.equippedItem === 'EMPTY') {
+        this.leftPunchHoldTime = 0;
+        this.leftPunchCommitted = Math.hypot(cursorRelShoulderX, cursorRelShoulderY) > 28;
+      }
     } else if (input.leftDown) {
       this.leftHand.moveTargetBy(
         baseDeltaProtoX * leftHandSensitivity,
         baseDeltaProtoY * leftHandSensitivity,
       );
+      if (this.leftHand.equippedItem === 'EMPTY') {
+        this.leftPunchHoldTime += dt;
+        if (
+          this.leftHand.motionMode === 'PUNCH' ||
+          this.leftHand.smoothedSpeed > 150 ||
+          Math.hypot(this.leftHand.currentX, this.leftHand.currentY) > 36
+        ) {
+          this.leftPunchCommitted = true;
+        }
+      }
     }
 
-    // 2. Mão Direita (Botão Direito + rightHandSensitivity)
+    // Etapa 6.3: Soltar a mão esquerda vazia no timer correto (0.045s .. 0.62s)
+    // abre a janela de combo potente para a mão direita!
+    if (input.leftJustReleased) {
+      if (
+        this.leftHand.equippedItem === 'EMPTY' &&
+        this.rightHand.equippedItem === 'EMPTY' &&
+        this.leftPunchCommitted &&
+        this.leftPunchHoldTime >= 0.045 &&
+        this.leftPunchHoldTime <= 0.62
+      ) {
+        this.rightComboWindow = 0.45;
+        this.rightHand.comboReadyGlow = 1.0;
+      }
+      this.leftPunchHoldTime = 0;
+      this.leftPunchCommitted = false;
+    }
+
+    // 2. Mão Direita (Botão Direito + rightHandSensitivity + COMBO_PUNCH!)
     this.rightHand.isActive = input.rightDown;
-    if (input.rightJustPressed) {
+    const canFireCombo =
+      this.rightComboWindow > 0 && this.rightHand.equippedItem === 'EMPTY';
+
+    if (canFireCombo) {
+      this.rightHand.comboReadyGlow = Math.max(
+        this.rightHand.comboReadyGlow,
+        this.rightComboWindow / 0.45,
+      );
+    }
+
+    const rightWantsCombo =
+      canFireCombo &&
+      (input.rightJustPressed ||
+        (input.rightDown &&
+          (Math.hypot(baseDeltaProtoX, baseDeltaProtoY) > 3.2 ||
+            this.rightHand.smoothedSpeed > 135)));
+
+    if (rightWantsCombo) {
+      // BOOM! Combo Esq (solta no timing) -> Dir disparado com potência, alcance e velocidade extras!
+      this.rightComboWindow = 0;
+      this.rightHand.comboChargeTimer = 0.3;
+      this.rightHand.comboReadyGlow = 0;
+
+      const aimX = input.rightJustPressed ? cursorRelShoulderX : this.rightHand.targetX + baseDeltaProtoX * 3.5;
+      const aimY = input.rightJustPressed ? cursorRelShoulderY : this.rightHand.targetY + baseDeltaProtoY * 3.5;
+      const aimLen = Math.hypot(aimX, aimY) || 1;
+      const dirX = aimX / aimLen;
+      const dirY = aimY / aimLen;
+
+      // Estica o braço direito até o alcance máximo turbinado (HAND_MAX_REACH + 18)!
+      const reach = this.rightHand.getEffectiveMaxReach();
+      this.rightHand.setTargetClamped(dirX * reach, dirY * reach);
+
+      punchBodyLungeX += dirX * 112;
+      punchBodyLungeY += dirY * 74;
+      triggeredComboPunch = true;
+      this.rightPunchLungeCd = 0.24;
+    } else if (input.rightJustPressed) {
       this.rightHand.setTargetClamped(cursorRelShoulderX, cursorRelShoulderY);
     } else if (input.rightDown) {
       this.rightHand.moveTargetBy(
@@ -105,12 +198,53 @@ export class DualHandController {
       );
     }
 
+    // 2.5 Atualiza postura de Guarda Alta (mão vazia mantém punhos erguidos perto do rosto!)
+    const updateHighGuard = (hand: Hand): void => {
+      const targetGuard =
+        hand.equippedItem === 'EMPTY' && hand.reachBlend < 0.12
+          ? externalExertion
+            ? 0.25
+            : 1.0
+          : 0;
+      hand.highGuardBlend += (targetGuard - hand.highGuardBlend) * (1 - Math.exp(-11 * dt));
+      if (targetGuard === 0 && hand.highGuardBlend < 0.01) {
+        hand.highGuardBlend = 0;
+      }
+    };
+    updateHighGuard(this.leftHand);
+    updateHighGuard(this.rightHand);
+
     // 3. Integra física das mãos (passando powerFactor e fadiga de pegada para lentidão + tremor!)
     const powerFactor = this.stamina.getPowerFactor();
     const fatigueFactor = this.stamina.exhausted ? this.stamina.gripOverload : 0;
     const leftCost = this.leftHand.stepPhysics(dt, powerFactor, fatigueFactor);
     const rightCost = this.rightHand.stepPhysics(dt, powerFactor, fatigueFactor);
     const totalHandCost = leftCost + rightCost;
+
+    // Impulso corporal leve para socos normais agressivos (peso atlético ao socar!)
+    if (
+      this.leftHand.equippedItem === 'EMPTY' &&
+      this.leftHand.motionMode === 'PUNCH' &&
+      this.leftPunchLungeCd <= 0
+    ) {
+      const len = Math.hypot(this.leftHand.targetX, this.leftHand.targetY) || 1;
+      punchBodyLungeX += (this.leftHand.targetX / len) * 52;
+      punchBodyLungeY += (this.leftHand.targetY / len) * 34;
+      triggeredPunch = true;
+      this.leftPunchLungeCd = 0.22;
+    }
+    if (
+      !triggeredComboPunch &&
+      this.rightHand.equippedItem === 'EMPTY' &&
+      this.rightHand.motionMode === 'PUNCH' &&
+      this.rightPunchLungeCd <= 0
+    ) {
+      const len = Math.hypot(this.rightHand.targetX, this.rightHand.targetY) || 1;
+      punchBodyLungeX += (this.rightHand.targetX / len) * 52;
+      punchBodyLungeY += (this.rightHand.targetY / len) * 34;
+      triggeredPunch = true;
+      this.rightPunchLungeCd = 0.22;
+    }
 
     if (totalHandCost > 0) {
       this.stamina.consume(totalHandCost);
@@ -159,7 +293,14 @@ export class DualHandController {
     const isExerting = totalHandCost > 0 || externalExertion || isPushingWhileExhausted;
     this.stamina.update(dt, isExerting);
 
-    return { exhaustionDroppedSides, isPushingWhileExhausted };
+    return {
+      exhaustionDroppedSides,
+      isPushingWhileExhausted,
+      punchBodyLungeX,
+      punchBodyLungeY,
+      triggeredPunch,
+      triggeredComboPunch,
+    };
   }
 
   public syncInventory(leftItem: GameItem | null, rightItem: GameItem | null): void {
@@ -170,5 +311,8 @@ export class DualHandController {
   public releaseHands(): void {
     this.leftHand.isActive = false;
     this.rightHand.isActive = false;
+    this.leftPunchHoldTime = 0;
+    this.leftPunchCommitted = false;
+    this.rightComboWindow = 0;
   }
 }

@@ -38,7 +38,35 @@ export class SoundEffects {
       this.playShieldThud(ctx, volume * (0.5 + 0.5 * event.intensity));
     } else if (event.kind === 'BODY_HIT') {
       this.playBodyHit(ctx, volume * (0.5 + 0.5 * event.intensity));
+    } else if (event.kind === 'PUNCH_HIT') {
+      this.playPunchImpact(ctx, volume * (0.55 + 0.45 * event.intensity), event.intensity >= 0.92);
     }
+  }
+
+  /**
+   * Som seco de ar cortado ao disparar um soco rápido ou COMBO_PUNCH (Etapa 6.3).
+   */
+  public playPunchSnap(isCombo: boolean): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isCombo ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isCombo ? 380 : 250, now);
+    osc.frequency.exponentialRampToValueAtTime(isCombo ? 115 : 95, now + (isCombo ? 0.11 : 0.07));
+
+    gain.gain.setValueAtTime(volume * (isCombo ? 0.22 : 0.12), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isCombo ? 0.12 : 0.08));
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
   }
 
   /**
@@ -145,5 +173,25 @@ export class SoundEffects {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.11);
+  }
+
+  /**
+   * Impacto pesado de soco no corpo (mais grave e explosivo no COMBO_PUNCH!).
+   */
+  private playPunchImpact(ctx: AudioContext, gainPeak: number, isCombo: boolean): void {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isCombo ? 185 : 145, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + (isCombo ? 0.15 : 0.1));
+
+    gain.gain.setValueAtTime(gainPeak * (isCombo ? 0.42 : 0.3), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isCombo ? 0.16 : 0.11));
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
   }
 }

@@ -27,7 +27,7 @@ import { clamp } from '../math/MathUtils.ts';
 import type { Vector2 } from '../math/Vector2.ts';
 import type { StaminaSystem } from './StaminaSystem.ts';
 
-export type CombatEventKind = 'SWORD_CLASH' | 'SHIELD_BLOCK' | 'BODY_HIT';
+export type CombatEventKind = 'SWORD_CLASH' | 'SHIELD_BLOCK' | 'BODY_HIT' | 'PUNCH_HIT';
 
 /**
  * Evento puro emitido pela simulação para a camada presentation/ (faíscas,
@@ -210,15 +210,48 @@ function getShieldWorldSegment(actor: CombatantActor, hand: Hand): WorldSegment 
   };
 }
 
+/**
+ * Segmento mundial de ataque do punho desarmado (antebraço -> punho estendido)
+ * para socos agressivos e COMBO_PUNCH (Etapa 6.3).
+ */
+function getPunchWorldSegment(actor: CombatantActor, hand: Hand): WorldSegment | null {
+  if (hand.equippedItem !== 'EMPTY' || hand.controlBlend < 0.25) {
+    return null;
+  }
+  const shoulderOffX = hand.side === 'RIGHT' ? 7 : -7;
+  const shX = actor.position.x + shoulderOffX;
+  const shY = actor.position.y + SHOULDER_WORLD_OFFSET_Y;
+  const reachBonus = hand.comboChargeTimer > 0 ? 7.5 : 2.5;
+  const hx = shX + hand.currentX * SCALE;
+  const hy = shY + hand.currentY * SCALE;
+  const dx = hx - shX;
+  const dy = hy - shY;
+  const len = Math.hypot(dx, dy) || 1;
+  return {
+    ax: shX + dx * 0.45,
+    ay: shY + dy * 0.45,
+    bx: hx + (dx / len) * reachBonus,
+    by: hy + (dy / len) * reachBonus,
+  };
+}
+
 function isHandAttacking(hand: Hand): boolean {
-  return (
-    hand.equippedItem === 'SWORD' &&
-    hand.isActive &&
-    (hand.motionMode === 'THRUST' ||
-      hand.motionMode === 'SWING' ||
-      hand.motionMode === 'FRENETIC' ||
-      hand.smoothedSpeed > 155)
-  );
+  if (hand.equippedItem === 'SWORD') {
+    return (
+      hand.isActive &&
+      (hand.motionMode === 'THRUST' ||
+        hand.motionMode === 'SWING' ||
+        hand.motionMode === 'FRENETIC' ||
+        hand.smoothedSpeed > 155)
+    );
+  }
+  if (hand.equippedItem === 'EMPTY') {
+    return (
+      hand.isActive &&
+      (hand.motionMode === 'PUNCH' || hand.motionMode === 'COMBO_PUNCH')
+    );
+  }
+  return false;
 }
 
 /**
@@ -339,8 +372,12 @@ export class CombatPhysics {
 
     for (const atkHand of attackerHands) {
       if (!isHandAttacking(atkHand)) continue;
-      const swordSeg = getSwordWorldSegment(attacker, atkHand);
-      if (!swordSeg) continue;
+      const isPunch = atkHand.equippedItem === 'EMPTY';
+      const isComboPunch = isPunch && atkHand.motionMode === 'COMBO_PUNCH';
+      const attackSeg = isPunch
+        ? getPunchWorldSegment(attacker, atkHand)
+        : getSwordWorldSegment(attacker, atkHand);
+      if (!attackSeg) continue;
 
       // 2A. Verifica primeiro bloqueio pelo ESCUDO portátil do defensor!
       let blockedByShield = false;
@@ -349,19 +386,25 @@ export class CombatPhysics {
           const shieldSeg = getShieldWorldSegment(defender, defHand);
           if (!shieldSeg) continue;
 
-          const { dist, cx, cy } = closestPointsBetweenSegments(swordSeg, shieldSeg);
+          const { dist, cx, cy } = closestPointsBetweenSegments(attackSeg, shieldSeg);
           if (dist <= 7.5) {
-            const intensity = clamp(atkHand.smoothedSpeed / 650, 0.3, 0.95);
+            const intensity = isComboPunch
+              ? 1.0
+              : clamp(atkHand.smoothedSpeed / 650, 0.3, 0.95);
             const dx = attacker.position.x - defender.position.x;
             const dy = attacker.position.y - defender.position.y;
             const len = Math.hypot(dx, dy) || 1;
             const awayX = dx / len;
             const awayY = dy / len;
 
-            // Rebote forte na espada do atacante!
-            applyHandRebound(atkHand, awayX, awayY, 32 + 18 * intensity);
+            // Rebote na mão do atacante (e empurrão extra no defensor se for COMBO_PUNCH!)
+            applyHandRebound(atkHand, awayX, awayY, (isPunch ? 24 : 32) + 18 * intensity);
             attacker.velocity.x += awayX * 55 * intensity;
             attacker.velocity.y += awayY * 55 * intensity;
+            if (isComboPunch) {
+              defender.velocity.x -= awayX * 115;
+              defender.velocity.y -= awayY * 115;
+            }
 
             // REGRA DO GDD: defender com o escudo ativo gasta MUITO MENOS stamina
             // do que aparar com a espada (~4 vs ~15)!
@@ -369,13 +412,19 @@ export class CombatPhysics {
             const defHasStamina = defender.stamina.consume(
               shieldActive ? 3.5 + 2.5 * intensity : 9.0,
             );
-            const atkHasStamina = attacker.stamina.consume(8.0 + 4.0 * intensity);
+            const atkHasStamina = attacker.stamina.consume(
+              isPunch ? 4.5 + 2.5 * intensity : 8.0 + 4.0 * intensity,
+            );
 
             // Etapa 6.1 refinada: impacto sem fôlego soma fadiga progressiva (sem drop imediato)
             if (!defHasStamina && defender.stamina.registerOverexertion(0.12 * intensity)) {
               defender.onExhaustedDisarm?.(defHand.side);
             }
-            if (!atkHasStamina && attacker.stamina.registerOverexertion(0.14 * intensity)) {
+            if (
+              !isPunch &&
+              !atkHasStamina &&
+              attacker.stamina.registerOverexertion(0.14 * intensity)
+            ) {
               attacker.onExhaustedDisarm?.(atkHand.side);
             }
 
@@ -401,34 +450,49 @@ export class CombatPhysics {
 
       const bodyCenterX = defender.position.x;
       const bodyCenterY = defender.position.y - 34;
-      const { dist, cx, cy } = pointToSegmentDist(bodyCenterX, bodyCenterY, swordSeg);
+      const { dist, cx, cy } = pointToSegmentDist(bodyCenterX, bodyCenterY, attackSeg);
 
-      if (dist <= 16.5) {
+      if (dist <= (isComboPunch ? 19.5 : 16.5)) {
         const isThrust = atkHand.motionMode === 'THRUST';
         const isFrenetic = atkHand.motionMode === 'FRENETIC';
-        const intensity = clamp(atkHand.smoothedSpeed / 600, 0.35, 1.0);
+        const intensity = isComboPunch
+          ? 1.0
+          : clamp(atkHand.smoothedSpeed / 600, 0.35, 1.0);
 
-        // Estocada Linear precisa dá ótimo dano; durante fadiga de pegada (5s) a força cai progressivamente!
-        const baseDamage = isThrust ? 18 : isFrenetic ? 12 : 14;
+        const baseDamage = isComboPunch
+          ? 20
+          : isPunch
+            ? 11
+            : isThrust
+              ? 18
+              : isFrenetic
+                ? 12
+                : 14;
         const damage = Math.max(3, Math.round(baseDamage * attacker.stamina.getPowerFactor()));
 
         const dx = defender.position.x - attacker.position.x;
         const dy = defender.position.y - attacker.position.y;
         const len = Math.hypot(dx, dy) || 1;
-        const knockX = (dx / len) * (120 + 60 * intensity);
-        const knockY = (dy / len) * (120 + 60 * intensity);
+        // Socos agressivos têm grande impulso de empurrão (e COMBO_PUNCH projeta com potência máxima!)
+        const knockMag = isComboPunch
+          ? 265 + 90 * intensity
+          : isPunch
+            ? 165 + 75 * intensity
+            : 120 + 60 * intensity;
+        const knockX = (dx / len) * knockMag;
+        const knockY = (dy / len) * knockMag;
 
         defender.health = Math.max(0, defender.health - damage);
         defender.velocity.x += knockX;
         defender.velocity.y += knockY;
-        defender.hitCooldown = 0.34;
+        defender.hitCooldown = isComboPunch ? 0.28 : isPunch ? 0.24 : 0.34;
         defender.onDamaged?.(damage, knockX, knockY);
 
-        // Leve recuo na espada ao acertar carne/corpo
-        applyHandRebound(atkHand, -(dx / len), -(dy / len), 14);
+        // Leve recuo na arma/punho ao acertar o alvo
+        applyHandRebound(atkHand, -(dx / len), -(dy / len), isPunch ? 10 : 14);
 
         events.push({
-          kind: 'BODY_HIT',
+          kind: isPunch ? 'PUNCH_HIT' : 'BODY_HIT',
           worldX: cx,
           worldY: cy,
           intensity,

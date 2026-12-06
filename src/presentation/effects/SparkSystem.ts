@@ -133,6 +133,34 @@ export class SparkSystem {
           kind: 'HIT',
         });
       }
+    } else if (event.kind === 'PUNCH_HIT') {
+      // Onda cinética de soco (dourada-intensa no COMBO_PUNCH, clara no soco direto!)
+      const isHeavy = event.intensity >= 0.92;
+      this.flashes.push({
+        x: event.worldX,
+        y: event.worldY,
+        age: 0,
+        life: isHeavy ? 0.17 : 0.12,
+        maxRadius: isHeavy ? 22 : 14,
+        color: isHeavy ? '255, 206, 76' : '240, 246, 255',
+      });
+
+      const count = isHeavy ? 14 : 7;
+      const baseAng = Math.atan2(event.dirY, event.dirX);
+      for (let i = 0; i < count; i++) {
+        const ang = baseAng + (Math.random() - 0.5) * 1.4;
+        const spd = (95 + Math.random() * 165) * (isHeavy ? 1.25 : 0.95);
+        this.particles.push({
+          x: event.worldX,
+          y: event.worldY,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 20,
+          age: 0,
+          life: 0.16 + Math.random() * 0.16,
+          size: isHeavy ? 2.4 : 1.7,
+          kind: isHeavy ? 'FIRE' : 'METAL',
+        });
+      }
     }
   }
 
