@@ -18,8 +18,21 @@
  */
 
 import type { HandSide } from '../entities/Hand.ts';
-import { createStarterLoadout, type GameItem } from '../entities/Item.ts';
+import {
+  createCraftedPotion,
+  createStarterLoadout,
+  POTION_NAMES,
+  type GameItem,
+  type PotionColor,
+} from '../entities/Item.ts';
 import { clamp } from '../math/MathUtils.ts';
+
+export interface CraftRecipePreview {
+  readonly potionColor: PotionColor;
+  readonly resultName: string;
+  readonly waterSlotIndex: number;
+  readonly flowerSlotIndex: number;
+}
 
 export type InventoryListener = () => void;
 
@@ -50,22 +63,93 @@ export class InventorySystem {
   }
 
   /**
-   * Etapa 6.6: atualiza o nível de líquido de uma poção na mão; ao zerar,
-   * converte o frasco em "Garrafa Vazia" (pronta para encher no lago na Etapa 6.7!).
+   * Etapa 6.6/6.7: atualiza o nível de líquido de uma poção na mão; ao zerar,
+   * converte o frasco em BOTTLE_EMPTY ("Garrafa Vazia"), pronta para encher no lago!
    */
   public setHandPotionFill(side: HandSide, fill: number): void {
     const item = side === 'LEFT' ? this.leftHandItem : this.rightHandItem;
     if (!item || item.kind !== 'POTION') return;
 
     const clamped = clamp(fill, 0, 1);
-    const wasEmpty = (item.potionFill ?? 1) <= 0.001;
     item.potionFill = clamped;
 
-    if (clamped <= 0.001 && !wasEmpty) {
+    if (clamped <= 0.001) {
+      item.kind = 'BOTTLE_EMPTY';
+      item.potionColor = undefined;
       item.potionFill = 0;
       item.name = 'Garrafa Vazia';
       this.notify();
     }
+  }
+
+  /**
+   * Etapa 6.7: converte uma Garrafa Vazia na mão em Garrafa com Água após encher no lago!
+   */
+  public fillHandBottleWithWater(side: HandSide): boolean {
+    const item = side === 'LEFT' ? this.leftHandItem : this.rightHandItem;
+    if (!item || item.kind !== 'BOTTLE_EMPTY') return false;
+
+    item.kind = 'BOTTLE_WATER';
+    item.potionColor = undefined;
+    item.potionFill = 1;
+    item.name = 'Garrafa com Água';
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Etapa 6.7 — Avalia a grade 2×2 de Craft à direita do Inventário (quickSlots[0..3]):
+   * Combinação funcional: 1 Garrafa com Água + 1 Flor Colorida / Erva Verde (em
+   * quaisquer 2 dos 4 slots) -> gera a Poção com a cor correspondente!
+   */
+  public getCraftPreview(): CraftRecipePreview | null {
+    let waterSlotIndex = -1;
+    let flowerSlotIndex = -1;
+    let flowerColor: PotionColor | null = null;
+    let nonEmptyCount = 0;
+
+    for (let i = 0; i < this.quickSlots.length; i++) {
+      const it = this.quickSlots[i];
+      if (!it) continue;
+      nonEmptyCount += 1;
+
+      if (it.kind === 'BOTTLE_WATER' && waterSlotIndex === -1) {
+        waterSlotIndex = i;
+      } else if (it.kind === 'FLOWER' && it.potionColor && flowerSlotIndex === -1) {
+        flowerSlotIndex = i;
+        flowerColor = it.potionColor;
+      } else {
+        return null;
+      }
+    }
+
+    if (nonEmptyCount !== 2 || waterSlotIndex === -1 || flowerSlotIndex === -1 || !flowerColor) {
+      return null;
+    }
+
+    return {
+      potionColor: flowerColor,
+      resultName: POTION_NAMES[flowerColor],
+      waterSlotIndex,
+      flowerSlotIndex,
+    };
+  }
+
+  /**
+   * Executa o Craft 2×2: consome a Garrafa com Água + Flor/Erva dos slots e
+   * coloca a Poção pronta dentro da Bolsa de Mantimentos!
+   */
+  public executeCraft(): GameItem | null {
+    const preview = this.getCraftPreview();
+    if (!preview) return null;
+
+    this.quickSlots[preview.waterSlotIndex] = null;
+    this.quickSlots[preview.flowerSlotIndex] = null;
+
+    const crafted = createCraftedPotion(preview.potionColor);
+    this.bagItems.push(crafted);
+    this.notify();
+    return crafted;
   }
 
   /**

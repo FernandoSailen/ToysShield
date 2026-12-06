@@ -127,6 +127,59 @@ export class SoundEffects {
   }
 
   /**
+   * Som nítido de folha/talo sendo cortado pela espada (Etapa 6.7).
+   */
+  public playPlantCut(): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(760 + Math.random() * 140, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.075);
+
+    gain.gain.setValueAtTime(volume * 0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
+  /**
+   * Som suave de água entrando na garrafa no lago (Etapa 6.7).
+   */
+  public playWaterFill(): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const base = 420 + Math.random() * 110;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.45, now + 0.09);
+
+    gain.gain.setValueAtTime(volume * 0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  /**
    * Som leve e tátil ao agarrar um item dropado do chão (Etapa 6.2).
    */
   public playPickup(): void {

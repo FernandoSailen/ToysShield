@@ -82,6 +82,9 @@ export class WorldRenderer {
       world.halfHeight * 2 - 20,
     );
 
+    // 2.5 Lago cristalino artesanal (Etapa 6.7 — agachar na borda para encher garrafas!)
+    this.drawLake(ctx, world);
+
     const cullPad = 60;
     const minVisX = camera.position.x - width * 0.5 - cullPad;
     const maxVisX = camera.position.x + width * 0.5 + cullPad;
@@ -231,6 +234,63 @@ export class WorldRenderer {
         ctx.strokeStyle = '#1b1713';
         ctx.lineWidth = 1.2;
         ctx.stroke();
+      } else if (drop.item.kind === 'BOTTLE_EMPTY' || drop.item.kind === 'BOTTLE_WATER') {
+        const hasWater = drop.item.kind === 'BOTTLE_WATER';
+        ctx.beginPath();
+        ctx.arc(0, 4, 9.2, 0, Math.PI * 2);
+        ctx.fillStyle = hasWater ? 'rgba(98, 198, 240, 0.88)' : 'rgba(232, 245, 248, 0.65)';
+        ctx.fill();
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(232, 245, 248, 0.85)';
+        ctx.fillRect(-3.2, -9.5, 6.4, 5.5);
+        ctx.strokeRect(-3.2, -9.5, 6.4, 5.5);
+
+        ctx.beginPath();
+        ctx.arc(3.4, 2.5, 2.4, 0, Math.PI * 2);
+        ctx.fillStyle = hasWater ? 'rgba(225, 248, 255, 0.92)' : 'rgba(255, 255, 255, 0.85)';
+        ctx.fill();
+      } else if (drop.item.kind === 'FLOWER') {
+        const col = drop.item.potionColor ?? 'red';
+        const pal = POTION_HEX[col];
+        if (col === 'green') {
+          // Ramo denso de erva verde cortada do arbusto
+          ctx.fillStyle = '#1c8c3d';
+          ctx.strokeStyle = '#14381e';
+          ctx.lineWidth = 1.4;
+          for (let l = -1; l <= 1; l++) {
+            ctx.beginPath();
+            ctx.ellipse(l * 4.5, -Math.abs(l) * 1.5, 4.4, 7.2, l * 0.45, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.ellipse(0, 1, 4.5, 6, 0, 0, Math.PI * 2);
+          ctx.fillStyle = pal.highlight;
+          ctx.fill();
+        } else {
+          // Flor colorida solta do talo (vermelha, azul ou laranja)
+          ctx.strokeStyle = '#2f6a2e';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, 2);
+          ctx.lineTo(-4, 9);
+          ctx.stroke();
+
+          ctx.fillStyle = pal.fill;
+          for (let p = 0; p < 6; p++) {
+            const ang = (p / 6) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.arc(Math.cos(ang) * 4.6, Math.sin(ang) * 4.6, 3.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = '#f8df74';
+          ctx.beginPath();
+          ctx.arc(0, 0, 2.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else {
         // Etapa 6.6: frasco de poção maior no chão para destacar a cor de longe!
         const pal = POTION_HEX[drop.item.potionColor ?? 'green'];
@@ -320,6 +380,71 @@ export class WorldRenderer {
     ctx.stroke();
   }
 
+  /**
+   * Desenha o Lago artesanal com margem suave, ondas animadas e brilho de água (Etapa 6.7).
+   */
+  private drawLake(ctx: CanvasRenderingContext2D, world: WorldMap): void {
+    const { x, y, rx, ry } = world.lake;
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Margem úmida de terra/areia ao redor da água
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx + 11, ry + 8, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#9e9c70';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(54, 72, 42, 0.45)';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Corpo principal da água (azul cristalino)
+    const waterGrad = ctx.createRadialGradient(-rx * 0.2, -ry * 0.2, 12, 0, 0, rx);
+    waterGrad.addColorStop(0, '#5ac4e8');
+    waterGrad.addColorStop(0.65, '#349ac7');
+    waterGrad.addColorStop(1, '#23759f');
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = waterGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(218, 246, 255, 0.55)';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Ondinhas suaves animadas na superfície
+    ctx.strokeStyle = 'rgba(225, 250, 255, 0.36)';
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      const phase = this.elapsedTime * 1.4 + i * 1.65;
+      const wx = Math.cos(i * 1.9) * rx * 0.44 + Math.sin(phase) * 7;
+      const wy = Math.sin(i * 2.1) * ry * 0.42;
+      const wLen = 16 + (i % 2) * 10;
+      ctx.beginPath();
+      ctx.moveTo(wx - wLen * 0.5, wy);
+      ctx.quadraticCurveTo(wx, wy - 3.5, wx + wLen * 0.5, wy);
+      ctx.stroke();
+    }
+
+    // 3 pedrinhas decorativas na margem
+    const stones = [
+      { sx: rx * 0.86, sy: -ry * 0.48, sr: 7 },
+      { sx: -rx * 0.78, sy: ry * 0.62, sr: 8.5 },
+      { sx: rx * 0.32, sy: ry * 0.94, sr: 6 },
+    ];
+    for (const s of stones) {
+      ctx.beginPath();
+      ctx.ellipse(s.sx, s.sy, s.sr, s.sr * 0.65, 0.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#8d887e';
+      ctx.fill();
+      ctx.strokeStyle = '#3b3730';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   private drawFlower(
     ctx: CanvasRenderingContext2D,
     flower: WorldFlower,
@@ -328,12 +453,55 @@ export class WorldRenderer {
     const bx = motionEnabled ? flower.bendX : 0;
     const by = motionEnabled ? flower.bendY : 0;
     const bendMag = Math.hypot(bx, by);
-    const effStem = Math.max(5.5, flower.stemHeight - bendMag * 0.25);
 
+    // Se já foi cortada pela espada, mostra apenas o talinho cortado rente ao chão!
+    if (flower.cut) {
+      ctx.strokeStyle = '#386832';
+      ctx.lineWidth = flower.isBush ? 2.4 : 1.7;
+      ctx.beginPath();
+      ctx.moveTo(flower.x, flower.y);
+      ctx.lineTo(flower.x + (flower.isBush ? 2 : 1), flower.y - (flower.isBush ? 5 : 4.5));
+      ctx.stroke();
+      return;
+    }
+
+    const effStem = Math.max(5.5, flower.stemHeight - bendMag * 0.25);
     const headX = flower.x + bx;
     const headY = flower.y - effStem + by * 0.3;
 
-    // Caule curvado
+    if (flower.isBush) {
+      // Arbusto / grama mais densa e verde (fonte da Poção Verde — Etapa 6.7!)
+      const r = flower.petalRadius;
+      ctx.save();
+      ctx.fillStyle = '#1b7a36';
+      ctx.strokeStyle = '#12381c';
+      ctx.lineWidth = 1.7;
+
+      const lobes = [
+        { ox: -r * 0.62, oy: 4, rx: r * 0.62, ry: r * 0.56 },
+        { ox: r * 0.62, oy: 4, rx: r * 0.62, ry: r * 0.56 },
+        { ox: 0, oy: -2, rx: r * 0.78, ry: r * 0.7 },
+      ];
+      for (const l of lobes) {
+        ctx.beginPath();
+        ctx.ellipse(headX + l.ox, headY + l.oy, l.rx, l.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Folhas brilhantes no topo para destacar imediatamente o arbusto verde denso!
+      ctx.fillStyle = '#4ad872';
+      ctx.beginPath();
+      ctx.ellipse(headX - 2.5, headY - 3, r * 0.36, r * 0.28, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(headX + 4, headY + 1, r * 0.28, r * 0.22, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // Caule curvado da flor colorida (Vermelha, Azul ou Laranja)
     ctx.beginPath();
     ctx.moveTo(flower.x, flower.y);
     ctx.quadraticCurveTo(
@@ -343,29 +511,30 @@ export class WorldRenderer {
       headY,
     );
     ctx.strokeStyle = '#386832';
-    ctx.lineWidth = 1.65;
+    ctx.lineWidth = 1.75;
     ctx.stroke();
 
-    // Pétalas vermelhas
-    ctx.fillStyle = '#c93a32';
+    // Pétalas na cor da poção correspondente!
+    const pal = POTION_HEX[flower.color];
+    ctx.fillStyle = pal.fill;
     const r = flower.petalRadius;
     for (let p = 0; p < 6; p++) {
       const ang = (p / 6) * Math.PI * 2;
       ctx.beginPath();
       ctx.arc(
-        headX + Math.cos(ang) * r * 0.72,
-        headY + Math.sin(ang) * r * 0.72,
-        r * 0.52,
+        headX + Math.cos(ang) * r * 0.74,
+        headY + Math.sin(ang) * r * 0.74,
+        r * 0.54,
         0,
         Math.PI * 2,
       );
       ctx.fill();
     }
 
-    // Miolo amarelo
-    ctx.fillStyle = '#f2c94c';
+    // Miolo claro contrastante
+    ctx.fillStyle = flower.color === 'orange' ? '#fff3b8' : '#f4cf52';
     ctx.beginPath();
-    ctx.arc(headX, headY, r * 0.45, 0, Math.PI * 2);
+    ctx.arc(headX, headY, r * 0.44, 0, Math.PI * 2);
     ctx.fill();
   }
 

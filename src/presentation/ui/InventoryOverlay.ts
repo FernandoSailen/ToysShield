@@ -60,6 +60,52 @@ function renderItemSvg(item: GameItem): string {
     `;
   }
 
+  if (item.kind === 'BOTTLE_EMPTY' || item.kind === 'BOTTLE_WATER') {
+    const hasWater = item.kind === 'BOTTLE_WATER';
+    const bodyFill = hasWater ? '#4fc1ef' : 'rgba(225, 242, 248, 0.52)';
+    const highlight = hasWater ? '#d4f6ff' : 'rgba(255, 255, 255, 0.85)';
+    const wave = hasWater
+      ? '<path d="M22 60 Q34 55 45 60 T68 60" fill="none" stroke="#c8f4ff" stroke-width="3" stroke-linecap="round"/>'
+      : '';
+    return `
+      <svg viewBox="0 0 90 104" class="inv-item-svg" aria-hidden="true">
+        <path d="M37 20 L37 36 Q14 48 16 70 Q18 94 45 94 Q72 94 74 70 Q76 48 53 36 L53 20 Z"
+              fill="${bodyFill}" stroke="#1b1713" stroke-width="2.8" stroke-linejoin="round"/>
+        <rect x="33" y="16" width="24" height="6" rx="2" fill="rgba(235,248,252,0.88)" stroke="#1b1713" stroke-width="2.4"/>
+        ${wave}
+        <path d="M58 54 Q65 65 60 77" fill="none" stroke="${highlight}" stroke-width="4.2" stroke-linecap="round"/>
+      </svg>
+    `;
+  }
+
+  if (item.kind === 'FLOWER') {
+    const col = item.potionColor ?? 'red';
+    const pal = POTION_HEX[col];
+    if (col === 'green') {
+      // Ramo denso de erva verde cortada do arbusto
+      return `
+        <svg viewBox="0 0 90 96" class="inv-item-svg" aria-hidden="true">
+          <path d="M45 84 Q43 60 45 36" stroke="#184d25" stroke-width="5" stroke-linecap="round" fill="none"/>
+          <ellipse cx="30" cy="52" rx="14" ry="22" transform="rotate(-28 30 52)" fill="#1d8a3b" stroke="#13361c" stroke-width="2.6"/>
+          <ellipse cx="60" cy="52" rx="14" ry="22" transform="rotate(28 60 52)" fill="#1d8a3b" stroke="#13361c" stroke-width="2.6"/>
+          <ellipse cx="45" cy="40" rx="16" ry="24" fill="${pal.fill}" stroke="#13361c" stroke-width="2.6"/>
+          <ellipse cx="41" cy="36" rx="6" ry="12" fill="${pal.highlight}"/>
+        </svg>
+      `;
+    }
+    return `
+      <svg viewBox="0 0 90 96" class="inv-item-svg" aria-hidden="true">
+        <path d="M45 48 Q42 70 36 86" stroke="#2d6a2d" stroke-width="5.2" stroke-linecap="round" fill="none"/>
+        <circle cx="45" cy="24" r="12" fill="${pal.fill}" stroke="#1b1713" stroke-width="2.2"/>
+        <circle cx="62" cy="34" r="12" fill="${pal.fill}" stroke="#1b1713" stroke-width="2.2"/>
+        <circle cx="60" cy="53" r="12" fill="${pal.fill}" stroke="#1b1713" stroke-width="2.2"/>
+        <circle cx="30" cy="53" r="12" fill="${pal.fill}" stroke="#1b1713" stroke-width="2.2"/>
+        <circle cx="28" cy="34" r="12" fill="${pal.fill}" stroke="#1b1713" stroke-width="2.2"/>
+        <circle cx="45" cy="41" r="11" fill="#f7da6b" stroke="#1b1713" stroke-width="2.2"/>
+      </svg>
+    `;
+  }
+
   // Poção colorida (ou Garrafa Vazia transparente quando potionFill <= 0)
   const palette = POTION_HEX[item.potionColor ?? 'green'];
   const fill = item.potionFill ?? 1;
@@ -82,6 +128,7 @@ function renderItemSvg(item: GameItem): string {
 export class InventoryOverlay {
   private readonly inventory: InventorySystem;
   private readonly onCloseRequested: () => void;
+  private readonly onCrafted?: () => void;
 
   private rootEl: HTMLDivElement | null = null;
   private boardEl: HTMLDivElement | null = null;
@@ -89,6 +136,7 @@ export class InventoryOverlay {
   private leftSlotEl: HTMLDivElement | null = null;
   private rightSlotEl: HTMLDivElement | null = null;
   private quickSlotEls: HTMLDivElement[] = [];
+  private craftResultBtn: HTMLButtonElement | null = null;
   private dragGhostEl: HTMLDivElement | null = null;
   private handSvgEl: SVGSVGElement | null = null;
   private tooltipEl: HTMLDivElement | null = null;
@@ -101,9 +149,14 @@ export class InventoryOverlay {
   private readonly onPointerMove: (e: PointerEvent) => void;
   private readonly onPointerUp: (e: PointerEvent) => void;
 
-  constructor(inventory: InventorySystem, onCloseRequested: () => void) {
+  constructor(
+    inventory: InventorySystem,
+    onCloseRequested: () => void,
+    onCrafted?: () => void,
+  ) {
     this.inventory = inventory;
     this.onCloseRequested = onCloseRequested;
+    this.onCrafted = onCrafted;
 
     this.onPointerMove = (event: PointerEvent) => {
       this.pointerX = event.clientX;
@@ -187,12 +240,22 @@ export class InventoryOverlay {
               <div class="inv-bag-items-layer" id="inv-bag-items-layer"></div>
             </div>
 
-            <!-- 4 SLOTS RÁPIDOS NO CANTO INFERIOR DIREITO (FIEL À ARTE REFINADA!) -->
-            <div class="inv-quick-grid" aria-label="Slots rápidos">
-              <div class="inv-quick-slot" data-drop="QUICK_0" data-slot-index="0"></div>
-              <div class="inv-quick-slot" data-drop="QUICK_1" data-slot-index="1"></div>
-              <div class="inv-quick-slot" data-drop="QUICK_2" data-slot-index="2"></div>
-              <div class="inv-quick-slot" data-drop="QUICK_3" data-slot-index="3"></div>
+            <!-- BANCADA DE CRAFT 2×2 À DIREITA DO INVENTÁRIO (Etapa 6.7!) -->
+            <div class="inv-craft-dock" aria-label="Craft 2x2">
+              <div class="inv-craft-header">CRAFT</div>
+              <button
+                type="button"
+                class="inv-craft-output"
+                id="inv-craft-output"
+                disabled
+                title="Combine Garrafa com Água + Flor/Erva nos 4 slots abaixo"
+              ></button>
+              <div class="inv-quick-grid" aria-label="Grade de Craft 2x2">
+                <div class="inv-quick-slot" data-drop="QUICK_0" data-slot-index="0"></div>
+                <div class="inv-quick-slot" data-drop="QUICK_1" data-slot-index="1"></div>
+                <div class="inv-quick-slot" data-drop="QUICK_2" data-slot-index="2"></div>
+                <div class="inv-quick-slot" data-drop="QUICK_3" data-slot-index="3"></div>
+              </div>
             </div>
           </div>
         </section>
@@ -215,9 +278,20 @@ export class InventoryOverlay {
     this.quickSlotEls = Array.from(
       backdrop.querySelectorAll<HTMLDivElement>('.inv-quick-slot'),
     );
+    this.craftResultBtn = backdrop.querySelector<HTMLButtonElement>('#inv-craft-output');
     this.dragGhostEl = backdrop.querySelector<HTMLDivElement>('#inv-drag-ghost');
     this.handSvgEl = backdrop.querySelector<SVGSVGElement>('#inv-stick-arm-svg');
     this.tooltipEl = backdrop.querySelector<HTMLDivElement>('#inv-tooltip');
+
+    this.craftResultBtn?.addEventListener('click', () => {
+      const created = this.inventory.executeCraft();
+      if (created) {
+        this.onCrafted?.();
+        if (this.tooltipEl) {
+          this.tooltipEl.textContent = `Craft concluído! ${created.name} guardada na bolsa!`;
+        }
+      }
+    });
 
     backdrop
       .querySelector<HTMLButtonElement>('#inv-close-btn')!
@@ -254,6 +328,7 @@ export class InventoryOverlay {
     this.leftSlotEl = null;
     this.rightSlotEl = null;
     this.quickSlotEls = [];
+    this.craftResultBtn = null;
     this.dragGhostEl = null;
     this.handSvgEl = null;
     this.tooltipEl = null;
@@ -269,9 +344,38 @@ export class InventoryOverlay {
     this.renderSingleSlot(this.leftSlotEl, this.inventory.leftHandItem, 'Vazia');
     this.renderSingleSlot(this.rightSlotEl, this.inventory.rightHandItem, 'Vazia');
 
-    // 2. 4 Slots Rápidos
+    // 2. Grade 2×2 de Craft + Preview de Resultado (Água + Flor/Erva -> Poção!)
     for (let i = 0; i < this.quickSlotEls.length; i++) {
       this.renderSingleSlot(this.quickSlotEls[i], this.inventory.quickSlots[i], '');
+    }
+
+    if (this.craftResultBtn) {
+      const preview = this.inventory.getCraftPreview();
+      if (preview) {
+        this.craftResultBtn.disabled = false;
+        this.craftResultBtn.classList.add('ready');
+        this.craftResultBtn.title = `Clique para produzir: ${preview.resultName}`;
+        this.craftResultBtn.innerHTML = `
+          <div class="inv-slot-item">
+            ${renderItemSvg({
+              id: 'craft-preview',
+              kind: 'POTION',
+              name: preview.resultName,
+              potionColor: preview.potionColor,
+              potionFill: 1,
+              bagX: 0.5,
+              bagY: 0.5,
+              bagRotationDeg: 0,
+            })}
+          </div>
+          <span class="inv-craft-badge">CRIAR</span>
+        `;
+      } else {
+        this.craftResultBtn.disabled = true;
+        this.craftResultBtn.classList.remove('ready');
+        this.craftResultBtn.title = 'Coloque 1 Garrafa com Água + 1 Flor/Erva nos 4 slots';
+        this.craftResultBtn.innerHTML = '<span class="inv-craft-placeholder">Água + Flor</span>';
+      }
     }
 
     // 3. Itens livres dentro da Bolsa de Mantimentos

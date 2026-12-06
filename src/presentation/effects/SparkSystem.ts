@@ -16,6 +16,7 @@
  */
 
 import type { CombatEvent } from '../../core/combat/CombatPhysics.ts';
+import { POTION_HEX, type PotionColor } from '../../core/entities/Item.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import type { Camera2D } from '../renderer/Camera2D.ts';
 
@@ -27,7 +28,8 @@ interface SparkParticle {
   age: number;
   life: number;
   size: number;
-  kind: 'FIRE' | 'METAL' | 'HIT';
+  kind: 'FIRE' | 'METAL' | 'HIT' | 'PETAL';
+  customColor?: string;
 }
 
 interface FlashBurst {
@@ -164,6 +166,28 @@ export class SparkSystem {
     }
   }
 
+  /**
+   * Etapa 6.7: solta pétalas ou folhinhas verdes quando a espada corta uma flor/arbusto!
+   */
+  public emitPlantCut(worldX: number, worldY: number, color: PotionColor): void {
+    const pal = POTION_HEX[color];
+    for (let i = 0; i < 7; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 45 + Math.random() * 85;
+      this.particles.push({
+        x: worldX,
+        y: worldY,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 65,
+        age: 0,
+        life: 0.34 + Math.random() * 0.22,
+        size: 2.6 + Math.random() * 1.6,
+        kind: 'PETAL',
+        customColor: i % 2 === 0 ? pal.fill : pal.highlight,
+      });
+    }
+  }
+
   public update(dt: number): void {
     const gravity = 460;
 
@@ -236,6 +260,8 @@ export class SparkSystem {
               : `rgba(235, 76, 28, ${alpha.toFixed(2)})`;
       } else if (p.kind === 'METAL') {
         strokeColor = `rgba(232, 244, 255, ${alpha.toFixed(2)})`;
+      } else if (p.kind === 'PETAL') {
+        strokeColor = p.customColor ?? '#7ef29a';
       } else {
         strokeColor = `rgba(220, 62, 54, ${alpha.toFixed(2)})`;
       }

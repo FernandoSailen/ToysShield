@@ -25,7 +25,14 @@ export type HandSide = 'LEFT' | 'RIGHT';
  * Na Etapa 5 (Inventário/Bolsa), o jogador poderá trocar livremente qualquer
  * item entre a bolsa e os slots da Mão Esquerda e Mão Direita.
  */
-export type EquippedItemKind = 'EMPTY' | 'SWORD' | 'SHIELD' | 'POTION';
+export type EquippedItemKind =
+  | 'EMPTY'
+  | 'SWORD'
+  | 'SHIELD'
+  | 'POTION'
+  | 'BOTTLE_EMPTY'
+  | 'BOTTLE_WATER'
+  | 'FLOWER';
 
 /**
  * Classificação biomecânica e tática do movimento atual da mão:
@@ -38,6 +45,8 @@ export type EquippedItemKind = 'EMPTY' | 'SWORD' | 'SHIELD' | 'POTION';
  * - HIGH_GUARD: mão vazia erguida em guarda alta de combate perto do rosto;
  * - PUNCH: soco agressivo de grande impulso com a mão vazia;
  * - COMBO_PUNCH: soco direito turbinado no timing após soltar a mão esquerda!
+ * - DRINKING: segurando e levantando poção com o bico voltado para a boca;
+ * - FILLING_WATER: agachado na beira do lago apontando garrafa vazia para baixo!
  */
 export type HandMotionMode =
   | 'RELAXED'
@@ -49,7 +58,8 @@ export type HandMotionMode =
   | 'HIGH_GUARD'
   | 'PUNCH'
   | 'COMBO_PUNCH'
-  | 'DRINKING';
+  | 'DRINKING'
+  | 'FILLING_WATER';
 
 export interface WeaponTrailPoint {
   /** Posição relativa ao centro do quadril/chão do boneco (unidades do protótipo) */
@@ -81,6 +91,9 @@ export class Hand {
   public isDrinking = false;
   /** Preenchido no frame exato em que a poção termina de ser bebida completamente */
   public justFinishedPotionColor: PotionColor | null = null;
+  /** Etapa 6.7: progresso de enchimento de água no lago (0..1) ao agachar com garrafa vazia */
+  public waterFillProgress = 0;
+  public isFillingWater = false;
 
   /** True enquanto o botão do mouse desta mão estiver pressionado */
   public isActive = false;
@@ -198,10 +211,19 @@ export class Hand {
     this.equippedItem = item.kind;
     this.equippedItemName = item.name;
     this.equippedPotionColor = item.potionColor;
-    this.potionFill = item.kind === 'POTION' ? (item.potionFill ?? 1) : 0;
+    this.potionFill =
+      item.kind === 'POTION'
+        ? (item.potionFill ?? 1)
+        : item.kind === 'BOTTLE_WATER'
+          ? 1
+          : 0;
     if (item.kind !== 'POTION') {
       this.drinkTilt = 0;
       this.isDrinking = false;
+    }
+    if (item.kind !== 'BOTTLE_EMPTY') {
+      this.waterFillProgress = 0;
+      this.isFillingWater = false;
     }
     if (item.kind !== 'SWORD') {
       this.trail.length = 0;
@@ -483,6 +505,17 @@ export class Hand {
     // 5. Classificação tática + orientação da arma/escudo + custo de stamina
     let staminaCost = 0;
 
+    if (
+      this.equippedItem === 'BOTTLE_EMPTY' ||
+      this.equippedItem === 'BOTTLE_WATER' ||
+      this.equippedItem === 'FLOWER'
+    ) {
+      this.itemAngle += shortestAngleDelta(this.itemAngle, polarAngle) * (1 - Math.exp(-16 * safeDt));
+      this.intensity = 0;
+      this.motionMode = this.isFillingWater ? 'FILLING_WATER' : 'CONTROLLED';
+      return 0;
+    }
+
     if (this.equippedItem === 'POTION') {
       // Etapa 6.6: segurar e levantar o mouse para cima inclina o bico da garrafa
       // em direção à boca até beber completamente (1.45s)!
@@ -670,6 +703,8 @@ export class Hand {
         return '⚡ COMBO POTENTE!';
       case 'DRINKING':
         return `Bebendo (${Math.round(this.potionFill * 100)}%)`;
+      case 'FILLING_WATER':
+        return `Enchendo Água (${Math.round(this.waterFillProgress * 100)}%)`;
     }
   }
 }

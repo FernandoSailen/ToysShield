@@ -13,17 +13,23 @@
  * ============================================================================
  */
 
-export type ItemKind = 'SWORD' | 'SHIELD' | 'POTION';
+export type ItemKind =
+  | 'SWORD'
+  | 'SHIELD'
+  | 'POTION'
+  | 'BOTTLE_EMPTY'
+  | 'BOTTLE_WATER'
+  | 'FLOWER';
 
 export type PotionColor = 'green' | 'red' | 'blue' | 'orange';
 
 export interface GameItem {
   readonly id: string;
-  readonly kind: ItemKind;
+  kind: ItemKind;
   name: string;
-  /** Cor do líquido (apenas quando kind === 'POTION') */
+  /** Cor do líquido (POTION) ou da planta colhida (FLOWER) */
   potionColor?: PotionColor;
-  /** Nível do líquido dentro da garrafa (0 = vazia, 1 = cheia — Etapa 6.6) */
+  /** Nível do líquido dentro da garrafa (0 = vazia, 1 = cheia — Etapa 6.6/6.7) */
   potionFill?: number;
   /** Posição orgânica normalizada X dentro da bolsa (0.14 .. 0.86) */
   bagX: number;
@@ -34,14 +40,71 @@ export interface GameItem {
 }
 
 /**
- * Mapa de cores vivas fiéis às 4 poções desenhadas na arte da Bolsa de Mantimentos.
+ * Mapa de cores vivas fiéis às 4 poções e ingredientes naturais do campo.
  */
 export const POTION_HEX: Record<PotionColor, { fill: string; highlight: string }> = {
   green: { fill: '#22b34b', highlight: '#7ef29a' },
-  red: { fill: '#9f1323', highlight: '#e35d6b' },
+  red: { fill: '#c82032', highlight: '#ff7b89' },
   blue: { fill: '#1297dc', highlight: '#7cd8ff' },
   orange: { fill: '#f37a1d', highlight: '#ffc078' },
 };
+
+export const POTION_NAMES: Record<PotionColor, string> = {
+  green: 'Poção Verde (Vitalidade)',
+  red: 'Poção Vermelha (Força)',
+  blue: 'Poção Azul (Velocidade)',
+  orange: 'Poção Laranja (Mãos Rápidas)',
+};
+
+export const FLOWER_NAMES: Record<PotionColor, string> = {
+  green: 'Erva Verde Densa',
+  red: 'Flor Vermelha',
+  blue: 'Flor Azul',
+  orange: 'Flor Laranja',
+};
+
+let dynamicItemCounter = 1;
+function nextItemId(prefix: string): string {
+  dynamicItemCounter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${dynamicItemCounter}`;
+}
+
+export function createEmptyBottle(bagX = 0.24, bagY = 0.66, rot = -14): GameItem {
+  return {
+    id: nextItemId('bottle-empty'),
+    kind: 'BOTTLE_EMPTY',
+    name: 'Garrafa Vazia',
+    potionFill: 0,
+    bagX,
+    bagY,
+    bagRotationDeg: rot,
+  };
+}
+
+export function createCutFlowerItem(color: PotionColor): GameItem {
+  return {
+    id: nextItemId(`flower-${color}`),
+    kind: 'FLOWER',
+    name: FLOWER_NAMES[color],
+    potionColor: color,
+    bagX: 0.28 + Math.random() * 0.44,
+    bagY: 0.34 + Math.random() * 0.36,
+    bagRotationDeg: Math.round((Math.random() - 0.5) * 60),
+  };
+}
+
+export function createCraftedPotion(color: PotionColor): GameItem {
+  return {
+    id: nextItemId(`potion-${color}`),
+    kind: 'POTION',
+    name: POTION_NAMES[color],
+    potionColor: color,
+    potionFill: 1,
+    bagX: 0.32 + Math.random() * 0.38,
+    bagY: 0.36 + Math.random() * 0.34,
+    bagRotationDeg: Math.round((Math.random() - 0.5) * 44),
+  };
+}
 
 /**
  * Cria o equipamento inicial exato das duas artes de referência:
@@ -113,6 +176,9 @@ export function createStarterLoadout(): {
         bagY: 0.68,
         bagRotationDeg: 4,
       },
+      // Etapa 6.7: garrafas vazias iniciais prontas para encher no lago e fazer craft!
+      createEmptyBottle(0.22, 0.66, -16),
+      createEmptyBottle(0.74, 0.36, 18),
     ],
   };
 }

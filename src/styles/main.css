@@ -774,10 +774,73 @@ body {
   opacity: 0.25;
 }
 
-.inv-quick-grid {
+.inv-craft-dock {
   position: absolute;
   right: 6px;
   bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.inv-craft-header {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+
+.inv-craft-output {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  border: 3px dashed rgba(77, 71, 64, 0.55);
+  border-radius: 10px;
+  background: rgba(246, 237, 217, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  transition: box-shadow 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.inv-craft-output.ready {
+  border-style: solid;
+  border-color: #2f7d44;
+  background: rgba(226, 248, 230, 0.92);
+  box-shadow: 0 0 18px rgba(47, 125, 68, 0.48);
+}
+
+.inv-craft-output.ready:hover {
+  transform: scale(1.06);
+}
+
+.inv-craft-placeholder {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(85, 77, 66, 0.65);
+  text-align: center;
+  line-height: 1.2;
+}
+
+.inv-craft-badge {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #2f7d44;
+  color: #fffdf6;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1.5px solid #1b1713;
+}
+
+.inv-quick-grid {
   display: grid;
   grid-template-columns: repeat(2, 68px);
   grid-template-rows: repeat(2, 68px);

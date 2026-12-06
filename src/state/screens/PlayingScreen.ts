@@ -35,7 +35,7 @@ import { PotionEffectSystem } from '../../core/combat/PotionEffectSystem.ts';
 import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
 import { DuelOpponent } from '../../core/entities/DuelOpponent.ts';
 import type { HandSide } from '../../core/entities/Hand.ts';
-import { POTION_HEX } from '../../core/entities/Item.ts';
+import { createCutFlowerItem, POTION_HEX } from '../../core/entities/Item.ts';
 import {
   LOCOMOTION_CONSTANTS,
   Player,
@@ -116,6 +116,7 @@ export class PlayingScreen implements ScreenState {
   private punchLungeVx = 0;
   private punchLungeVy = 0;
   private drinkGlugCooldown = 0;
+  private waterFillSfxCooldown = 0;
 
   // Camada presentation/ (Renderização, Pós-Processamento, Áudio e UI)
   private readonly camera: Camera2D;
@@ -181,11 +182,17 @@ export class PlayingScreen implements ScreenState {
     this.sparkSystem = new SparkSystem(settings);
     this.screenShake = new ScreenShake(settings);
     this.soundEffects = new SoundEffects(settings);
-    this.inventoryOverlay = new InventoryOverlay(this.inventory, () => {
-      if (this.currentContext) {
-        this.setOverlayMode('CLOSED', this.currentContext);
-      }
-    });
+    this.inventoryOverlay = new InventoryOverlay(
+      this.inventory,
+      () => {
+        if (this.currentContext) {
+          this.setOverlayMode('CLOSED', this.currentContext);
+        }
+      },
+      () => {
+        this.soundEffects.playBuffActivated();
+      },
+    );
   }
 
   public enter(context: ScreenContext): void {
@@ -692,7 +699,13 @@ export class PlayingScreen implements ScreenState {
       }
     }
 
-    // 6. Atualiza itens dropados, esticada automática da mão vazia (Etapa 6.2), efeitos, câmera, vento e grama
+    // 6. Atualiza flora cortável, lago (encher garrafas), drops, esticada vazia, câmera, vento e grama
+    this.world.updateFlora(dt);
+    if (isPlayingActive) {
+      this.updateSwordFloraCutting();
+    }
+    this.updateLakeWaterFilling(dt, isPlayingActive);
+
     for (const drop of this.droppedItems) {
       drop.update(dt, this.world);
     }
@@ -1072,8 +1085,129 @@ export class PlayingScreen implements ScreenState {
     }
   }
 
+  /**
+   * Etapa 6.7: cortar flores coloridas (vermelha/azul/laranja) e arbustos verdes
+   * densos com a espada! Ao passar a lâmina, a planta cai do talo como drop
+   * coletável para o inventário e craft!
+   */
+  private updateSwordFloraCutting(): void {
+    const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
+    const shoulderY = this.player.position.y - 44 + this.player.crouchAmount * 16;
+    const swordLen = 58 * scale;
+
+    for (const hand of [this.dualHands.leftHand, this.dualHands.rightHand]) {
+      if (hand.equippedItem !== 'SWORD' || !hand.isActive) continue;
+      const swinging =
+        hand.motionMode === 'THRUST' ||
+        hand.motionMode === 'SWING' ||
+        hand.motionMode === 'FRENETIC' ||
+        hand.smoothedSpeed > 135;
+      if (!swinging) continue;
+
+      const shoulderOffX = hand.side === 'RIGHT' ? 7 : -7;
+      const ax = this.player.position.x + shoulderOffX + hand.currentX * scale;
+      const ay = shoulderY + hand.currentY * scale;
+      const bx = ax + Math.cos(hand.itemAngle) * swordLen;
+      const by = ay + Math.sin(hand.itemAngle) * swordLen;
+
+      const minX = Math.min(ax, bx) - 24;
+      const maxX = Math.max(ax, bx) + 24;
+      const minY = Math.min(ay, by) - 24;
+      const maxY = Math.max(ay, by) + 32;
+
+      const abx = bx - ax;
+      const aby = by - ay;
+      const abLen2 = abx * abx + aby * aby || 1;
+
+      this.world.forEachFlowerInRect(minX, minY, maxX, maxY, (flower) => {
+        if (flower.cut) return;
+        const fx = flower.x;
+        const fy = flower.y - flower.stemHeight * 0.5;
+        const t = clamp(((fx - ax) * abx + (fy - ay) * aby) / abLen2, 0, 1);
+        const cx = ax + abx * t;
+        const cy = ay + aby * t;
+        if (Math.hypot(fx - cx, fy - cy) <= 22) {
+          flower.cut = true;
+          flower.regrowTimer = 28;
+
+          const spd = Math.hypot(hand.vx, hand.vy) || 1;
+          const dirX = spd > 20 ? hand.vx / spd : Math.cos(hand.itemAngle);
+          const dirY = spd > 20 ? hand.vy / spd : Math.sin(hand.itemAngle);
+
+          this.droppedItems.push(
+            new DroppedItem(
+              createCutFlowerItem(flower.color),
+              flower.x,
+              flower.y - 4,
+              dirX * 0.65,
+              dirY * 0.65,
+            ),
+          );
+          this.soundEffects.playPlantCut();
+          this.sparkSystem.emitPlantCut(flower.x, flower.y - 10, flower.color);
+        }
+      });
+    }
+  }
+
+  /**
+   * Etapa 6.7: ao agachar na margem do lago segurando uma Garrafa Vazia e
+   * apontando o mouse para baixo, enche a garrafa com água para o Craft 2×2!
+   */
+  private updateLakeWaterFilling(dt: number, isPlayingActive: boolean): void {
+    this.waterFillSfxCooldown = Math.max(0, this.waterFillSfxCooldown - dt);
+    const nearLake = this.world.isNearLakeShore(
+      this.player.position.x,
+      this.player.position.y,
+      62,
+    );
+
+    for (const hand of [this.dualHands.leftHand, this.dualHands.rightHand]) {
+      if (
+        isPlayingActive &&
+        nearLake &&
+        this.player.isCrouching &&
+        hand.equippedItem === 'BOTTLE_EMPTY' &&
+        hand.isActive &&
+        hand.currentY > 12
+      ) {
+        hand.isFillingWater = true;
+        hand.motionMode = 'FILLING_WATER';
+        hand.waterFillProgress = Math.min(1, hand.waterFillProgress + dt / 1.1);
+
+        if (this.waterFillSfxCooldown <= 0) {
+          this.soundEffects.playWaterFill();
+          this.waterFillSfxCooldown = 0.28;
+        }
+
+        if (hand.waterFillProgress >= 1) {
+          hand.waterFillProgress = 0;
+          hand.isFillingWater = false;
+          if (this.inventory.fillHandBottleWithWater(hand.side)) {
+            this.soundEffects.playBuffActivated();
+          }
+        }
+      } else {
+        hand.isFillingWater = false;
+        hand.waterFillProgress = Math.max(0, hand.waterFillProgress - dt * 1.4);
+      }
+    }
+  }
+
   private syncHud(): void {
     if (this.hudStatusPill) {
+      const nearLake = this.world.isNearLakeShore(
+        this.player.position.x,
+        this.player.position.y,
+        62,
+      );
+      const holdingEmptyBottle =
+        this.dualHands.leftHand.equippedItem === 'BOTTLE_EMPTY' ||
+        this.dualHands.rightHand.equippedItem === 'BOTTLE_EMPTY';
+      const lakeHint =
+        nearLake && holdingEmptyBottle
+          ? ' · Lago: Agache + clique p/ baixo p/ encher'
+          : '';
       const modeTag = this.player.isCrouching
         ? 'AGACHADO'
         : this.player.sprintMode
@@ -1083,7 +1217,7 @@ export class PlayingScreen implements ScreenState {
         (this.player.velocity.length() / LOCOMOTION_CONSTANTS.MAX_SPEED) * 100,
       );
       this.hudStatusPill.textContent =
-        `${modeTag} · ${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}%`;
+        `${modeTag} · ${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}%${lakeHint}`;
     }
 
     if (this.staminaFillEl) {

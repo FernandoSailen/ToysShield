@@ -212,6 +212,7 @@ export class StickmanRenderer {
           item.potionFill ?? 1,
           item.drinkTilt ?? 0,
           item.drinkSideSign ?? 1,
+          item.waterFillProgress ?? 0,
           item.handX,
           item.handY,
           item.angle,
@@ -324,6 +325,7 @@ export class StickmanRenderer {
     potionFill: number,
     drinkTilt: number,
     drinkSideSign: 1 | -1,
+    waterFillProgress: number,
     handX: number,
     handY: number,
     angle: number,
@@ -334,7 +336,12 @@ export class StickmanRenderer {
   ): void {
     ctx.save();
     ctx.translate(handX, handY);
-    if (item !== 'POTION') {
+    if (
+      item !== 'POTION' &&
+      item !== 'BOTTLE_EMPTY' &&
+      item !== 'BOTTLE_WATER' &&
+      item !== 'FLOWER'
+    ) {
       ctx.rotate(angle);
     }
     ctx.scale(scale, scale);
@@ -507,6 +514,96 @@ export class StickmanRenderer {
       ctx.fillStyle = fill > 0.05 ? palette.highlight : 'rgba(255, 255, 255, 0.85)';
       ctx.fill();
 
+      ctx.restore();
+    } else if (item === 'BOTTLE_EMPTY' || item === 'BOTTLE_WATER') {
+      // Etapa 6.7: Garrafa Vazia (mergulha no lago ao agachar!) ou Garrafa com Água
+      const fill = item === 'BOTTLE_WATER' ? 1 : Math.max(0, Math.min(1, waterFillProgress));
+      const dipTilt = motionMode === 'FILLING_WATER' ? 2.45 : 0;
+
+      ctx.save();
+      ctx.rotate(dipTilt);
+
+      ctx.beginPath();
+      ctx.arc(0, 7, 15, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(232, 245, 248, 0.65)';
+      ctx.fill();
+
+      if (fill > 0.01) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 7, 13.8, 0, Math.PI * 2);
+        ctx.clip();
+        const topY = 7 + 14 - 28 * fill;
+        ctx.fillStyle = '#52c0ee';
+        ctx.fillRect(-16, topY, 32, 32);
+        ctx.fillStyle = '#bceeff';
+        ctx.fillRect(-16, topY, 32, 2.5);
+        ctx.restore();
+      }
+
+      ctx.beginPath();
+      ctx.arc(0, 7, 15, 0, Math.PI * 2);
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(232, 245, 248, 0.82)';
+      ctx.fillRect(-5, -15, 10, 10.5);
+      ctx.strokeRect(-5, -15, 10, 10.5);
+
+      if (motionMode === 'FILLING_WATER') {
+        // Anelzinho de água entrando no bico!
+        ctx.beginPath();
+        ctx.arc(0, -18, 9 + (fill * 6) % 6, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(180, 242, 255, 0.85)';
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.arc(5.8, 4, 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fill();
+
+      ctx.restore();
+    } else if (item === 'FLOWER') {
+      const col = potionColor ?? 'red';
+      const pal = POTION_HEX[col];
+      ctx.save();
+      if (col === 'green') {
+        ctx.fillStyle = '#1c8c3d';
+        ctx.strokeStyle = '#12381c';
+        ctx.lineWidth = 2.2;
+        for (let l = -1; l <= 1; l++) {
+          ctx.beginPath();
+          ctx.ellipse(l * 7, -4 - Math.abs(l) * 2, 6.5, 11, l * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.ellipse(0, -3, 6, 8, 0, 0, Math.PI * 2);
+        ctx.fillStyle = pal.highlight;
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = '#2f6a2e';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 12);
+        ctx.lineTo(0, -8);
+        ctx.stroke();
+
+        ctx.fillStyle = pal.fill;
+        for (let p = 0; p < 6; p++) {
+          const ang = (p / 6) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.arc(Math.cos(ang) * 8, -12 + Math.sin(ang) * 8, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#f8df74';
+        ctx.beginPath();
+        ctx.arc(0, -12, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 

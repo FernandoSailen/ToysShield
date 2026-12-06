@@ -145,6 +145,7 @@ export type StickmanDrawItem =
       potionFill?: number;
       drinkTilt?: number;
       drinkSideSign?: 1 | -1;
+      waterFillProgress?: number;
       handX: number;
       handY: number;
       angle: number;
@@ -713,6 +714,7 @@ function projectSkeletonToPose(
             potionFill: controlledHand.potionFill,
             drinkTilt: controlledHand.drinkTilt,
             drinkSideSign,
+            waterFillProgress: controlledHand.waterFillProgress,
             handX: ph[0],
             handY: ph[1],
             angle: itemAngle,
@@ -2416,6 +2418,7 @@ export function computeCombatGuardPose(
           potionFill: controlledHand?.potionFill,
           drinkTilt: controlledHand?.drinkTilt,
           drinkSideSign,
+          waterFillProgress: controlledHand?.waterFillProgress,
           handX: ph[0],
           handY: ph[1],
           angle: itemAngle,
