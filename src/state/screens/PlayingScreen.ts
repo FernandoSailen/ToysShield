@@ -34,12 +34,7 @@ import { DualHandController } from '../../core/combat/DualHandController.ts';
 import { DuelistSwordShieldBehavior } from '../../core/combat/npc-behaviors/DuelistSwordShieldBehavior.ts';
 import { PotionEffectSystem } from '../../core/combat/PotionEffectSystem.ts';
 import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
-import type { HandSide } from '../../core/entities/Hand.ts';
-import {
-  createCutFlowerItem,
-  POTION_HEX,
-  type PotionColor,
-} from '../../core/entities/Item.ts';
+import { POTION_HEX, type PotionColor } from '../../core/entities/Item.ts';
 import { NpcEntity } from '../../core/entities/NpcEntity.ts';
 import {
   LOCOMOTION_CONSTANTS,
@@ -47,17 +42,18 @@ import {
   type PlayerGuardInput,
 } from '../../core/entities/Player.ts';
 import { GameEventBus } from '../../core/events/GameEventBus.ts';
+import { ActionCommandBuffer } from '../../core/input/ActionCommandBuffer.ts';
 import { InventorySystem } from '../../core/inventory/InventorySystem.ts';
-import { clamp, DEG, positiveMod, smoothstep, TAU } from '../../core/math/MathUtils.ts';
+import { clamp, DEG, positiveMod, TAU } from '../../core/math/MathUtils.ts';
 import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
-import type { DroppedItem } from '../../core/world/DroppedItem.ts';
 import { DroppedItemPool } from '../../core/world/DroppedItemPool.ts';
 import {
   GrassSimulation,
   type GrassDisturber,
 } from '../../core/world/GrassSimulation.ts';
 import { WindField } from '../../core/world/WindField.ts';
+import { WorldInteractionController } from '../../core/world/WorldInteractionController.ts';
 import { WorldMap } from '../../core/world/WorldMap.ts';
 import type { InputManager } from '../../infrastructure/input/InputManager.ts';
 import type { AppLifecycle } from '../../infrastructure/platform/AppLifecycle.ts';
@@ -75,20 +71,7 @@ import { mountSettingsControls } from './SettingsScreen.ts';
 type OverlayMode = 'CLOSED' | 'INVENTORY' | 'ESC_MENU' | 'ESC_SETTINGS';
 
 const CAM_PITCH_SIN = Math.sin(26 * DEG);
-const PICKUP_RADIUS = 72;
-const AUTO_REACH_RADIUS = 112;
-const PICKUP_GRAB_DURATION = 0.11;
-const PICKUP_RETRACT_DURATION = 0.14;
 const SOLID_BODY_RADIUS = 16;
-
-interface ActivePickupReach {
-  side: HandSide;
-  drop: DroppedItem;
-  phase: 'EXTENDING' | 'RETRACTING';
-  elapsed: number;
-  lastLocalX: number;
-  lastLocalY: number;
-}
 
 export class PlayingScreen implements ScreenState {
   public readonly id: ScreenId = 'PLAYING';
@@ -110,9 +93,9 @@ export class PlayingScreen implements ScreenState {
   private readonly dualHands: DualHandController;
   private readonly combatPhysics: CombatPhysics;
   private readonly eventBus: GameEventBus;
+  private readonly commandBuffer: ActionCommandBuffer;
   private readonly droppedItemPool: DroppedItemPool;
-  /** Sequência curta de esticar a mão vazia -> agarrar -> recolher o drop ao apertar [F] */
-  private activePickup: ActivePickupReach | null = null;
+  private readonly worldInteractions: WorldInteractionController;
 
   /** Objetos reutilizados a cada frame (zero alocação / GC em update e render!) */
   private readonly zeroIntentScratch = new Vector2(0, 0);
@@ -129,7 +112,6 @@ export class PlayingScreen implements ScreenState {
   private punchLungeVx = 0;
   private punchLungeVy = 0;
   private drinkGlugCooldown = 0;
-  private waterFillSfxCooldown = 0;
 
   // Camada presentation/ (Renderização, Pós-Processamento, Áudio e UI)
   private readonly camera: Camera2D;
@@ -198,7 +180,16 @@ export class PlayingScreen implements ScreenState {
     );
     this.combatPhysics = new CombatPhysics();
     this.eventBus = new GameEventBus();
+    this.commandBuffer = new ActionCommandBuffer();
     this.droppedItemPool = new DroppedItemPool(64);
+    this.worldInteractions = new WorldInteractionController(
+      this.world,
+      this.player,
+      this.inventory,
+      this.dualHands,
+      this.droppedItemPool,
+      this.eventBus,
+    );
 
     this.camera = new Camera2D();
     this.worldRenderer = new WorldRenderer(settings);
@@ -250,9 +241,8 @@ export class PlayingScreen implements ScreenState {
     this.stamina.regenMultiplier = 1.0;
     this.potionEffects.clearAll();
     this.drinkGlugCooldown = 0;
-    this.activePickup = null;
-    this.dualHands.leftHand.reachBlend = 0;
-    this.dualHands.rightHand.reachBlend = 0;
+    this.commandBuffer.clearAll();
+    this.worldInteractions.reset();
     this.dualHands.releaseHands();
     this.dualHands.syncInventory(
       this.inventory.leftHandItem,
@@ -444,7 +434,22 @@ export class PlayingScreen implements ScreenState {
    * Tudo continua vivo atrás de qualquer overlay (inclusive o oponente!).
    */
   public update(dt: number, context: ScreenContext): void {
+    // 0. Converte triggers brutos do InputManager em Comandos com Input Buffering!
+    this.commandBuffer.tick(dt);
     if (this.input.consumeInventoryToggle()) {
+      this.commandBuffer.enqueue('TOGGLE_INVENTORY');
+    }
+    if (this.input.consumeShiftToggle()) {
+      this.commandBuffer.enqueue('TOGGLE_SPRINT');
+    }
+    if (this.input.consumeDropTrigger()) {
+      this.commandBuffer.enqueue('DROP_ACTIVE_HAND');
+    }
+    if (this.input.consumePickupTrigger()) {
+      this.commandBuffer.enqueue('PICKUP_NEAREST');
+    }
+
+    if (this.commandBuffer.consume('TOGGLE_INVENTORY')) {
       if (this.overlayMode === 'CLOSED') {
         this.setOverlayMode('INVENTORY', context);
       } else if (this.overlayMode === 'INVENTORY') {
@@ -481,11 +486,10 @@ export class PlayingScreen implements ScreenState {
       this.playerHealth = Math.min(effectiveMaxHealth, this.playerHealth + regenPerSec * dt);
     }
 
-    // Clique único em Shift alterna ANDAR <-> CORRER (bloqueado enquanto estiver sem fôlego!)
-    if (this.input.consumeShiftToggle() && isPlayingActive) {
-      if (!this.player.sprintMode && this.stamina.exhausted) {
-        // Sem fôlego: não consegue disparar corrida até recuperar stamina
-      } else {
+    // Clique único em Shift (com Input Buffering!) alterna ANDAR <-> CORRER
+    if (isPlayingActive && this.commandBuffer.hasPending('TOGGLE_SPRINT')) {
+      if (this.player.sprintMode || !this.stamina.exhausted) {
+        this.commandBuffer.consume('TOGGLE_SPRINT');
         this.player.toggleSprintMode();
       }
     }
@@ -521,12 +525,15 @@ export class PlayingScreen implements ScreenState {
       this.playerScreenScratch,
     );
 
-    if (this.input.consumeDropTrigger() && isPlayingActive) {
-      this.handleDropFromActiveHands(mouse.leftDown, mouse.rightDown);
+    if (isPlayingActive && this.commandBuffer.consume('DROP_ACTIVE_HAND')) {
+      this.worldInteractions.dropFromActiveHands(mouse.leftDown, mouse.rightDown);
     }
 
-    if (this.input.consumePickupTrigger() && isPlayingActive) {
-      this.handlePickupNearest();
+    // Input Buffering em [F]: se apertou 160ms antes de encostar no drop, pega automaticamente!
+    if (isPlayingActive && this.commandBuffer.hasPending('PICKUP_NEAREST')) {
+      if (this.worldInteractions.tryPickupNearest()) {
+        this.commandBuffer.consume('PICKUP_NEAREST');
+      }
     }
 
     // 1. Atualiza as Duas Mãos e Stamina do jogador (inclui corrida, agachar, poções e combo de socos!)
@@ -600,7 +607,7 @@ export class PlayingScreen implements ScreenState {
 
       // Etapa 6.1: após >= 5s exigindo sem stamina, a mão cede e solta a arma/escudo!
       for (const droppedSide of handStep.exhaustionDroppedSides) {
-        this.dropHandByExhaustion(droppedSide);
+        this.worldInteractions.dropHandByExhaustion(droppedSide);
       }
     } else {
       this.dualHands.releaseHands();
@@ -715,7 +722,7 @@ export class PlayingScreen implements ScreenState {
         this.playerDamageFlash = 1.0;
       },
       onExhaustedDisarm: (side) => {
-        this.dropHandByExhaustion(side);
+        this.worldInteractions.dropHandByExhaustion(side);
       },
     };
     const opponentCombatant = this.opponent.asCombatant();
@@ -739,16 +746,8 @@ export class PlayingScreen implements ScreenState {
       this.eventBus.emit('combat:event', combatEvents[i]);
     }
 
-    // 6. Atualiza flora cortável, lago (encher garrafas), pool de drops, esticada vazia, câmera, vento e grama
-    this.world.updateFlora(dt);
-    if (isPlayingActive) {
-      this.updateSwordFloraCutting();
-    }
-    this.updateLakeWaterFilling(dt, isPlayingActive);
-
-    this.droppedItemPool.updateAll(dt, this.world);
-
-    this.updateEmptyHandDropReach(dt, isPlayingActive);
+    // 6. Delega flora cortável, lago, pool de drops e esticada vazia ao WorldInteractionController!
+    this.worldInteractions.update(dt, isPlayingActive);
 
     this.sparkSystem.update(dt);
     this.screenShake.update(dt);
@@ -808,7 +807,10 @@ export class PlayingScreen implements ScreenState {
     this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitY);
 
     // Camada 1.5: itens dropados fisicamente no chão (Object Pool)
-    const nearest = this.overlayMode === 'CLOSED' ? this.findNearestDroppedItem() : null;
+    const nearest =
+      this.overlayMode === 'CLOSED'
+        ? this.worldInteractions.findNearestDroppedItem()
+        : null;
     this.worldRenderer.renderDroppedItems(
       ctx,
       width,
@@ -883,353 +885,6 @@ export class PlayingScreen implements ScreenState {
     this.sparkSystem.render(ctx, width, height, this.camera);
 
     ctx.restore();
-  }
-
-  /**
-   * Etapa 6.1: quando o personagem exige demais já sem stamina, a mão perde
-   * a firmeza e deixa a arma ou o escudo cair no chão (precisando pegar de volta!).
-   */
-  private dropHandByExhaustion(side: HandSide): void {
-    const dropped = this.inventory.dropFromHand(side);
-    if (!dropped) return;
-
-    const hand = side === 'LEFT' ? this.dualHands.leftHand : this.dualHands.rightHand;
-    const angle = hand.itemAngle + (Math.random() - 0.5) * 0.7;
-    const dx = Math.cos(angle);
-    const dy = Math.sin(angle);
-
-    this.droppedItemPool.acquire(
-      dropped,
-      this.player.position.x + dx * 18,
-      this.player.position.y + dy * 14,
-      dx * 1.15,
-      dy * 1.15,
-    );
-    this.eventBus.emit('player:exhaustionDrop', { side });
-  }
-
-  private handleDropFromActiveHands(leftDown: boolean, rightDown: boolean): void {
-    const forwardX = Math.sin(this.player.yaw);
-    const forwardY = -Math.cos(this.player.yaw);
-
-    if (leftDown) {
-      const dropped = this.inventory.dropFromHand('LEFT');
-      if (dropped) {
-        const angle = this.dualHands.leftHand.itemAngle;
-        const dx = Math.cos(angle) * 0.7 + forwardX * 0.3;
-        const dy = Math.sin(angle) * 0.7 + forwardY * 0.3;
-        const len = Math.hypot(dx, dy) || 1;
-        this.droppedItemPool.acquire(
-          dropped,
-          this.player.position.x + (dx / len) * 14,
-          this.player.position.y + (dy / len) * 10,
-          dx / len,
-          dy / len,
-        );
-      }
-    }
-
-    if (rightDown) {
-      const dropped = this.inventory.dropFromHand('RIGHT');
-      if (dropped) {
-        const angle = this.dualHands.rightHand.itemAngle;
-        const dx = Math.cos(angle) * 0.7 + forwardX * 0.3;
-        const dy = Math.sin(angle) * 0.7 + forwardY * 0.3;
-        const len = Math.hypot(dx, dy) || 1;
-        this.droppedItemPool.acquire(
-          dropped,
-          this.player.position.x + (dx / len) * 14,
-          this.player.position.y + (dy / len) * 10,
-          dx / len,
-          dy / len,
-        );
-      }
-    }
-  }
-
-  private findNearestDroppedItem(maxRadius = PICKUP_RADIUS): DroppedItem | null {
-    let best: DroppedItem | null = null;
-    let bestDist = maxRadius;
-    const active = this.droppedItemPool.activeItems;
-
-    for (let i = 0; i < active.length; i++) {
-      const drop = active[i];
-      const d = this.player.position.distanceTo(drop.position);
-      if (d <= bestDist) {
-        bestDist = d;
-        best = drop;
-      }
-    }
-    return best;
-  }
-
-  /**
-   * Converte a posição atual de um drop no chão para o espaço local do boneco
-   * (unidades do protótipo relativo aos pés) para o IK da mão vazia mirar exato!
-   */
-  private dropToLocalProto(drop: DroppedItem): { x: number; y: number } {
-    const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
-    return {
-      x: (drop.position.x - this.player.position.x) / scale,
-      y: (drop.position.y - drop.z - 6 - this.player.position.y) / scale,
-    };
-  }
-
-  /**
-   * Escolhe qual mão VAZIA deve esticar em direção ao drop.
-   * Regra da Etapa 6.2: se ambas as mãos estiverem ocupadas, retorna null
-   * (mão ocupada NUNCA estica em direção ao drop!).
-   */
-  private selectEmptyHandForDrop(
-    drop: DroppedItem,
-    requireNotClicked: boolean,
-  ): HandSide | null {
-    const lh = this.dualHands.leftHand;
-    const rh = this.dualHands.rightHand;
-
-    const leftAvail = lh.equippedItem === 'EMPTY' && (!requireNotClicked || !lh.isActive);
-    const rightAvail = rh.equippedItem === 'EMPTY' && (!requireNotClicked || !rh.isActive);
-
-    if (!leftAvail && !rightAvail) return null;
-    if (leftAvail && !rightAvail) return 'LEFT';
-    if (rightAvail && !leftAvail) return 'RIGHT';
-
-    // Se uma das mãos vazias já está esticada em direção ao drop, mantém a continuidade dela!
-    if (lh.reachBlend > rh.reachBlend + 0.18) return 'LEFT';
-    if (rh.reachBlend > lh.reachBlend + 0.18) return 'RIGHT';
-
-    // Ambas vazias: escolhe o braço mais natural para o lado do drop (ou tipo do item)
-    const dx = drop.position.x - this.player.position.x;
-    if (dx < -10) return 'LEFT';
-    if (dx > 10) return 'RIGHT';
-    return drop.item.kind === 'SHIELD' ? 'LEFT' : 'RIGHT';
-  }
-
-  /**
-   * Etapa 6.2: estica automaticamente a mão vazia em direção ao drop próximo
-   * e anima o avanço + recolhimento ao coletar com [F].
-   */
-  private updateEmptyHandDropReach(dt: number, isPlayingActive: boolean): void {
-    const lh = this.dualHands.leftHand;
-    const rh = this.dualHands.rightHand;
-
-    if (!isPlayingActive) {
-      if (this.activePickup?.phase === 'EXTENDING') {
-        this.activePickup = null;
-      }
-      lh.stepAutoReach(dt, 0, 0, 0, 12);
-      rh.stepAutoReach(dt, 0, 0, 0, 12);
-      return;
-    }
-
-    // 1. Sequência ativa de coleta [F] com mão vazia (esticar -> pegar -> recolher)
-    if (this.activePickup) {
-      const ap = this.activePickup;
-      const activeHand = ap.side === 'LEFT' ? lh : rh;
-      const otherHand = ap.side === 'LEFT' ? rh : lh;
-      otherHand.stepAutoReach(dt, 0, 0, 0, 14);
-      ap.elapsed += dt;
-
-      if (ap.phase === 'EXTENDING') {
-        if (!this.droppedItemPool.contains(ap.drop) || activeHand.equippedItem !== 'EMPTY') {
-          this.activePickup = null;
-          activeHand.stepAutoReach(dt, 0, 0, 0, 16);
-          return;
-        }
-
-        const local = this.dropToLocalProto(ap.drop);
-        ap.lastLocalX = local.x;
-        ap.lastLocalY = local.y;
-        activeHand.stepAutoReach(dt, 1.0, local.x, local.y, 34);
-
-        if (ap.elapsed >= PICKUP_GRAB_DURATION) {
-          const item = ap.drop.item;
-          this.droppedItemPool.release(ap.drop);
-          this.inventory.pickupItemIntoHand(item, ap.side);
-          this.eventBus.emit('player:pickup', { side: ap.side });
-          ap.phase = 'RETRACTING';
-          ap.elapsed = 0;
-        }
-        return;
-      }
-
-      // Fase RETRACTING: puxa o item recém-agarrado do chão de volta à postura natural
-      if (activeHand.isActive) {
-        this.activePickup = null;
-        activeHand.stepAutoReach(dt, 0, 0, 0, 28);
-        return;
-      }
-
-      const retractT = clamp(ap.elapsed / PICKUP_RETRACT_DURATION, 0, 1);
-      activeHand.stepAutoReach(dt, 1 - retractT, ap.lastLocalX, ap.lastLocalY, 24);
-      if (retractT >= 1) {
-        this.activePickup = null;
-      }
-      return;
-    }
-
-    // 2. Proximidade passiva: se houver um drop perto e uma mão VAZIA livre, estica automaticamente!
-    const nearDrop = this.findNearestDroppedItem(AUTO_REACH_RADIUS);
-    const chosenSide = nearDrop ? this.selectEmptyHandForDrop(nearDrop, true) : null;
-
-    if (nearDrop && chosenSide) {
-      const dist = this.player.position.distanceTo(nearDrop.position);
-      const reachFactor = smoothstep(AUTO_REACH_RADIUS, 54, dist) * 0.94;
-      const local = this.dropToLocalProto(nearDrop);
-
-      if (chosenSide === 'LEFT') {
-        lh.stepAutoReach(dt, reachFactor, local.x, local.y, 12);
-        rh.stepAutoReach(dt, 0, 0, 0, 12);
-      } else {
-        rh.stepAutoReach(dt, reachFactor, local.x, local.y, 12);
-        lh.stepAutoReach(dt, 0, 0, 0, 12);
-      }
-    } else {
-      // Mãos ocupadas ou nenhum drop próximo -> nenhuma mão estica!
-      lh.stepAutoReach(dt, 0, 0, 0, 12);
-      rh.stepAutoReach(dt, 0, 0, 0, 12);
-    }
-  }
-
-  private handlePickupNearest(): void {
-    const nearest = this.findNearestDroppedItem(PICKUP_RADIUS);
-    if (!nearest) return;
-
-    // Evita duplicar coleta caso já esteja no meio da animação de 0.11s para este mesmo item
-    if (this.activePickup?.phase === 'EXTENDING' && this.activePickup.drop === nearest) {
-      return;
-    }
-
-    // Se há uma mão vazia, dispara a animação de esticar e agarrar diretamente com ela!
-    const emptySide = this.selectEmptyHandForDrop(nearest, false);
-    if (emptySide) {
-      const local = this.dropToLocalProto(nearest);
-      this.activePickup = {
-        side: emptySide,
-        drop: nearest,
-        phase: 'EXTENDING',
-        elapsed: 0,
-        lastLocalX: local.x,
-        lastLocalY: local.y,
-      };
-      return;
-    }
-
-    // Ambas as mãos ocupadas: guarda direto na bolsa sem esticar nenhum braço!
-    if (this.droppedItemPool.release(nearest)) {
-      this.inventory.pickupItem(nearest.item);
-      this.eventBus.emit('player:pickup', {});
-    }
-  }
-
-  /**
-   * Etapa 6.7: cortar flores coloridas (vermelha/azul/laranja) e arbustos verdes
-   * densos com a espada! Ao passar a lâmina, a planta cai do talo como drop
-   * coletável para o inventário e craft!
-   */
-  private updateSwordFloraCutting(): void {
-    const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
-    const shoulderY = this.player.position.y - 44 + this.player.crouchAmount * 16;
-    const swordLen = 58 * scale;
-
-    for (const hand of [this.dualHands.leftHand, this.dualHands.rightHand]) {
-      if (hand.equippedItem !== 'SWORD' || !hand.isActive) continue;
-      const swinging =
-        hand.motionMode === 'THRUST' ||
-        hand.motionMode === 'SWING' ||
-        hand.motionMode === 'FRENETIC' ||
-        hand.smoothedSpeed > 135;
-      if (!swinging) continue;
-
-      const shoulderOffX = hand.side === 'RIGHT' ? 7 : -7;
-      const ax = this.player.position.x + shoulderOffX + hand.currentX * scale;
-      const ay = shoulderY + hand.currentY * scale;
-      const bx = ax + Math.cos(hand.itemAngle) * swordLen;
-      const by = ay + Math.sin(hand.itemAngle) * swordLen;
-
-      const minX = Math.min(ax, bx) - 24;
-      const maxX = Math.max(ax, bx) + 24;
-      const minY = Math.min(ay, by) - 24;
-      const maxY = Math.max(ay, by) + 32;
-
-      const abx = bx - ax;
-      const aby = by - ay;
-      const abLen2 = abx * abx + aby * aby || 1;
-
-      this.world.forEachFlowerInRect(minX, minY, maxX, maxY, (flower) => {
-        if (flower.cut) return;
-        const fx = flower.x;
-        const fy = flower.y - flower.stemHeight * 0.5;
-        const t = clamp(((fx - ax) * abx + (fy - ay) * aby) / abLen2, 0, 1);
-        const cx = ax + abx * t;
-        const cy = ay + aby * t;
-        if (Math.hypot(fx - cx, fy - cy) <= 22) {
-          flower.cut = true;
-          flower.regrowTimer = 28;
-
-          const spd = Math.hypot(hand.vx, hand.vy) || 1;
-          const dirX = spd > 20 ? hand.vx / spd : Math.cos(hand.itemAngle);
-          const dirY = spd > 20 ? hand.vy / spd : Math.sin(hand.itemAngle);
-
-          this.droppedItemPool.acquire(
-            createCutFlowerItem(flower.color),
-            flower.x,
-            flower.y - 4,
-            dirX * 0.65,
-            dirY * 0.65,
-          );
-          this.eventBus.emit('world:plantCut', {
-            worldX: flower.x,
-            worldY: flower.y - 10,
-            color: flower.color,
-          });
-        }
-      });
-    }
-  }
-
-  /**
-   * Etapa 6.7: ao agachar na margem do lago segurando uma Garrafa Vazia e
-   * apontando o mouse para baixo, enche a garrafa com água para o Craft 2×2!
-   */
-  private updateLakeWaterFilling(dt: number, isPlayingActive: boolean): void {
-    this.waterFillSfxCooldown = Math.max(0, this.waterFillSfxCooldown - dt);
-    const nearLake = this.world.isNearLakeShore(
-      this.player.position.x,
-      this.player.position.y,
-      62,
-    );
-
-    for (const hand of [this.dualHands.leftHand, this.dualHands.rightHand]) {
-      if (
-        isPlayingActive &&
-        nearLake &&
-        this.player.isCrouching &&
-        hand.equippedItem === 'BOTTLE_EMPTY' &&
-        hand.isActive &&
-        hand.currentY > 12
-      ) {
-        hand.isFillingWater = true;
-        hand.motionMode = 'FILLING_WATER';
-        hand.waterFillProgress = Math.min(1, hand.waterFillProgress + dt / 1.1);
-
-        if (this.waterFillSfxCooldown <= 0) {
-          this.eventBus.emit('player:waterFill', undefined);
-          this.waterFillSfxCooldown = 0.28;
-        }
-
-        if (hand.waterFillProgress >= 1) {
-          hand.waterFillProgress = 0;
-          hand.isFillingWater = false;
-          if (this.inventory.fillHandBottleWithWater(hand.side)) {
-            this.eventBus.emit('player:chime', {});
-          }
-        }
-      } else {
-        hand.isFillingWater = false;
-        hand.waterFillProgress = Math.max(0, hand.waterFillProgress - dt * 1.4);
-      }
-    }
   }
 
   private syncHud(): void {

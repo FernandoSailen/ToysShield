@@ -191,6 +191,16 @@ export class Hand {
   private hasPrevAngle = false;
   /** Acumulador de fase para tremor muscular orgânico durante a fadiga de 5s */
   private fatigueTremorClock = 0;
+  /** Contexto reutilizado para a HandBehaviorStrategy (zero alocação por frame!) */
+  private readonly stepCtxScratch = {
+    hand: null as unknown as Hand,
+    dt: 0,
+    powerFactor: 1,
+    polarAngle: 0,
+    radialSpeed: 0,
+    tangentialSpeed: 0,
+    tremorAngle: 0,
+  };
 
   constructor(side: HandSide, initialItem: EquippedItemKind) {
     this.side = side;
@@ -505,16 +515,16 @@ export class Hand {
     }
     this.prevPolarAngle = polarAngle;
 
-    // 5. Delega classificação tática + orientação do item para a Strategy correspondente!
-    const staminaCost = strategy.stepActive({
-      hand: this,
-      dt: safeDt,
-      powerFactor,
-      polarAngle,
-      radialSpeed,
-      tangentialSpeed,
-      tremorAngle,
-    });
+    // 5. Delega classificação tática + orientação do item para a Strategy correspondente (zero alocação!)
+    const ctx = this.stepCtxScratch;
+    ctx.hand = this;
+    ctx.dt = safeDt;
+    ctx.powerFactor = powerFactor;
+    ctx.polarAngle = polarAngle;
+    ctx.radialSpeed = radialSpeed;
+    ctx.tangentialSpeed = tangentialSpeed;
+    ctx.tremorAngle = tremorAngle;
+    const staminaCost = strategy.stepActive(ctx);
 
     // Enquanto a mão está cedendo/rebatida por um golpe mais forte, não cobra
     // stamina de "giro frenético" falso gerado pela própria velocidade da deflexão!

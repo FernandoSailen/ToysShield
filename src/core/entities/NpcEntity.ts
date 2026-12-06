@@ -57,6 +57,24 @@ export class NpcEntity {
     sprintMode: false,
     thrustVisual: 0,
   };
+  /** Contexto de percepção reutilizado a cada frame (zero alocação!) */
+  private readonly perceptionScratch = {
+    dt: 0,
+    selfPos: null as unknown as Vector2,
+    homePos: null as unknown as Vector2,
+    targetPos: null as unknown as Vector2,
+    dx: 0,
+    dy: 0,
+    dist: 1,
+    dirX: 0,
+    dirY: 0,
+    screenAngle: 0,
+    stamina: null as unknown as StaminaSystem,
+    leftHand: null as unknown as Hand,
+    rightHand: null as unknown as Hand,
+    health: 100,
+    maxHealth: 100,
+  };
 
   constructor(
     id: string,
@@ -135,26 +153,23 @@ export class NpcEntity {
         this.behavior.onRoundReset?.();
       }
     } else {
-      this.behavior.decide(
-        {
-          dt,
-          selfPos: this.body.position,
-          homePos: this.homePos,
-          targetPos,
-          dx,
-          dy,
-          dist,
-          dirX,
-          dirY,
-          screenAngle,
-          stamina: this.stamina,
-          leftHand: this.leftHand,
-          rightHand: this.rightHand,
-          health: this.health,
-          maxHealth: this.maxHealth,
-        },
-        intent,
-      );
+      const p = this.perceptionScratch;
+      p.dt = dt;
+      p.selfPos = this.body.position;
+      p.homePos = this.homePos;
+      p.targetPos = targetPos;
+      p.dx = dx;
+      p.dy = dy;
+      p.dist = dist;
+      p.dirX = dirX;
+      p.dirY = dirY;
+      p.screenAngle = screenAngle;
+      p.stamina = this.stamina;
+      p.leftHand = this.leftHand;
+      p.rightHand = this.rightHand;
+      p.health = this.health;
+      p.maxHealth = this.maxHealth;
+      this.behavior.decide(p, intent);
     }
 
     this.leftHand.isActive = intent.shieldActive;
