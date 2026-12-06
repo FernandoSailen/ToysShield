@@ -78,6 +78,9 @@ export class NpcEntity {
     maxHealth: 100,
   };
 
+  /** Objeto CombatantActor reutilizado a cada frame (zero alocação/GC!) */
+  private readonly combatantScratch: CombatantActor;
+
   constructor(
     id: string,
     behavior: NpcCombatBehavior,
@@ -95,20 +98,17 @@ export class NpcEntity {
     this.stamina = new StaminaSystem(behavior.maxStamina);
     this.leftHand = new Hand('LEFT', behavior.initialLeftItem);
     this.rightHand = new Hand('RIGHT', behavior.initialRightItem);
-  }
-
-  public asCombatant(): CombatantActor {
-    return {
+    this.combatantScratch = {
       id: this.id,
       position: this.body.position,
       velocity: this.body.velocity,
-      crouchAmount: this.body.crouchAmount,
+      crouchAmount: 0,
       leftHand: this.leftHand,
       rightHand: this.rightHand,
       stamina: this.stamina,
       health: this.health,
       maxHealth: this.maxHealth,
-      hitCooldown: this.hitCooldown,
+      hitCooldown: 0,
       onDamaged: (_dmg, kx, ky) => {
         this.damageFlash = 1.0;
         this.body.applyCombatRecoil(kx, ky, 'HIT', 1.0);
@@ -117,6 +117,14 @@ export class NpcEntity {
         this.body.applyCombatRecoil(kx, ky, 'BLOCK', intensity);
       },
     };
+  }
+
+  public asCombatant(): CombatantActor {
+    const c = this.combatantScratch;
+    c.crouchAmount = this.body.crouchAmount;
+    c.health = this.health;
+    c.hitCooldown = this.hitCooldown;
+    return c;
   }
 
   public applyCombatantSync(actor: CombatantActor): void {

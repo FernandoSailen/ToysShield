@@ -104,6 +104,7 @@ export class PlayingScreen implements ScreenState {
   private readonly zeroIntentScratch = new Vector2(0, 0);
   private readonly playerScreenScratch = new Vector2(0, 0);
   private readonly activeBuffColorsScratch: PotionColor[] = [];
+  private readonly playerCombatantScratch: CombatantActor;
 
   // Estado de integridade / feedback físico do jogador no duelo
   private readonly playerMaxHealth = 100;
@@ -196,6 +197,32 @@ export class PlayingScreen implements ScreenState {
       this.droppedItemPool,
       this.eventBus,
     );
+    this.playerCombatantScratch = {
+      id: 'local-player',
+      position: this.player.position,
+      velocity: this.player.velocity,
+      crouchAmount: 0,
+      leftHand: this.dualHands.leftHand,
+      rightHand: this.dualHands.rightHand,
+      stamina: this.stamina,
+      health: this.playerHealth,
+      maxHealth: this.playerMaxHealth,
+      hitCooldown: 0,
+      attackForceMultiplier: 1,
+      damageMultiplier: 1,
+      incomingDamageMultiplier: 1,
+      unstoppableTrajectory: false,
+      onDamaged: (_dmg, kx, ky) => {
+        this.playerDamageFlash = 1.0;
+        this.player.applyCombatRecoil(kx, ky, 'HIT', 1.0);
+      },
+      onBlocked: (kx, ky, intensity) => {
+        this.player.applyCombatRecoil(kx, ky, 'BLOCK', intensity);
+      },
+      onExhaustedDisarm: (side) => {
+        this.worldInteractions.dropHandByExhaustion(side);
+      },
+    };
 
     this.camera = new Camera2D();
     this.worldRenderer = new WorldRenderer(settings);
@@ -751,32 +778,15 @@ export class PlayingScreen implements ScreenState {
     this.world.clampPosition(this.opponent.body.position);
 
     // 5. Física de Combate: Choque Espada×Espada, Bloqueio de Escudo e Acertos!
-    const playerCombatant: CombatantActor = {
-      id: 'local-player',
-      position: this.player.position,
-      velocity: this.player.velocity,
-      crouchAmount: this.player.crouchAmount,
-      leftHand: this.dualHands.leftHand,
-      rightHand: this.dualHands.rightHand,
-      stamina: this.stamina,
-      health: this.playerHealth,
-      maxHealth: effectiveMaxHealth,
-      hitCooldown: this.playerHitCooldown,
-      attackForceMultiplier: buffMods.attackForceMultiplier,
-      damageMultiplier: buffMods.damageMultiplier,
-      incomingDamageMultiplier: buffMods.incomingDamageMultiplier,
-      unstoppableTrajectory: buffMods.unstoppableTrajectory,
-      onDamaged: (_dmg, kx, ky) => {
-        this.playerDamageFlash = 1.0;
-        this.player.applyCombatRecoil(kx, ky, 'HIT', 1.0);
-      },
-      onBlocked: (kx, ky, intensity) => {
-        this.player.applyCombatRecoil(kx, ky, 'BLOCK', intensity);
-      },
-      onExhaustedDisarm: (side) => {
-        this.worldInteractions.dropHandByExhaustion(side);
-      },
-    };
+    const playerCombatant = this.playerCombatantScratch;
+    playerCombatant.crouchAmount = this.player.crouchAmount;
+    playerCombatant.health = this.playerHealth;
+    playerCombatant.maxHealth = effectiveMaxHealth;
+    playerCombatant.hitCooldown = this.playerHitCooldown;
+    playerCombatant.attackForceMultiplier = buffMods.attackForceMultiplier;
+    playerCombatant.damageMultiplier = buffMods.damageMultiplier;
+    playerCombatant.incomingDamageMultiplier = buffMods.incomingDamageMultiplier;
+    playerCombatant.unstoppableTrajectory = buffMods.unstoppableTrajectory;
     const opponentCombatant = this.opponent.asCombatant();
 
     const combatEvents = this.combatPhysics.stepDuel(
