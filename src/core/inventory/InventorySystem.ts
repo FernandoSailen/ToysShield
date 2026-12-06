@@ -19,19 +19,26 @@
 
 import type { HandSide } from '../entities/Hand.ts';
 import {
-  createCraftedPotion,
+  createEmptyBottle,
+  createFusedPotion,
   createStarterLoadout,
-  POTION_NAMES,
+  getItemPotionFormula,
+  resolveMixedPotionMeta,
   type GameItem,
   type PotionColor,
+  type PotionFormula,
+  type PotionPalette,
 } from '../entities/Item.ts';
 import { clamp } from '../math/MathUtils.ts';
 
 export interface CraftRecipePreview {
-  readonly potionColor: PotionColor;
+  readonly primaryColor: PotionColor;
+  readonly formula: PotionFormula;
+  readonly palette: PotionPalette;
   readonly resultName: string;
-  readonly waterSlotIndex: number;
-  readonly flowerSlotIndex: number;
+  readonly consumedSlots: number[];
+  /** Quantas garrafas vazias sobram de volta para a bolsa ao fundir múltiplos frascos */
+  readonly returnedEmptyBottles: number;
 }
 
 export type InventoryListener = () => void;
@@ -76,6 +83,8 @@ export class InventorySystem {
     if (clamped <= 0.001) {
       item.kind = 'BOTTLE_EMPTY';
       item.potionColor = undefined;
+      item.potionFormula = undefined;
+      item.potionCustomHex = undefined;
       item.potionFill = 0;
       item.name = 'Garrafa Vazia';
       this.notify();
@@ -91,6 +100,8 @@ export class InventorySystem {
 
     item.kind = 'BOTTLE_WATER';
     item.potionColor = undefined;
+    item.potionFormula = undefined;
+    item.potionCustomHex = undefined;
     item.potionFill = 1;
     item.name = 'Garrafa com Água';
     this.notify();
@@ -98,56 +109,94 @@ export class InventorySystem {
   }
 
   /**
-   * Etapa 6.7 — Avalia a grade 2×2 de Craft à direita do Inventário (quickSlots[0..3]):
-   * Combinação funcional: 1 Garrafa com Água + 1 Flor Colorida / Erva Verde (em
-   * quaisquer 2 dos 4 slots) -> gera a Poção com a cor correspondente!
+   * Passo 6.9.3 — Craft & Fusão Alquímica 2×2 (flores + frascos com mistura real de cores!):
+   * Aceita:
+   * 1. 1 Garrafa com Água + 1..3 Flores/Ervas (cores iguais = mais forte; cores diferentes = fusão!);
+   * 2. 1 Poção + 1..3 Flores/Ervas (infunde e fortalece/mistura a poção existente!);
+   * 3. 2..4 Poções (+ flores opcionais) -> funde os frascos numa poção super potente e devolve
+   *    os frascos sobressalentes como "Garrafa Vazia" para a bolsa!
    */
   public getCraftPreview(): CraftRecipePreview | null {
-    let waterSlotIndex = -1;
-    let flowerSlotIndex = -1;
-    let flowerColor: PotionColor | null = null;
-    let nonEmptyCount = 0;
+    let waterCount = 0;
+    let potionCount = 0;
+    let flowerCount = 0;
+    const consumedSlots: number[] = [];
+    const formula: PotionFormula = {};
+
+    const addDose = (color: PotionColor, amount: number): void => {
+      formula[color] = Math.min(3, (formula[color] ?? 0) + amount);
+    };
 
     for (let i = 0; i < this.quickSlots.length; i++) {
       const it = this.quickSlots[i];
       if (!it) continue;
-      nonEmptyCount += 1;
 
-      if (it.kind === 'BOTTLE_WATER' && waterSlotIndex === -1) {
-        waterSlotIndex = i;
-      } else if (it.kind === 'FLOWER' && it.potionColor && flowerSlotIndex === -1) {
-        flowerSlotIndex = i;
-        flowerColor = it.potionColor;
+      if (it.kind === 'BOTTLE_WATER') {
+        waterCount += 1;
+        consumedSlots.push(i);
+      } else if (it.kind === 'POTION' && (it.potionFill ?? 1) > 0.05) {
+        potionCount += 1;
+        consumedSlots.push(i);
+        const f = getItemPotionFormula(it);
+        const cols: PotionColor[] = ['red', 'blue', 'orange', 'green'];
+        for (let c = 0; c < cols.length; c++) {
+          const col = cols[c];
+          if ((f[col] ?? 0) > 0) addDose(col, f[col]!);
+        }
+      } else if (it.kind === 'FLOWER' && it.potionColor) {
+        flowerCount += 1;
+        consumedSlots.push(i);
+        addDose(it.potionColor, 1);
       } else {
+        // Item não-alquímico na grade (espada/escudo/garrafa vazia) bloqueia receita
         return null;
       }
     }
 
-    if (nonEmptyCount !== 2 || waterSlotIndex === -1 || flowerSlotIndex === -1 || !flowerColor) {
+    const validWaterCraft = waterCount === 1 && potionCount === 0 && flowerCount >= 1;
+    const validPotionInfuse = waterCount === 0 && potionCount === 1 && flowerCount >= 1;
+    const validFlaskFusion = waterCount === 0 && potionCount >= 2;
+
+    if (!validWaterCraft && !validPotionInfuse && !validFlaskFusion) {
       return null;
     }
 
+    const meta = resolveMixedPotionMeta(formula);
     return {
-      potionColor: flowerColor,
-      resultName: POTION_NAMES[flowerColor],
-      waterSlotIndex,
-      flowerSlotIndex,
+      primaryColor: meta.primaryColor,
+      formula,
+      palette: meta.palette,
+      resultName: meta.name,
+      consumedSlots,
+      returnedEmptyBottles: Math.max(0, potionCount - 1),
     };
   }
 
   /**
-   * Executa o Craft 2×2: consome a Garrafa com Água + Flor/Erva dos slots e
-   * coloca a Poção pronta dentro da Bolsa de Mantimentos!
+   * Executa o Craft / Fusão 2×2: consome os ingredientes dos slots, cria a poção
+   * fundida com cor real misturada e devolve eventuais frascos vazios à bolsa!
    */
   public executeCraft(): GameItem | null {
     const preview = this.getCraftPreview();
     if (!preview) return null;
 
-    this.quickSlots[preview.waterSlotIndex] = null;
-    this.quickSlots[preview.flowerSlotIndex] = null;
+    for (let i = 0; i < preview.consumedSlots.length; i++) {
+      this.quickSlots[preview.consumedSlots[i]] = null;
+    }
 
-    const crafted = createCraftedPotion(preview.potionColor);
+    const crafted = createFusedPotion(preview.formula);
     this.bagItems.push(crafted);
+
+    for (let b = 0; b < preview.returnedEmptyBottles; b++) {
+      this.bagItems.push(
+        createEmptyBottle(
+          0.22 + Math.random() * 0.54,
+          0.32 + Math.random() * 0.42,
+          Math.round((Math.random() - 0.5) * 36),
+        ),
+      );
+    }
+
     this.notify();
     return crafted;
   }

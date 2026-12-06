@@ -1,16 +1,12 @@
 /**
  * ============================================================================
  * ARQUIVO: src/core/combat/PotionEffectSystem.ts
- * CAMADA: core/combat (Simulação Pura — Atributos e Buffs das 4 Poções)
- * RESPONSABILIDADE: Gerenciar os efeitos ativos de cada poção bebida até o fim
- *                   (Etapa 6.6) sem acoplar com UI ou renderização:
- *                   - AZUL: Velocidade de movimentação (+45%);
- *                   - LARANJA: Velocidade das mãos (+65%) e força do golpe (+55%);
- *                   - VERMELHA: Força considerável (+75%), trajetória irrefreável
- *                     (espada não é interrompida em choques nem escudo) e baixa
- *                     chance de soltar a arma por exaustão;
- *                   - VERDE: Vitalidade e Virtude (cura imediata, +45 vida máx,
- *                     regeneração de vida/stamina acelerada e -25% dano sofrido).
+ * CAMADA: core/combat (Simulação Pura — Buffs das Poções & Fusões Nível 1..3)
+ * RESPONSABILIDADE: Gerenciar os efeitos ativos de poções simples e fundidas
+ *                   (Passo 6.9.3), com durações generosas (40s / 52s / 64s),
+ *                   escalonamento linear por número de flores/doses (1..3) e
+ *                   regeneração contínua de stamina da Poção Verde MESMO
+ *                   correndo ou golpeando!
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/entities/Item.ts
@@ -18,45 +14,38 @@
  * ============================================================================
  */
 
-import type { PotionColor } from '../entities/Item.ts';
+import type { PotionColor, PotionFormula } from '../entities/Item.ts';
 
 export interface ActivePotionBuff {
   readonly color: PotionColor;
+  level: number;
   remaining: number;
-  readonly duration: number;
+  duration: number;
 }
 
 export interface PotionModifiersSnapshot {
-  /** Multiplicador de velocidade de caminhada/corrida (Azul) */
   moveSpeedMultiplier: number;
-  /** Multiplicador de velocidade de resposta das mãos (Laranja) */
   handSpeedMultiplier: number;
-  /** Multiplicador de força física nos choques e dano (Laranja + Vermelha) */
   attackForceMultiplier: number;
-  /** Multiplicador de dano final dos golpes (Laranja + Vermelha) */
   damageMultiplier: number;
-  /** True quando a trajetória da espada não pode ser interrompida (Vermelha) */
   unstoppableTrajectory: boolean;
-  /** Suscetibilidade à queda de arma por exaustão (Vermelha reduz para 0.22!) */
   dropSusceptibility: number;
-  /** Bônus de vida máxima enquanto Verde estiver ativa */
   maxHealthBonus: number;
-  /** Regeneração extra de vida por segundo (Verde) */
   bonusHealthRegenPerSec: number;
-  /** Multiplicador de regeneração de stamina (Verde) */
   staminaRegenMultiplier: number;
-  /** Multiplicador de dano recebido (Verde reduz para 0.75 = +25% virtude/resistência) */
+  /** Regeneração contínua de stamina da Poção Verde MESMO correndo/atacando! */
+  activeStaminaRegenPerSec: number;
   incomingDamageMultiplier: number;
-  /** Lista de buffs ativos para feedback visual diegético e bolinhas do HUD */
   activeBuffs: ActivePotionBuff[];
 }
 
-const BUFF_DURATIONS: Record<PotionColor, number> = {
-  blue: 16,
-  orange: 16,
-  red: 16,
-  green: 18,
-};
+const ALL_COLORS: readonly PotionColor[] = ['blue', 'orange', 'red', 'green'];
+
+function durationForLevel(level: number): number {
+  if (level >= 3) return 64;
+  if (level === 2) return 52;
+  return 40;
+}
 
 export class PotionEffectSystem {
   private readonly timers: Record<PotionColor, number> = {
@@ -66,63 +55,117 @@ export class PotionEffectSystem {
     green: 0,
   };
 
+  private readonly durations: Record<PotionColor, number> = {
+    blue: 40,
+    orange: 40,
+    red: 40,
+    green: 40,
+  };
+
+  private readonly levels: Record<PotionColor, number> = {
+    blue: 0,
+    orange: 0,
+    red: 0,
+    green: 0,
+  };
+
+  /** Buffers reutilizados (zero alocação por frame!) */
+  private readonly activeBuffsScratch: ActivePotionBuff[] = [];
+  private readonly modifiersScratch: PotionModifiersSnapshot = {
+    moveSpeedMultiplier: 1,
+    handSpeedMultiplier: 1,
+    attackForceMultiplier: 1,
+    damageMultiplier: 1,
+    unstoppableTrajectory: false,
+    dropSusceptibility: 1,
+    maxHealthBonus: 0,
+    bonusHealthRegenPerSec: 0,
+    staminaRegenMultiplier: 1,
+    activeStaminaRegenPerSec: 0,
+    incomingDamageMultiplier: 1,
+    activeBuffs: [],
+  };
+
+  public applyPotion(color: PotionColor, level = 1): void {
+    const clampedLevel = Math.min(3, Math.max(1, Math.round(level)));
+    const newLevel = Math.max(this.levels[color], clampedLevel);
+    const dur = durationForLevel(newLevel);
+    this.levels[color] = newLevel;
+    this.durations[color] = dur;
+    this.timers[color] = dur;
+  }
+
   /**
-   * Ativa (ou renova) o efeito da poção bebida completamente.
+   * Aplica todos os efeitos combinados de uma poção fundida (flores/frascos)!
    */
-  public applyPotion(color: PotionColor): void {
-    this.timers[color] = BUFF_DURATIONS[color];
+  public applyFormula(formula: PotionFormula): void {
+    for (let i = 0; i < ALL_COLORS.length; i++) {
+      const c = ALL_COLORS[i];
+      const dose = formula[c] ?? 0;
+      if (dose > 0) {
+        this.applyPotion(c, dose);
+      }
+    }
   }
 
   public update(dt: number): void {
-    const colors: PotionColor[] = ['blue', 'orange', 'red', 'green'];
-    for (const c of colors) {
+    for (let i = 0; i < ALL_COLORS.length; i++) {
+      const c = ALL_COLORS[i];
       if (this.timers[c] > 0) {
         this.timers[c] = Math.max(0, this.timers[c] - dt);
+        if (this.timers[c] <= 0) {
+          this.levels[c] = 0;
+        }
       }
     }
   }
 
   public clearAll(): void {
-    this.timers.blue = 0;
-    this.timers.orange = 0;
-    this.timers.red = 0;
-    this.timers.green = 0;
-  }
-
-  public isActive(color: PotionColor): boolean {
-    return this.timers[color] > 0.01;
+    for (let i = 0; i < ALL_COLORS.length; i++) {
+      const c = ALL_COLORS[i];
+      this.timers[c] = 0;
+      this.levels[c] = 0;
+    }
   }
 
   public getModifiers(): PotionModifiersSnapshot {
-    const blue = this.timers.blue > 0;
-    const orange = this.timers.orange > 0;
-    const red = this.timers.red > 0;
-    const green = this.timers.green > 0;
+    const bLvl = this.timers.blue > 0 ? this.levels.blue : 0;
+    const oLvl = this.timers.orange > 0 ? this.levels.orange : 0;
+    const rLvl = this.timers.red > 0 ? this.levels.red : 0;
+    const gLvl = this.timers.green > 0 ? this.levels.green : 0;
 
-    const activeBuffs: ActivePotionBuff[] = [];
-    const order: PotionColor[] = ['blue', 'orange', 'red', 'green'];
-    for (const c of order) {
+    this.activeBuffsScratch.length = 0;
+    for (let i = 0; i < ALL_COLORS.length; i++) {
+      const c = ALL_COLORS[i];
       if (this.timers[c] > 0) {
-        activeBuffs.push({
+        this.activeBuffsScratch.push({
           color: c,
+          level: this.levels[c],
           remaining: this.timers[c],
-          duration: BUFF_DURATIONS[c],
+          duration: this.durations[c],
         });
       }
     }
 
-    return {
-      moveSpeedMultiplier: blue ? 1.45 : 1.0,
-      handSpeedMultiplier: orange ? 1.68 : 1.0,
-      attackForceMultiplier: (orange ? 1.55 : 1.0) * (red ? 1.75 : 1.0),
-      damageMultiplier: (orange ? 1.38 : 1.0) * (red ? 1.35 : 1.0),
-      unstoppableTrajectory: red,
-      dropSusceptibility: red ? 0.22 : 1.0,
-      maxHealthBonus: green ? 45 : 0,
-      bonusHealthRegenPerSec: green ? 7.5 : 0,
-      staminaRegenMultiplier: green ? 1.55 : 1.0,
-      incomingDamageMultiplier: green ? 0.75 : 1.0,
-      activeBuffs,
-    };
+    const m = this.modifiersScratch;
+    // Escalonamento linear claro por nível de fusão (1, 2 ou 3 flores!)
+    m.moveSpeedMultiplier = bLvl > 0 ? 1 + 0.38 * bLvl : 1.0;
+    m.handSpeedMultiplier = oLvl > 0 ? 1 + 0.58 * oLvl : 1.0;
+    m.attackForceMultiplier =
+      (oLvl > 0 ? 1 + 0.45 * oLvl : 1.0) * (rLvl > 0 ? 1 + 0.55 * rLvl : 1.0);
+    m.damageMultiplier =
+      (oLvl > 0 ? 1 + 0.3 * oLvl : 1.0) * (rLvl > 0 ? 1 + 0.28 * rLvl : 1.0);
+    m.unstoppableTrajectory = rLvl > 0;
+    m.dropSusceptibility = rLvl >= 3 ? 0.05 : rLvl === 2 ? 0.12 : rLvl === 1 ? 0.22 : 1.0;
+
+    m.maxHealthBonus = gLvl * 45;
+    m.bonusHealthRegenPerSec = gLvl * 8.0;
+    m.staminaRegenMultiplier = gLvl > 0 ? 1 + 0.55 * gLvl : 1.0;
+    // Poção Verde regenera stamina continuamente MESMO enquanto corre ou ataca!
+    m.activeStaminaRegenPerSec = gLvl * 9.5;
+    m.incomingDamageMultiplier =
+      gLvl >= 3 ? 0.45 : gLvl === 2 ? 0.6 : gLvl === 1 ? 0.75 : 1.0;
+    m.activeBuffs = this.activeBuffsScratch;
+    return m;
   }
 }

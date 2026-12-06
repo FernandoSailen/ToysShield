@@ -18,7 +18,7 @@
  * ============================================================================
  */
 
-import { POTION_HEX } from '../../core/entities/Item.ts';
+import { getPotionPalette, POTION_HEX } from '../../core/entities/Item.ts';
 import { clamp } from '../../core/math/MathUtils.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import type { DroppedItem } from '../../core/world/DroppedItem.ts';
@@ -292,8 +292,8 @@ export class WorldRenderer {
           ctx.fill();
         }
       } else {
-        // Etapa 6.6: frasco de poção maior no chão para destacar a cor de longe!
-        const pal = POTION_HEX[drop.item.potionColor ?? 'green'];
+        // Etapa 6.6 / 6.9.3: frasco maior no chão respeitando a cor real misturada!
+        const pal = getPotionPalette(drop.item);
         const fill = drop.item.potionFill ?? 1;
 
         ctx.beginPath();

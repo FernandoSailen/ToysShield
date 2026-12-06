@@ -20,7 +20,7 @@
  */
 
 import { Hand, type HandSide } from '../entities/Hand.ts';
-import type { GameItem, PotionColor } from '../entities/Item.ts';
+import type { GameItem, PotionColor, PotionFormula } from '../entities/Item.ts';
 import { LOCOMOTION_CONSTANTS } from '../entities/Player.ts';
 import type { GameSettings } from '../settings/GameSettings.ts';
 import {
@@ -53,8 +53,8 @@ export interface DualHandStepResult {
   triggeredPunch: boolean;
   /** True no frame em que o combo cronometrado Esq->Dir disparou COMBO_PUNCH! */
   triggeredComboPunch: boolean;
-  /** Poções bebidas completamente neste frame (para ativar buffs na Etapa 6.6!) */
-  consumedPotions: Array<{ side: HandSide; color: PotionColor }>;
+  /** Poções bebidas completamente neste frame (com fórmula fundida completa!) */
+  consumedPotions: Array<{ side: HandSide; color: PotionColor; formula: PotionFormula }>;
   /** Atualizações contínuas do nível de líquido na garrafa */
   potionFillUpdates: Array<{ side: HandSide; fill: number }>;
   /** True enquanto o personagem está ativamente bebendo uma poção */
@@ -274,7 +274,11 @@ export class DualHandController {
     const rightCost = this.rightHand.stepPhysics(dt, powerFactor, fatigueFactor, handSpeedMultiplier);
     const totalHandCost = leftCost + rightCost;
 
-    const consumedPotions: Array<{ side: HandSide; color: PotionColor }> = [];
+    const consumedPotions: Array<{
+      side: HandSide;
+      color: PotionColor;
+      formula: PotionFormula;
+    }> = [];
     const potionFillUpdates: Array<{ side: HandSide; fill: number }> = [];
     for (const h of [this.leftHand, this.rightHand]) {
       if (h.equippedItem === 'POTION') {
@@ -282,7 +286,11 @@ export class DualHandController {
           potionFillUpdates.push({ side: h.side, fill: h.potionFill });
         }
         if (h.justFinishedPotionColor) {
-          consumedPotions.push({ side: h.side, color: h.justFinishedPotionColor });
+          consumedPotions.push({
+            side: h.side,
+            color: h.justFinishedPotionColor,
+            formula: h.justFinishedPotionFormula ?? { [h.justFinishedPotionColor]: 1 },
+          });
         }
       }
     }

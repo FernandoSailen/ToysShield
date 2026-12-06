@@ -1,12 +1,17 @@
 /**
  * ============================================================================
  * ARQUIVO: src/presentation/effects/SparkSystem.ts
- * CAMADA: presentation/effects (Pós-Processamento Leve — Object Pool de Faíscas)
- * RESPONSABILIDADE: Gerar e renderizar faíscas incandescentes de fogo, clarões
- *                   de impacto e pétalas cortadas usando OBJECT POOL pré-alocado
- *                   (256 partículas + 32 clarões -> ZERO push/splice/GC em
- *                   trocas rápidas de golpes!), escutando o GameEventBus e
- *                   obedecendo ao vivo a settings.visuals.clashSparks.
+ * CAMADA: presentation/effects (Pós-Processamento Leve — Object Pool Otimizado)
+ * RESPONSABILIDADE: Renderizar efeitos de impacto ultra-leves no estilo
+ *                   hand-drawn usando OBJECT POOL pré-alocado (ZERO
+ *                   createRadialGradient, ZERO alocações em combate!):
+ *                   - SWORD_CLASH (aço × aço): no máximo 6–10 faíscas nítidas
+ *                     + risco seco em X;
+ *                   - SHIELD_BLOCK: sem chuva de faíscas — apenas arco/anel
+ *                     seco de bloqueio (custo quase zero!);
+ *                   - BODY_HIT / PUNCH_HIT: anel cinético rápido + poucos
+ *                     traços curtos de impacto;
+ *                   - PETAL: folhinhas/pétalas ao cortar flores com a espada.
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/combat/CombatPhysics.ts,
@@ -24,7 +29,8 @@ import type { GameEventBus } from '../../core/events/GameEventBus.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import type { Camera2D } from '../renderer/Camera2D.ts';
 
-type SparkKind = 'FIRE' | 'METAL' | 'HIT' | 'PETAL';
+type SparkKind = 'FIRE' | 'HIT' | 'PUNCH' | 'PETAL';
+type RingKind = 'CLASH_X' | 'SHIELD_ARC' | 'IMPACT_RING';
 
 interface SparkParticle {
   active: boolean;
@@ -39,32 +45,34 @@ interface SparkParticle {
   customColor: string;
 }
 
-interface FlashBurst {
+interface ImpactMark {
   active: boolean;
   x: number;
   y: number;
+  dirX: number;
+  dirY: number;
   age: number;
   life: number;
   maxRadius: number;
   color: string;
+  kind: RingKind;
 }
 
-const PARTICLE_POOL_SIZE = 256;
-const FLASH_POOL_SIZE = 32;
+const PARTICLE_POOL_SIZE = 96;
+const MARK_POOL_SIZE = 24;
 
 export class SparkSystem {
   private readonly settings: GameSettings;
   private readonly particlePool: SparkParticle[];
-  private readonly flashPool: FlashBurst[];
+  private readonly markPool: ImpactMark[];
   private particleCursor = 0;
-  private flashCursor = 0;
+  private markCursor = 0;
   private activeParticleCount = 0;
-  private activeFlashCount = 0;
+  private activeMarkCount = 0;
 
   constructor(settings: GameSettings) {
     this.settings = settings;
 
-    // Pré-alocação única de memória (Object Pool): zero alocações durante o combate!
     this.particlePool = new Array<SparkParticle>(PARTICLE_POOL_SIZE);
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
       this.particlePool[i] = {
@@ -74,31 +82,30 @@ export class SparkSystem {
         vx: 0,
         vy: 0,
         age: 0,
-        life: 0.2,
-        size: 2,
+        life: 0.18,
+        size: 1.8,
         kind: 'FIRE',
         customColor: '#7ef29a',
       };
     }
 
-    this.flashPool = new Array<FlashBurst>(FLASH_POOL_SIZE);
-    for (let i = 0; i < FLASH_POOL_SIZE; i++) {
-      this.flashPool[i] = {
+    this.markPool = new Array<ImpactMark>(MARK_POOL_SIZE);
+    for (let i = 0; i < MARK_POOL_SIZE; i++) {
+      this.markPool[i] = {
         active: false,
         x: 0,
         y: 0,
+        dirX: 1,
+        dirY: 0,
         age: 0,
-        life: 0.12,
-        maxRadius: 16,
+        life: 0.11,
+        maxRadius: 14,
         color: '255, 224, 130',
+        kind: 'IMPACT_RING',
       };
     }
   }
 
-  /**
-   * Inscreve o SparkSystem no GameEventBus (Observer) para reagir automaticamente
-   * a choques de espada, bloqueios de escudo, socos e corte de flores/arbustos!
-   */
   public bindToEventBus(bus: GameEventBus): () => void {
     const unsubs = [
       bus.on('combat:event', (ev) => this.emitForEvent(ev)),
@@ -121,7 +128,6 @@ export class SparkSystem {
     kind: SparkKind,
     customColor = '',
   ): void {
-    // Procura próximo slot livre (ou reutiliza o mais antigo no anel se o pool estiver 100% cheio)
     let slot = this.particlePool[this.particleCursor];
     for (let probe = 0; probe < PARTICLE_POOL_SIZE; probe++) {
       const idx = (this.particleCursor + probe) % PARTICLE_POOL_SIZE;
@@ -149,35 +155,41 @@ export class SparkSystem {
     slot.customColor = customColor;
   }
 
-  private spawnFlash(
+  private spawnMark(
     x: number,
     y: number,
+    dirX: number,
+    dirY: number,
     life: number,
     maxRadius: number,
     color: string,
+    kind: RingKind,
   ): void {
-    let slot = this.flashPool[this.flashCursor];
-    for (let probe = 0; probe < FLASH_POOL_SIZE; probe++) {
-      const idx = (this.flashCursor + probe) % FLASH_POOL_SIZE;
-      if (!this.flashPool[idx].active) {
-        slot = this.flashPool[idx];
-        this.flashCursor = (idx + 1) % FLASH_POOL_SIZE;
+    let slot = this.markPool[this.markCursor];
+    for (let probe = 0; probe < MARK_POOL_SIZE; probe++) {
+      const idx = (this.markCursor + probe) % MARK_POOL_SIZE;
+      if (!this.markPool[idx].active) {
+        slot = this.markPool[idx];
+        this.markCursor = (idx + 1) % MARK_POOL_SIZE;
         break;
       }
     }
     if (!slot.active) {
-      this.activeFlashCount++;
+      this.activeMarkCount++;
     } else {
-      this.flashCursor = (this.flashCursor + 1) % FLASH_POOL_SIZE;
+      this.markCursor = (this.markCursor + 1) % MARK_POOL_SIZE;
     }
 
     slot.active = true;
     slot.x = x;
     slot.y = y;
+    slot.dirX = dirX;
+    slot.dirY = dirY;
     slot.age = 0;
     slot.life = life;
     slot.maxRadius = maxRadius;
     slot.color = color;
+    slot.kind = kind;
   }
 
   public emitForEvent(event: CombatEvent): void {
@@ -187,91 +199,93 @@ export class SparkSystem {
     }
 
     if (event.kind === 'SWORD_CLASH') {
-      const count = Math.round(14 + event.intensity * 16);
-      this.spawnFlash(
+      // Máximo de 6 a 10 faíscas nítidas apenas no choque aço × aço + risco seco em X!
+      const count = Math.min(10, Math.max(6, Math.round(6 + event.intensity * 4)));
+      this.spawnMark(
         event.worldX,
         event.worldY,
-        0.14,
-        16 + event.intensity * 14,
+        event.dirX,
+        event.dirY,
+        0.12,
+        13 + event.intensity * 7,
         '255, 224, 130',
+        'CLASH_X',
       );
 
       for (let i = 0; i < count; i++) {
         const ang = Math.random() * Math.PI * 2;
-        const spd = (95 + Math.random() * 210) * (0.65 + event.intensity * 0.55);
+        const spd = (95 + Math.random() * 180) * (0.65 + event.intensity * 0.45);
         this.spawnParticle(
           event.worldX,
           event.worldY,
           Math.cos(ang) * spd,
-          Math.sin(ang) * spd - 45,
-          0.22 + Math.random() * 0.28,
-          1.8 + Math.random() * 2.2,
+          Math.sin(ang) * spd - 40,
+          0.18 + Math.random() * 0.2,
+          1.7 + Math.random() * 1.4,
           'FIRE',
         );
       }
     } else if (event.kind === 'SHIELD_BLOCK') {
-      const count = Math.round(8 + event.intensity * 8);
-      this.spawnFlash(
+      // Escudo: sem chuva de faíscas metálicas! Apenas arco seco de choque (ultra leve!)
+      this.spawnMark(
         event.worldX,
         event.worldY,
+        event.dirX,
+        event.dirY,
         0.11,
-        12 + event.intensity * 8,
-        '240, 245, 255',
+        12 + event.intensity * 6,
+        '244, 248, 255',
+        'SHIELD_ARC',
       );
-
-      const baseAng = Math.atan2(event.dirY, event.dirX);
-      for (let i = 0; i < count; i++) {
-        const ang = baseAng + (Math.random() - 0.5) * 1.9;
-        const spd = 80 + Math.random() * 145;
-        this.spawnParticle(
-          event.worldX,
-          event.worldY,
-          Math.cos(ang) * spd,
-          Math.sin(ang) * spd - 35,
-          0.16 + Math.random() * 0.18,
-          1.5 + Math.random() * 1.6,
-          'METAL',
-        );
-      }
     } else if (event.kind === 'BODY_HIT') {
-      this.spawnFlash(event.worldX, event.worldY, 0.12, 13, '255, 120, 96');
-
-      for (let i = 0; i < 8; i++) {
+      this.spawnMark(
+        event.worldX,
+        event.worldY,
+        event.dirX,
+        event.dirY,
+        0.1,
+        10,
+        '235, 92, 78',
+        'IMPACT_RING',
+      );
+      for (let i = 0; i < 4; i++) {
         const ang = Math.random() * Math.PI * 2;
-        const spd = 65 + Math.random() * 110;
+        const spd = 60 + Math.random() * 90;
         this.spawnParticle(
           event.worldX,
           event.worldY,
           Math.cos(ang) * spd,
-          Math.sin(ang) * spd - 30,
-          0.18 + Math.random() * 0.16,
-          1.8 + Math.random() * 1.4,
+          Math.sin(ang) * spd - 25,
+          0.15 + Math.random() * 0.12,
+          1.6,
           'HIT',
         );
       }
     } else if (event.kind === 'PUNCH_HIT') {
       const isHeavy = event.intensity >= 0.92;
-      this.spawnFlash(
+      this.spawnMark(
         event.worldX,
         event.worldY,
-        isHeavy ? 0.17 : 0.12,
-        isHeavy ? 22 : 14,
+        event.dirX,
+        event.dirY,
+        isHeavy ? 0.14 : 0.1,
+        isHeavy ? 18 : 11,
         isHeavy ? '255, 206, 76' : '240, 246, 255',
+        'IMPACT_RING',
       );
-
-      const count = isHeavy ? 14 : 7;
+      const count = isHeavy ? 6 : 3;
       const baseAng = Math.atan2(event.dirY, event.dirX);
       for (let i = 0; i < count; i++) {
-        const ang = baseAng + (Math.random() - 0.5) * 1.4;
-        const spd = (95 + Math.random() * 165) * (isHeavy ? 1.25 : 0.95);
+        const ang = baseAng + (Math.random() - 0.5) * 1.2;
+        const spd = (90 + Math.random() * 140) * (isHeavy ? 1.2 : 0.9);
         this.spawnParticle(
           event.worldX,
           event.worldY,
           Math.cos(ang) * spd,
-          Math.sin(ang) * spd - 20,
-          0.16 + Math.random() * 0.16,
-          isHeavy ? 2.4 : 1.7,
-          isHeavy ? 'FIRE' : 'METAL',
+          Math.sin(ang) * spd - 15,
+          0.14 + Math.random() * 0.12,
+          isHeavy ? 2.1 : 1.5,
+          isHeavy ? 'FIRE' : 'PUNCH',
         );
       }
     }
@@ -279,16 +293,16 @@ export class SparkSystem {
 
   public emitPlantCut(worldX: number, worldY: number, color: PotionColor): void {
     const pal = POTION_HEX[color];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 5; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 45 + Math.random() * 85;
+      const spd = 45 + Math.random() * 75;
       this.spawnParticle(
         worldX,
         worldY,
         Math.cos(ang) * spd,
-        Math.sin(ang) * spd - 65,
-        0.34 + Math.random() * 0.22,
-        2.6 + Math.random() * 1.6,
+        Math.sin(ang) * spd - 60,
+        0.3 + Math.random() * 0.2,
+        2.4 + Math.random() * 1.2,
         'PETAL',
         i % 2 === 0 ? pal.fill : pal.highlight,
       );
@@ -296,7 +310,7 @@ export class SparkSystem {
   }
 
   public update(dt: number): void {
-    if (this.activeParticleCount === 0 && this.activeFlashCount === 0) {
+    if (this.activeParticleCount === 0 && this.activeMarkCount === 0) {
       return;
     }
 
@@ -321,15 +335,15 @@ export class SparkSystem {
       }
     }
 
-    if (this.activeFlashCount > 0) {
-      for (let i = 0; i < FLASH_POOL_SIZE; i++) {
-        const f = this.flashPool[i];
-        if (!f.active) continue;
+    if (this.activeMarkCount > 0) {
+      for (let i = 0; i < MARK_POOL_SIZE; i++) {
+        const m = this.markPool[i];
+        if (!m.active) continue;
 
-        f.age += dt;
-        if (f.age >= f.life) {
-          f.active = false;
-          this.activeFlashCount--;
+        m.age += dt;
+        if (m.age >= m.life) {
+          m.active = false;
+          this.activeMarkCount--;
         }
       }
     }
@@ -344,55 +358,69 @@ export class SparkSystem {
     const { visuals } = this.settings.getSnapshot();
     if (
       !visuals.clashSparks ||
-      (this.activeParticleCount === 0 && this.activeFlashCount === 0)
+      (this.activeParticleCount === 0 && this.activeMarkCount === 0)
     ) {
       return;
     }
 
     ctx.save();
     ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
+    ctx.lineCap = 'round';
 
-    // 1. Clarões radiais ativos
-    if (this.activeFlashCount > 0) {
-      for (let i = 0; i < FLASH_POOL_SIZE; i++) {
-        const f = this.flashPool[i];
-        if (!f.active) continue;
+    // 1. Marcas secas de impacto (ZERO createRadialGradient -> muito mais leve!)
+    if (this.activeMarkCount > 0) {
+      for (let i = 0; i < MARK_POOL_SIZE; i++) {
+        const m = this.markPool[i];
+        if (!m.active) continue;
 
-        const t = f.age / f.life;
-        const r = f.maxRadius * (0.4 + 0.6 * t);
-        const alpha = (1 - t) * 0.72;
-        const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
-        grad.addColorStop(0, `rgba(255, 255, 245, ${alpha.toFixed(3)})`);
-        grad.addColorStop(0.45, `rgba(${f.color}, ${(alpha * 0.8).toFixed(3)})`);
-        grad.addColorStop(1, `rgba(${f.color}, 0)`);
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
-        ctx.fill();
+        const t = m.age / m.life;
+        const alpha = (1 - t) * 0.85;
+        const r = m.maxRadius * (0.45 + 0.55 * t);
+
+        if (m.kind === 'CLASH_X') {
+          ctx.strokeStyle = `rgba(${m.color}, ${alpha.toFixed(2)})`;
+          ctx.lineWidth = Math.max(1.2, 2.8 * (1 - t));
+          ctx.beginPath();
+          ctx.moveTo(m.x - r, m.y - r * 0.7);
+          ctx.lineTo(m.x + r, m.y + r * 0.7);
+          ctx.moveTo(m.x + r * 0.7, m.y - r);
+          ctx.lineTo(m.x - r * 0.7, m.y + r);
+          ctx.stroke();
+        } else if (m.kind === 'SHIELD_ARC') {
+          const baseAng = Math.atan2(m.dirY, m.dirX);
+          ctx.strokeStyle = `rgba(${m.color}, ${alpha.toFixed(2)})`;
+          ctx.lineWidth = Math.max(1.4, 3.0 * (1 - t));
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, r, baseAng - 0.85, baseAng + 0.85);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = `rgba(${m.color}, ${alpha.toFixed(2)})`;
+          ctx.lineWidth = Math.max(1.2, 2.5 * (1 - t));
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
     }
 
-    // 2. Faíscas e pétalas ativas
+    // 2. Faíscas / traços curtos / pétalas
     if (this.activeParticleCount > 0) {
-      ctx.lineCap = 'round';
       for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
         const p = this.particlePool[i];
         if (!p.active) continue;
 
         const t = p.age / p.life;
         const alpha = 1 - t;
-        const tailX = p.x - p.vx * 0.028;
-        const tailY = p.y - p.vy * 0.028;
+        const tailX = p.x - p.vx * 0.024;
+        const tailY = p.y - p.vy * 0.024;
 
         let strokeColor: string;
         if (p.kind === 'FIRE') {
           strokeColor =
-            t < 0.3
+            t < 0.35
               ? `rgba(255, 250, 210, ${alpha.toFixed(2)})`
-              : t < 0.65
-                ? `rgba(255, 178, 48, ${alpha.toFixed(2)})`
-                : `rgba(235, 76, 28, ${alpha.toFixed(2)})`;
-        } else if (p.kind === 'METAL') {
+              : `rgba(255, 162, 42, ${alpha.toFixed(2)})`;
+        } else if (p.kind === 'PUNCH') {
           strokeColor = `rgba(232, 244, 255, ${alpha.toFixed(2)})`;
         } else if (p.kind === 'PETAL') {
           strokeColor = p.customColor || '#7ef29a';
@@ -401,7 +429,7 @@ export class SparkSystem {
         }
 
         ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = Math.max(1.1, p.size * (1 - t * 0.5));
+        ctx.lineWidth = Math.max(1.1, p.size * (1 - t * 0.45));
         ctx.beginPath();
         ctx.moveTo(tailX, tailY);
         ctx.lineTo(p.x, p.y);

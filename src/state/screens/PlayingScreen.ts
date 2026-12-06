@@ -239,6 +239,7 @@ export class PlayingScreen implements ScreenState {
     this.stamina.gripOverload = 0;
     this.stamina.dropSusceptibility = 1.0;
     this.stamina.regenMultiplier = 1.0;
+    this.stamina.activeRegenPerSec = 0;
     this.potionEffects.clearAll();
     this.drinkGlugCooldown = 0;
     this.commandBuffer.clearAll();
@@ -468,11 +469,12 @@ export class PlayingScreen implements ScreenState {
       intent.scaleInPlace(0.45);
     }
 
-    // Etapa 6.6: Atualiza timers dos buffs de poção e sincroniza multiplicadores!
+    // Etapa 6.6 / 6.9.3: Atualiza timers dos buffs de poção e sincroniza multiplicadores!
     this.potionEffects.update(dt);
     const buffMods = this.potionEffects.getModifiers();
     this.stamina.dropSusceptibility = buffMods.dropSusceptibility;
     this.stamina.regenMultiplier = buffMods.staminaRegenMultiplier;
+    this.stamina.activeRegenPerSec = buffMods.activeStaminaRegenPerSec;
     const effectiveMaxHealth = this.playerMaxHealth + buffMods.maxHealthBonus;
     if (this.playerHealth > effectiveMaxHealth) {
       this.playerHealth = effectiveMaxHealth;
@@ -571,12 +573,14 @@ export class PlayingScreen implements ScreenState {
       }
       for (const drunk of handStep.consumedPotions) {
         this.inventory.setHandPotionFill(drunk.side, 0);
-        this.potionEffects.applyPotion(drunk.color);
+        this.potionEffects.applyFormula(drunk.formula);
         this.eventBus.emit('player:chime', { color: drunk.color });
 
-        // Poção Verde também concede surto imediato de vitalidade e fôlego pleno!
-        if (drunk.color === 'green') {
-          this.playerHealth = Math.min(this.playerMaxHealth + 45, this.playerHealth + 55);
+        // Se a fórmula contém Verde (Vitalidade), concede surto imediato proporcional à dose!
+        const greenDose = drunk.formula.green ?? 0;
+        if (greenDose > 0) {
+          const newMax = this.playerMaxHealth + greenDose * 45;
+          this.playerHealth = Math.min(newMax, this.playerHealth + 50 * greenDose);
           this.stamina.current = this.stamina.max;
           this.stamina.exhausted = false;
           this.stamina.gripOverload = 0;

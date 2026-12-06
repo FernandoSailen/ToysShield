@@ -26,7 +26,7 @@ import type {
   HandMotionMode,
   HandSide,
 } from '../../core/entities/Hand.ts';
-import type { PotionColor } from '../../core/entities/Item.ts';
+import type { PotionColor, PotionPalette } from '../../core/entities/Item.ts';
 import {
   clamp,
   DEG,
@@ -142,6 +142,7 @@ export type StickmanDrawItem =
       side: HandSide;
       item: EquippedItemKind;
       potionColor?: PotionColor;
+      potionPalette?: PotionPalette;
       potionFill?: number;
       drinkTilt?: number;
       drinkSideSign?: 1 | -1;
@@ -711,6 +712,7 @@ function projectSkeletonToPose(
             side: controlledHand.side,
             item: controlledHand.equippedItem,
             potionColor: controlledHand.equippedPotionColor,
+            potionPalette: controlledHand.equippedPotionPalette,
             potionFill: controlledHand.potionFill,
             drinkTilt: controlledHand.drinkTilt,
             drinkSideSign,
@@ -2415,6 +2417,7 @@ export function computeCombatGuardPose(
           side,
           item: itemKind,
           potionColor: controlledHand?.equippedPotionColor,
+          potionPalette: controlledHand?.equippedPotionPalette,
           potionFill: controlledHand?.potionFill,
           drinkTilt: controlledHand?.drinkTilt,
           drinkSideSign,

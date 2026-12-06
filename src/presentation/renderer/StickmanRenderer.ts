@@ -23,7 +23,11 @@ import type {
   Hand,
   HandMotionMode,
 } from '../../core/entities/Hand.ts';
-import { POTION_HEX, type PotionColor } from '../../core/entities/Item.ts';
+import {
+  POTION_HEX,
+  type PotionColor,
+  type PotionPalette,
+} from '../../core/entities/Item.ts';
 import {
   LOCOMOTION_CONSTANTS,
   type Player,
@@ -104,21 +108,21 @@ export class StickmanRenderer {
     ctx.translate(screenPos.x, screenPos.y);
     ctx.scale(scale, scale);
 
-    // 1. Sombra dinâmica no chão + auras sutis de poções ativas (Etapa 6.6)
+    // 1. Sombra dinâmica no chão + auras bem legíveis de poções ativas (Passo 6.9.3)
     if (style.activeBuffColors && style.activeBuffColors.length > 0) {
       for (let bi = 0; bi < style.activeBuffColors.length; bi++) {
         const buffColor = style.activeBuffColors[bi];
         const pal = POTION_HEX[buffColor];
         ctx.save();
         ctx.strokeStyle = pal.fill;
-        ctx.globalAlpha = 0.42;
-        ctx.lineWidth = 4.2;
+        ctx.globalAlpha = 0.68;
+        ctx.lineWidth = 5.4;
         ctx.beginPath();
         ctx.ellipse(
           pose.shadow.cx,
           pose.shadow.cy,
-          Math.max(12, pose.shadow.rx + 11 + bi * 7),
-          Math.max(5, pose.shadow.ry + 4 + bi * 2.5),
+          Math.max(14, pose.shadow.rx + 12 + bi * 8),
+          Math.max(6, pose.shadow.ry + 4.5 + bi * 2.8),
           0,
           0,
           Math.PI * 2,
@@ -214,6 +218,7 @@ export class StickmanRenderer {
           ctx,
           item.item,
           item.potionColor,
+          item.potionPalette,
           item.potionFill ?? 1,
           item.drinkTilt ?? 0,
           item.drinkSideSign ?? 1,
@@ -327,6 +332,7 @@ export class StickmanRenderer {
     ctx: CanvasRenderingContext2D,
     item: EquippedItemKind,
     potionColor: PotionColor | undefined,
+    potionPalette: PotionPalette | undefined,
     potionFill: number,
     drinkTilt: number,
     drinkSideSign: 1 | -1,
@@ -445,8 +451,8 @@ export class StickmanRenderer {
 
       ctx.restore();
     } else if (item === 'POTION') {
-      // Etapa 6.6: frasco MAIOR, cor bem visível, nível de líquido real e bico virando para a boca!
-      const palette = POTION_HEX[potionColor ?? 'green'];
+      // Etapa 6.6 / 6.9.3: frasco MAIOR com cor real misturada (Roxo, Turquesa, etc.)!
+      const palette = potionPalette ?? POTION_HEX[potionColor ?? 'green'];
       const fill = Math.max(0, Math.min(1, potionFill));
       const tiltRad = -drinkSideSign * drinkTilt * 2.15; // Até ~123° apontando o bico para a boca!
 

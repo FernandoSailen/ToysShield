@@ -32,7 +32,9 @@ export const PotionHandStrategy: HandBehaviorStrategy = {
       if (hand.potionFill <= 0.001) {
         hand.potionFill = 0;
         hand.isDrinking = false;
-        hand.justFinishedPotionColor = hand.equippedPotionColor ?? 'green';
+        const color = hand.equippedPotionColor ?? 'green';
+        hand.justFinishedPotionColor = color;
+        hand.justFinishedPotionFormula = hand.equippedPotionFormula ?? { [color]: 1 };
       }
     } else {
       hand.isDrinking = false;

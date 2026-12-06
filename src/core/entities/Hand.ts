@@ -24,7 +24,14 @@ import { ShieldHandStrategy } from '../combat/hand-strategies/ShieldHandStrategy
 import { SwordHandStrategy } from '../combat/hand-strategies/SwordHandStrategy.ts';
 import { UnarmedHandStrategy } from '../combat/hand-strategies/UnarmedHandStrategy.ts';
 import { clamp, shortestAngleDelta } from '../math/MathUtils.ts';
-import type { GameItem, PotionColor } from './Item.ts';
+import {
+  getItemPotionFormula,
+  getPotionPalette,
+  type GameItem,
+  type PotionColor,
+  type PotionFormula,
+  type PotionPalette,
+} from './Item.ts';
 
 const HAND_STRATEGY_MAP: Record<EquippedItemKind, HandBehaviorStrategy> = {
   SWORD: SwordHandStrategy,
@@ -99,8 +106,12 @@ export class Hand {
   public equippedItem: EquippedItemKind;
   /** Nome amigável do item equipado (ex: "Poção Verde (Fôlego)", "Espada Curta" ou "Vazia") */
   public equippedItemName: string;
-  /** Cor da poção quando equippedItem === 'POTION' */
+  /** Cor primária da poção quando equippedItem === 'POTION' */
   public equippedPotionColor?: PotionColor;
+  /** Fórmula completa (suporta poções fundidas com múltiplas flores/frascos!) */
+  public equippedPotionFormula?: PotionFormula;
+  /** Paleta real misturada (ex.: Roxo, Turquesa, Rubi-Solar) */
+  public equippedPotionPalette?: PotionPalette;
   /** Nível de líquido atual na garrafa equipada (0 = vazia, 1 = cheia — Etapa 6.6) */
   public potionFill = 0;
   /** Inclinação do bico da garrafa em direção à boca ao levantar o mouse (0..1) */
@@ -109,6 +120,7 @@ export class Hand {
   public isDrinking = false;
   /** Preenchido no frame exato em que a poção termina de ser bebida completamente */
   public justFinishedPotionColor: PotionColor | null = null;
+  public justFinishedPotionFormula: PotionFormula | null = null;
   /** Etapa 6.7: progresso de enchimento de água no lago (0..1) ao agachar com garrafa vazia */
   public waterFillProgress = 0;
   public isFillingWater = false;
@@ -229,6 +241,8 @@ export class Hand {
       this.equippedItem = 'EMPTY';
       this.equippedItemName = 'Vazia';
       this.equippedPotionColor = undefined;
+      this.equippedPotionFormula = undefined;
+      this.equippedPotionPalette = undefined;
       this.potionFill = 0;
       this.drinkTilt = 0;
       this.isDrinking = false;
@@ -239,6 +253,10 @@ export class Hand {
     this.equippedItem = item.kind;
     this.equippedItemName = item.name;
     this.equippedPotionColor = item.potionColor;
+    this.equippedPotionFormula =
+      item.kind === 'POTION' ? getItemPotionFormula(item) : undefined;
+    this.equippedPotionPalette =
+      item.kind === 'POTION' ? getPotionPalette(item) : undefined;
     this.potionFill =
       item.kind === 'POTION'
         ? (item.potionFill ?? 1)
@@ -393,6 +411,7 @@ export class Hand {
     const safeDt = Math.max(dt, 1e-4);
     const clampedFatigue = clamp(fatigueFactor, 0, 1);
     this.justFinishedPotionColor = null;
+    this.justFinishedPotionFormula = null;
 
     // 1. Transição suave de controle (blend sobe rápido ao ativar e desce suave ao soltar)
     const blendRate = this.isActive ? 14 : 7.5;

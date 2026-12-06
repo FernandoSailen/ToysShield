@@ -48,6 +48,12 @@ export class StaminaSystem {
    */
   public regenMultiplier = 1.0;
 
+  /**
+   * Regeneração contínua de stamina da Poção Verde de Vitalidade que funciona
+   * MESMO enquanto o personagem corre ou golpeia!
+   */
+  public activeRegenPerSec = 0;
+
   /** Tempo restante antes de iniciar a regeneração após um esforço */
   private regenCooldown = 0;
 
@@ -117,6 +123,14 @@ export class StaminaSystem {
 
     if (isExertingEffort) {
       this.regenCooldown = this.regenDelaySeconds;
+      // Poção Verde (Vitalidade): regenera stamina continuamente mesmo correndo/atacando!
+      if (this.activeRegenPerSec > 0) {
+        this.current = clamp(this.current + this.activeRegenPerSec * dt, 0, this.max);
+        if (this.exhausted && this.current >= this.recoverExhaustionThreshold) {
+          this.exhausted = false;
+          this.gripOverload = 0;
+        }
+      }
       return;
     }
 

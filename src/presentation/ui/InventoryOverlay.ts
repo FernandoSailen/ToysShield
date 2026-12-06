@@ -19,7 +19,11 @@
  * ============================================================================
  */
 
-import { POTION_HEX, type GameItem } from '../../core/entities/Item.ts';
+import {
+  getPotionPalette,
+  POTION_HEX,
+  type GameItem,
+} from '../../core/entities/Item.ts';
 import type { InventorySystem } from '../../core/inventory/InventorySystem.ts';
 
 /**
@@ -106,8 +110,8 @@ function renderItemSvg(item: GameItem): string {
     `;
   }
 
-  // Poção colorida (ou Garrafa Vazia transparente quando potionFill <= 0)
-  const palette = POTION_HEX[item.potionColor ?? 'green'];
+  // Poção colorida (suporta cores reais misturadas de fusão + Garrafa Vazia transparente!)
+  const palette = getPotionPalette(item);
   const fill = item.potionFill ?? 1;
   const isEmpty = fill <= 0.01;
   const bodyFill = isEmpty ? 'rgba(225, 242, 248, 0.55)' : palette.fill;
@@ -352,6 +356,7 @@ export class InventoryOverlay {
     if (this.craftResultBtn) {
       const preview = this.inventory.getCraftPreview();
       if (preview) {
+        const isFusion = preview.returnedEmptyBottles > 0 || preview.consumedSlots.length >= 3;
         this.craftResultBtn.disabled = false;
         this.craftResultBtn.classList.add('ready');
         this.craftResultBtn.title = `Clique para produzir: ${preview.resultName}`;
@@ -361,20 +366,24 @@ export class InventoryOverlay {
               id: 'craft-preview',
               kind: 'POTION',
               name: preview.resultName,
-              potionColor: preview.potionColor,
+              potionColor: preview.primaryColor,
+              potionFormula: preview.formula,
+              potionCustomHex: preview.palette,
               potionFill: 1,
               bagX: 0.5,
               bagY: 0.5,
               bagRotationDeg: 0,
             })}
           </div>
-          <span class="inv-craft-badge">CRIAR</span>
+          <span class="inv-craft-badge">${isFusion ? 'FUNDIR' : 'CRIAR'}</span>
         `;
       } else {
         this.craftResultBtn.disabled = true;
         this.craftResultBtn.classList.remove('ready');
-        this.craftResultBtn.title = 'Coloque 1 Garrafa com Água + 1 Flor/Erva nos 4 slots';
-        this.craftResultBtn.innerHTML = '<span class="inv-craft-placeholder">Água + Flor</span>';
+        this.craftResultBtn.title =
+          'Combine Água + 1–3 Flores, ou funda Frascos/Poções nos 4 slots!';
+        this.craftResultBtn.innerHTML =
+          '<span class="inv-craft-placeholder">Água/Poção<br>+ Flores</span>';
       }
     }
 
