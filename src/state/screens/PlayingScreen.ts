@@ -31,15 +31,16 @@ import {
   type CombatantActor,
 } from '../../core/combat/CombatPhysics.ts';
 import { DualHandController } from '../../core/combat/DualHandController.ts';
+import { DuelistSwordShieldBehavior } from '../../core/combat/npc-behaviors/DuelistSwordShieldBehavior.ts';
 import { PotionEffectSystem } from '../../core/combat/PotionEffectSystem.ts';
 import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
-import { DuelOpponent } from '../../core/entities/DuelOpponent.ts';
 import type { HandSide } from '../../core/entities/Hand.ts';
 import {
   createCutFlowerItem,
   POTION_HEX,
   type PotionColor,
 } from '../../core/entities/Item.ts';
+import { NpcEntity } from '../../core/entities/NpcEntity.ts';
 import {
   LOCOMOTION_CONSTANTS,
   Player,
@@ -102,7 +103,7 @@ export class PlayingScreen implements ScreenState {
   private readonly windField: WindField;
   private readonly grassSimulation: GrassSimulation;
   private readonly player: Player;
-  private readonly opponent: DuelOpponent;
+  private readonly opponent: NpcEntity;
   private readonly stamina: StaminaSystem;
   private readonly potionEffects: PotionEffectSystem;
   private readonly inventory: InventorySystem;
@@ -181,7 +182,12 @@ export class PlayingScreen implements ScreenState {
     this.windField = new WindField();
     this.grassSimulation = new GrassSimulation();
     this.player = new Player(0, 0);
-    this.opponent = new DuelOpponent(230, -10);
+    this.opponent = new NpcEntity(
+      'duel-opponent',
+      new DuelistSwordShieldBehavior(),
+      230,
+      -10,
+    );
     this.stamina = new StaminaSystem(160);
     this.potionEffects = new PotionEffectSystem();
     this.inventory = new InventorySystem();

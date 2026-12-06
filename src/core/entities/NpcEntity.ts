@@ -1,0 +1,184 @@
+/**
+ * ============================================================================
+ * ARQUIVO: src/core/entities/NpcEntity.ts
+ * CAMADA: core/entities (Simulação Pura — Entidade NPC Escalável)
+ * RESPONSABILIDADE: Unificar qualquer NPC do mundo usando o mesmo corpo Player,
+ *                   StaminaSystem e duas Hands, delegando toda a tomada de
+ *                   decisão para uma NpcCombatBehavior (Strategy). Assim, novos
+ *                   NPCs (arqueiros, pugilistas, chefes, guardas) nascem apenas
+ *                   criando novas Strategies sem duplicar física ou colisão!
+ *
+ * VERTICALIDADE DE DEPENDÊNCIAS:
+ * - Depende de: src/core/combat/CombatPhysics.ts,
+ *               src/core/combat/StaminaSystem.ts,
+ *               src/core/combat/npc-behaviors/NpcCombatBehavior.ts,
+ *               src/core/entities/Hand.ts,
+ *               src/core/entities/Player.ts,
+ *               src/core/math/MathUtils.ts,
+ *               src/core/math/Vector2.ts,
+ *               src/core/world/WorldMap.ts
+ * - Usado por: PlayingScreen.ts
+ * ============================================================================
+ */
+
+import type { CombatantActor } from '../combat/CombatPhysics.ts';
+import type {
+  NpcActionIntent,
+  NpcCombatBehavior,
+} from '../combat/npc-behaviors/NpcCombatBehavior.ts';
+import { StaminaSystem } from '../combat/StaminaSystem.ts';
+import { clamp, positiveMod, TAU } from '../math/MathUtils.ts';
+import { Vector2 } from '../math/Vector2.ts';
+import type { WorldMap } from '../world/WorldMap.ts';
+import { Hand } from './Hand.ts';
+import { Player, type PlayerGuardInput } from './Player.ts';
+
+export class NpcEntity {
+  public readonly id: string;
+  public readonly body: Player;
+  public readonly stamina: StaminaSystem;
+  public readonly leftHand: Hand;
+  public readonly rightHand: Hand;
+  private readonly behavior: NpcCombatBehavior;
+
+  public readonly maxHealth: number;
+  public health: number;
+  public hitCooldown = 0;
+  public damageFlash = 0;
+  public stumbleTimer = 0;
+
+  private recoverTimer = 0;
+  private readonly homePos: Vector2;
+  private readonly intentScratch: NpcActionIntent = {
+    moveIntent: new Vector2(0, 0),
+    shieldActive: false,
+    swordActive: false,
+    crouching: false,
+    sprintMode: false,
+    thrustVisual: 0,
+  };
+
+  constructor(
+    id: string,
+    behavior: NpcCombatBehavior,
+    startX = 240,
+    startY = -10,
+  ) {
+    this.id = id;
+    this.behavior = behavior;
+    this.homePos = new Vector2(startX, startY);
+    this.body = new Player(startX, startY);
+    this.body.yaw = Math.PI * 1.5;
+    this.maxHealth = behavior.maxHealth;
+    this.health = behavior.maxHealth;
+    this.stamina = new StaminaSystem(behavior.maxStamina);
+    this.leftHand = new Hand('LEFT', behavior.initialLeftItem);
+    this.rightHand = new Hand('RIGHT', behavior.initialRightItem);
+  }
+
+  public asCombatant(): CombatantActor {
+    return {
+      id: this.id,
+      position: this.body.position,
+      velocity: this.body.velocity,
+      crouchAmount: this.body.crouchAmount,
+      leftHand: this.leftHand,
+      rightHand: this.rightHand,
+      stamina: this.stamina,
+      health: this.health,
+      maxHealth: this.maxHealth,
+      hitCooldown: this.hitCooldown,
+      onDamaged: () => {
+        this.damageFlash = 1.0;
+      },
+    };
+  }
+
+  public applyCombatantSync(actor: CombatantActor): void {
+    this.health = actor.health;
+    this.hitCooldown = actor.hitCooldown;
+    if (this.health <= 0 && this.recoverTimer <= 0) {
+      this.recoverTimer = 2.0;
+    }
+  }
+
+  public onStepDisturbed(): void {
+    this.stumbleTimer = 0.28;
+  }
+
+  public update(dt: number, targetPos: Vector2, world: WorldMap): void {
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 3.8);
+    this.stumbleTimer = Math.max(0, this.stumbleTimer - dt);
+
+    const dx = targetPos.x - this.body.position.x;
+    const dy = targetPos.y - this.body.position.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const dirX = dx / dist;
+    const dirY = dy / dist;
+
+    const aimYaw = positiveMod(Math.atan2(dirX, -dirY), TAU);
+    const screenAngle = Math.atan2(dy, dx);
+
+    const intent = this.intentScratch;
+    intent.moveIntent.set(0, 0);
+    intent.shieldActive = false;
+    intent.swordActive = false;
+    intent.crouching = false;
+    intent.sprintMode = false;
+    intent.thrustVisual = 0;
+
+    if (this.recoverTimer > 0) {
+      this.recoverTimer = Math.max(0, this.recoverTimer - dt);
+      this.health = Math.min(this.maxHealth, this.health + (this.maxHealth / 2.0) * dt);
+      if (this.recoverTimer <= 0) {
+        this.health = this.maxHealth;
+        this.behavior.onRoundReset?.();
+      }
+    } else {
+      this.behavior.decide(
+        {
+          dt,
+          selfPos: this.body.position,
+          homePos: this.homePos,
+          targetPos,
+          dx,
+          dy,
+          dist,
+          dirX,
+          dirY,
+          screenAngle,
+          stamina: this.stamina,
+          leftHand: this.leftHand,
+          rightHand: this.rightHand,
+          health: this.health,
+          maxHealth: this.maxHealth,
+        },
+        intent,
+      );
+    }
+
+    this.leftHand.isActive = intent.shieldActive;
+    this.rightHand.isActive = intent.swordActive;
+
+    const power = this.stamina.getPowerFactor();
+    const cost =
+      this.leftHand.stepPhysics(dt, power) + this.rightHand.stepPhysics(dt, power);
+    if (cost > 0) this.stamina.consume(cost);
+    this.stamina.update(dt, cost > 0);
+
+    if (this.stumbleTimer > 0) {
+      intent.moveIntent.scaleInPlace(0.35);
+    }
+
+    const guardInput: PlayerGuardInput = {
+      shieldActive: intent.shieldActive,
+      swordActive: intent.swordActive,
+      aimYaw,
+      aimElev: clamp(-dy / 160, -0.35, 0.35),
+      thrustIntensity: intent.thrustVisual,
+    };
+
+    this.body.sprintMode = intent.sprintMode;
+    this.body.update(dt, intent.moveIntent, world, guardInput, intent.crouching);
+  }
+}

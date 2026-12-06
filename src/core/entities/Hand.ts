@@ -15,8 +15,26 @@
  * ============================================================================
  */
 
+import type { HandBehaviorStrategy } from '../combat/hand-strategies/HandBehaviorStrategy.ts';
+import {
+  PotionHandStrategy,
+  UtilityHandStrategy,
+} from '../combat/hand-strategies/PotionAndUtilityStrategy.ts';
+import { ShieldHandStrategy } from '../combat/hand-strategies/ShieldHandStrategy.ts';
+import { SwordHandStrategy } from '../combat/hand-strategies/SwordHandStrategy.ts';
+import { UnarmedHandStrategy } from '../combat/hand-strategies/UnarmedHandStrategy.ts';
 import { clamp, shortestAngleDelta } from '../math/MathUtils.ts';
 import type { GameItem, PotionColor } from './Item.ts';
+
+const HAND_STRATEGY_MAP: Record<EquippedItemKind, HandBehaviorStrategy> = {
+  SWORD: SwordHandStrategy,
+  SHIELD: ShieldHandStrategy,
+  EMPTY: UnarmedHandStrategy,
+  POTION: PotionHandStrategy,
+  BOTTLE_EMPTY: UtilityHandStrategy,
+  BOTTLE_WATER: UtilityHandStrategy,
+  FLOWER: UtilityHandStrategy,
+};
 
 export type HandSide = 'LEFT' | 'RIGHT';
 
@@ -403,21 +421,9 @@ export class Hand {
       return 0;
     }
 
-    // 3. Acompanhamento físico do alvo ("Dever Seguir" — Etapa 6.5):
-    //    - Mão vazia (soco) é super leve e explosiva (38, e 1.48x mais rápida no COMBO_PUNCH!);
-    //    - Com powerFactor caindo (1.0 -> 0.68 -> 0.22 nos 5s de exaustão), fica mais pesada!
-    //    - Quando rebatida por um golpe mais forte (deflectYieldTimer > 0), a rigidez de
-    //      retorno ao mouse cede temporariamente enquanto a arma é projetada pela força maior!
-    const isUnarmed = this.equippedItem === 'EMPTY';
-    const isComboActive = isUnarmed && this.comboChargeTimer > 0;
-    const baseFollow =
-      this.equippedItem === 'SHIELD'
-        ? 22
-        : isUnarmed
-          ? isComboActive
-            ? 56
-            : 38
-          : 28;
+    // 3. Acompanhamento físico do alvo ("Dever Seguir" + Strategy por tipo de item):
+    const strategy = HAND_STRATEGY_MAP[this.equippedItem];
+    const baseFollow = strategy.getBaseFollowRate(this);
     const agilityCurve = 0.14 + 0.86 * powerFactor * powerFactor;
     const yieldRatio =
       this.deflectYieldTimer > 0
@@ -499,149 +505,16 @@ export class Hand {
     }
     this.prevPolarAngle = polarAngle;
 
-    const absAngSpeed = Math.abs(this.angularSpeed);
-    const absTanSpeed = Math.abs(tangentialSpeed);
-
-    // 5. Classificação tática + orientação da arma/escudo + custo de stamina
-    let staminaCost = 0;
-
-    if (
-      this.equippedItem === 'BOTTLE_EMPTY' ||
-      this.equippedItem === 'BOTTLE_WATER' ||
-      this.equippedItem === 'FLOWER'
-    ) {
-      this.itemAngle += shortestAngleDelta(this.itemAngle, polarAngle) * (1 - Math.exp(-16 * safeDt));
-      this.intensity = 0;
-      this.motionMode = this.isFillingWater ? 'FILLING_WATER' : 'CONTROLLED';
-      return 0;
-    }
-
-    if (this.equippedItem === 'POTION') {
-      // Etapa 6.6: segurar e levantar o mouse para cima inclina o bico da garrafa
-      // em direção à boca até beber completamente (1.45s)!
-      const raiseTarget = clamp((-this.currentY - 8) / 34, 0, 1);
-      this.drinkTilt += (raiseTarget - this.drinkTilt) * (1 - Math.exp(-12 * safeDt));
-
-      this.itemAngle += shortestAngleDelta(this.itemAngle, polarAngle) * (1 - Math.exp(-14 * safeDt));
-      this.intensity = 0;
-
-      if (this.drinkTilt >= 0.56 && this.potionFill > 0.001) {
-        this.isDrinking = true;
-        this.motionMode = 'DRINKING';
-        this.potionFill = Math.max(0, this.potionFill - safeDt / 1.45);
-        if (this.potionFill <= 0.001) {
-          this.potionFill = 0;
-          this.isDrinking = false;
-          this.justFinishedPotionColor = this.equippedPotionColor ?? 'green';
-        }
-      } else {
-        this.isDrinking = false;
-        this.motionMode = 'CONTROLLED';
-      }
-      return 0;
-    }
-
-    if (this.equippedItem === 'EMPTY') {
-      // Etapa 6.3 — Combate Desarmado: guarda alta firme perto do rosto e socos
-      // agressivos de grande impulso (além do COMBO_PUNCH turbinado da mão direita!)
-      const punchAngle =
-        this.smoothedSpeed > 110 ? Math.atan2(this.vy, this.vx) : polarAngle;
-      this.itemAngle += shortestAngleDelta(this.itemAngle, punchAngle) * (1 - Math.exp(-26 * safeDt));
-
-      const isComboStrike =
-        this.comboChargeTimer > 0 &&
-        (radialSpeed > 65 || this.smoothedSpeed > 130 || radius > 40);
-      const isAggressivePunch =
-        (radialSpeed > 120 || this.smoothedSpeed > 205) && radius > 26;
-
-      if (isComboStrike) {
-        this.motionMode = 'COMBO_PUNCH';
-        this.intensity = clamp(0.88 + this.smoothedSpeed / 920, 0.88, 1.0) * powerFactor;
-        this.punchImpulse = clamp(0.95 + this.smoothedSpeed / 780, 0.95, 1.3) * powerFactor;
-        // Timing bem encaixado gasta menos stamina que socos aleatórios!
-        staminaCost = 5.5 * safeDt;
-      } else if (isAggressivePunch) {
-        this.motionMode = 'PUNCH';
-        this.intensity = clamp(this.smoothedSpeed / 440, 0.5, 0.96) * powerFactor;
-        this.punchImpulse = clamp(this.smoothedSpeed / 400, 0.58, 1.08) * powerFactor;
-        const excess = Math.max(0, this.smoothedSpeed - 210) / 110;
-        staminaCost = (7.2 + excess * 4.5) * safeDt;
-      } else {
-        this.motionMode = 'HIGH_GUARD';
-        this.intensity = clamp(this.smoothedSpeed / 260, 0, 0.25) * powerFactor;
-        this.punchImpulse = 0;
-        staminaCost = 0;
-      }
-      if (this.deflectYieldTimer > 0.04) {
-        return 0;
-      }
-      return staminaCost;
-    }
-
-    if (this.equippedItem === 'SHIELD') {
-      // Escudo portátil: ao ativar com o clique, firma à frente do corpo protegendo
-      // perpendicularmente ao vetor ombro->mão, com custo zero em movimento estratégico!
-      this.motionMode = 'GUARD_ACTIVE';
-      const targetAngle = polarAngle + tremorAngle;
-      const dItem = shortestAngleDelta(this.itemAngle, targetAngle);
-      this.itemAngle += dItem * (1 - Math.exp(-20 * safeDt));
-
-      this.intensity = clamp(this.smoothedSpeed / 420, 0.15, 1) * powerFactor;
-      // Só gasta um mínimo de stamina se o jogador chacoalhar o escudo freneticamente
-      if (this.smoothedSpeed > 440) {
-        staminaCost = ((this.smoothedSpeed - 440) / 140) * 9 * safeDt;
-      }
-      if (this.deflectYieldTimer > 0.04) {
-        return 0;
-      }
-      return staminaCost;
-    }
-
-    // Regras para Espada (ou mão livre / outros itens):
-    const isLinearThrust =
-      radialSpeed > 185 &&
-      absTanSpeed < radialSpeed * 0.7 &&
-      absAngSpeed < 4.2;
-
-    const isFrenetic = absAngSpeed > 10.5 || this.smoothedSpeed > 660;
-    const isSwing = !isLinearThrust && (absTanSpeed > 210 || absAngSpeed > 4.6);
-
-    if (isFrenetic) {
-      this.motionMode = 'FRENETIC';
-      // No giro frenético, a lâmina inclina seguindo o impulso tangencial do giro
-      const swingLead = clamp(this.angularSpeed * 0.06, -0.78, 0.78);
-      const targetAngle = polarAngle + swingLead + tremorAngle;
-      this.itemAngle += shortestAngleDelta(this.itemAngle, targetAngle) * (1 - Math.exp(-22 * safeDt));
-
-      this.intensity = 1.0 * powerFactor;
-      const excess = Math.max(0, this.smoothedSpeed - 300) / 100;
-      staminaCost = (14 + excess * excess * 4.5) * safeDt;
-    } else if (isLinearThrust) {
-      // REGRA DO DESIGN: movimento curto e direto -> espada NÃO gira, segue linha reta ("facada/espadada direta")!
-      this.motionMode = 'THRUST';
-      const thrustAngle = Math.atan2(this.vy, this.vx) + tremorAngle;
-      this.itemAngle += shortestAngleDelta(this.itemAngle, thrustAngle) * (1 - Math.exp(-26 * safeDt));
-
-      this.intensity = clamp((radialSpeed - 150) / 360, 0.35, 0.9) * powerFactor;
-      // Estocada precisa consome pouca stamina (recompensa precisão!)
-      staminaCost = (5.5 + (radialSpeed - 185) * 0.015) * safeDt;
-    } else if (isSwing) {
-      this.motionMode = 'SWING';
-      const swingLead = clamp(this.angularSpeed * 0.055, -0.58, 0.58);
-      const targetAngle = polarAngle + swingLead + tremorAngle;
-      this.itemAngle += shortestAngleDelta(this.itemAngle, targetAngle) * (1 - Math.exp(-20 * safeDt));
-
-      this.intensity = clamp(this.smoothedSpeed / 560, 0.4, 0.88) * powerFactor;
-      const excess = Math.max(0, this.smoothedSpeed - 220) / 110;
-      staminaCost = (8 + excess * 7.5) * safeDt;
-    } else {
-      // REGRA DO DESIGN: movimento lento/estratégico -> stamina permanece preservada (0 gasto!)
-      this.motionMode = 'CONTROLLED';
-      this.itemAngle +=
-        shortestAngleDelta(this.itemAngle, polarAngle + tremorAngle) * (1 - Math.exp(-16 * safeDt));
-      this.intensity = clamp(this.smoothedSpeed / 260, 0, 0.3) * powerFactor;
-      staminaCost = 0;
-    }
+    // 5. Delega classificação tática + orientação do item para a Strategy correspondente!
+    const staminaCost = strategy.stepActive({
+      hand: this,
+      dt: safeDt,
+      powerFactor,
+      polarAngle,
+      radialSpeed,
+      tangentialSpeed,
+      tremorAngle,
+    });
 
     // Enquanto a mão está cedendo/rebatida por um golpe mais forte, não cobra
     // stamina de "giro frenético" falso gerado pela própria velocidade da deflexão!
