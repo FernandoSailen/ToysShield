@@ -113,8 +113,6 @@ export class PlayingScreen implements ScreenState {
   private playerHitCooldown = 0;
   private playerDamageFlash = 0;
   private playerStumbleTimer = 0;
-  /** Micro-hitstop (congelamento tátil de 25–45ms no impacto para peso visceral de duelo) */
-  private hitstopTimer = 0;
   /** Impulso corporal breve para frente ao desferir socos agressivos / COMBO_PUNCH */
   private punchLungeVx = 0;
   private punchLungeVy = 0;
@@ -269,7 +267,6 @@ export class PlayingScreen implements ScreenState {
     this.playerHitCooldown = 0;
     this.playerDamageFlash = 0;
     this.playerStumbleTimer = 0;
-    this.hitstopTimer = 0;
     this.punchLungeVx = 0;
     this.punchLungeVy = 0;
     this.stamina.current = this.stamina.max;
@@ -307,20 +304,11 @@ export class PlayingScreen implements ScreenState {
       this.syncHud();
     });
 
-    // Conecta apresentação (faíscas, screen shake e SFX) + micro-hitstop ao Event Bus leve (Observer!)
+    // Conecta apresentação (faíscas, screen shake e SFX) ao Event Bus leve (Observer!)
     this.unsubscribeEventBus = [
       this.sparkSystem.bindToEventBus(this.eventBus),
       this.screenShake.bindToEventBus(this.eventBus),
       this.soundEffects.bindToEventBus(this.eventBus),
-      this.eventBus.on('combat:event', (ev) => {
-        if (ev.kind === 'BODY_HIT' || ev.kind === 'PUNCH_HIT') {
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
-        } else if (ev.kind === 'SWORD_CLASH' && ev.intensity > 0.55) {
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.036);
-        } else if (ev.kind === 'SHIELD_BLOCK') {
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.025);
-        }
-      }),
     ];
 
     this.input.consumeMouseFrame();
@@ -528,13 +516,6 @@ export class PlayingScreen implements ScreenState {
       this.playerHealth = effectiveMaxHealth;
     }
 
-    // Micro-hitstop: congela suavemente (10% da velocidade) por 25–45ms no impacto
-    // dando peso físico visceral aos golpes sem travar a leitura de inputs ou faíscas!
-    if (this.hitstopTimer > 0) {
-      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
-    }
-    const simDt = this.hitstopTimer > 0 ? dt * 0.1 : dt;
-
     this.playerDamageFlash = Math.max(0, this.playerDamageFlash - dt * 3.8);
     // Luta em tempo real: Regeneração de Vitalidade (Verde) vs Dreno de Sobrecarga (> 3 doses)!
     const basePassiveRegen =
@@ -740,13 +721,13 @@ export class PlayingScreen implements ScreenState {
     };
 
     // 3. Atualiza locomoção (com Agachar e Poção Azul de Velocidade!) do Player e do Oponente
-    this.player.update(simDt, intent, this.world, guardInput, crouchDown, buffMods.moveSpeedMultiplier);
+    this.player.update(dt, intent, this.world, guardInput, crouchDown, buffMods.moveSpeedMultiplier);
 
     // Aplica impulso corporal breve de soco (decaimento rápido e orgânico!)
     if (Math.hypot(this.punchLungeVx, this.punchLungeVy) > 1.5) {
-      this.player.position.x += this.punchLungeVx * simDt;
-      this.player.position.y += this.punchLungeVy * simDt;
-      const decay = Math.exp(-12.5 * simDt);
+      this.player.position.x += this.punchLungeVx * dt;
+      this.player.position.y += this.punchLungeVy * dt;
+      const decay = Math.exp(-12.5 * dt);
       this.punchLungeVx *= decay;
       this.punchLungeVy *= decay;
     } else {
@@ -754,7 +735,7 @@ export class PlayingScreen implements ScreenState {
       this.punchLungeVy = 0;
     }
 
-    this.opponent.update(simDt, this.player.position, this.world);
+    this.opponent.update(dt, this.player.position, this.world);
 
     // 4. Física de Corpos Sólidos (não atravessáveis + perturbação por trás/baixo!)
     resolveSolidBodyCollision(
@@ -793,7 +774,7 @@ export class PlayingScreen implements ScreenState {
     const opponentCombatant = this.opponent.asCombatant();
 
     const combatEvents = this.combatPhysics.stepDuel(
-      simDt,
+      dt,
       playerCombatant,
       opponentCombatant,
     );

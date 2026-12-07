@@ -528,12 +528,19 @@ export class CombatPhysics {
         : writeSwordWorldSegment(attacker, atkHand, SCRATCH_SEG_ATTACK);
       if (!hasAttackSeg) continue;
 
-      // 2A. Verifica primeiro bloqueio pelo ESCUDO portátil do defensor!
-      //     - Roda em 100% dos frames (sem depender de clashCooldown).
-      //     - Bloqueio limpo e direto: escudo levantado SEMPRE bloqueia golpes normais;
-      //       apenas Poção Vermelha (unstoppableTrajectory) sobrepuja o escudo, e
-      //       stamina zerada afeta apenas a permanência do escudo na mão (desarme).
+      // 2A. CAMPO DE FORÇA FRONTAL DO ESCUDO (simples, direto e confiável em 360°):
+      //     - Quando o escudo está erguido, projeta um arco frontal de ~150° à frente do corpo.
+      //     - Qualquer golpe vindo pela frente dentro do raio do escudo é bloqueado e rebatido
+      //       ignorantemente para trás, INDEPENDENTE de stamina baixa (stamina zerada afeta
+      //       apenas a permanência do escudo na mão via desarme!).
+      //     - Únicas exceções claras: golpe agachado contra escudo em pé, ou Poção Vermelha!
       let blockedByShield = false;
+      const toAtkX = attacker.position.x - defender.position.x;
+      const toAtkY = attacker.position.y - defender.position.y;
+      const toAtkLen = Math.hypot(toAtkX, toAtkY) || 1;
+      const toAtkDirX = toAtkX / toAtkLen;
+      const toAtkDirY = toAtkY / toAtkLen;
+
       for (let j = 0; j < 2; j++) {
         const defHand = j === 0 ? defender.leftHand : defender.rightHand;
         if (!writeShieldWorldSegment(defender, defHand, SCRATCH_SEG_SHIELD)) continue;
@@ -543,49 +550,57 @@ export class CombatPhysics {
           continue;
         }
 
+        // Normal frontal do escudo (apontando para fora da face protegida)
+        const shNx = Math.cos(defHand.itemAngle);
+        const shNy = Math.sin(defHand.itemAngle);
+
+        // Verifica se o atacante está no arco frontal de ~150° protegido pelo escudo
+        // (cos(75°) ≈ 0.258; se o atacante flanqueou pelas costas/lateral extrema, passa!)
+        const frontalDot = shNx * toAtkDirX + shNy * toAtkDirY;
+        if (frontalDot < 0.22) {
+          continue;
+        }
+
+        // Testa contato tanto com a face do escudo quanto com o campo de força à frente do tronco
         closestPointsBetweenSegmentsInto(SCRATCH_SEG_ATTACK, SCRATCH_SEG_SHIELD, SCRATCH_CLOSEST);
-        if (SCRATCH_CLOSEST.dist <= 9.0) {
-          // Normal frontal do escudo (apontando para fora da face protegida)
-          const shNx = Math.cos(defHand.itemAngle);
-          const shNy = Math.sin(defHand.itemAngle);
-          const shCenterX = (SCRATCH_SEG_SHIELD.ax + SCRATCH_SEG_SHIELD.bx) * 0.5;
-          const shCenterY = (SCRATCH_SEG_SHIELD.ay + SCRATCH_SEG_SHIELD.by) * 0.5;
+        const hitShieldFace = SCRATCH_CLOSEST.dist <= 13.5;
+        let hitForceField = hitShieldFace;
+        if (!hitForceField) {
+          SCRATCH_SEG_BODY.ax = defender.position.x;
+          SCRATCH_SEG_BODY.ay = defender.position.y - 6;
+          SCRATCH_SEG_BODY.bx = defender.position.x;
+          SCRATCH_SEG_BODY.by = defender.position.y - (52 - defender.crouchAmount * 16);
+          closestPointsBetweenSegmentsInto(SCRATCH_SEG_BODY, SCRATCH_SEG_ATTACK, SCRATCH_CLOSEST);
+          hitForceField = SCRATCH_CLOSEST.dist <= 24.0;
+        }
 
-          // Barreira Unilateral (One-Way): só bloqueia golpes vindos pela FACE FRONTAL!
-          // Se o punho já flanqueou totalmente por trás ou o atacante estiver puxando a espada
-          // para fora, NÃO oferece resistência (impossível prender a espada atrás do escudo!).
-          const hiltSigned =
-            (SCRATCH_SEG_ATTACK.ax - shCenterX) * shNx +
-            (SCRATCH_SEG_ATTACK.ay - shCenterY) * shNy;
-          const tipSigned =
-            (SCRATCH_SEG_ATTACK.bx - shCenterX) * shNx +
-            (SCRATCH_SEG_ATTACK.by - shCenterY) * shNy;
-          if (hiltSigned < -3.0 && tipSigned < -2.0) {
-            continue;
-          }
-
-          // Apenas Poção Vermelha (trajetória irrefreável) sobrepuja o escudo!
+        if (hitForceField) {
+          // Apenas Poção Vermelha (trajetória irrefreável) sobrepuja o campo de força do escudo!
           const atkOverpowersShield = Boolean(attacker.unstoppableTrajectory) && !isPunch;
 
-          // Física sólida unilateral APENAS para o escudo: impede que a lâmina atravesse
-          // a face frontal, deixando-a resvalar livremente e segurando o avanço do atacante!
+          // Parede sólida unilateral do escudo: barra a espada e empurra o atacante para fora!
           if (!atkOverpowersShield) {
             const velAlongNormal = atkHand.vx * shNx + atkHand.vy * shNy;
             if (velAlongNormal < 0) {
               atkHand.vx -= velAlongNormal * shNx;
               atkHand.vy -= velAlongNormal * shNy;
             }
-            const minClearance = 4.5;
-            if (tipSigned < minClearance && velAlongNormal < 140) {
+            const shCenterX = (SCRATCH_SEG_SHIELD.ax + SCRATCH_SEG_SHIELD.bx) * 0.5;
+            const shCenterY = (SCRATCH_SEG_SHIELD.ay + SCRATCH_SEG_SHIELD.by) * 0.5;
+            const tipSigned =
+              (SCRATCH_SEG_ATTACK.bx - shCenterX) * shNx +
+              (SCRATCH_SEG_ATTACK.by - shCenterY) * shNy;
+            const minClearance = 6.0;
+            if (tipSigned < minClearance && velAlongNormal < 160) {
               const penetrationWorld = minClearance - tipSigned;
-              const pushLocal = Math.min(58, penetrationWorld / SCALE);
+              const pushLocal = Math.min(64, penetrationWorld / SCALE);
               atkHand.currentX += shNx * pushLocal;
               atkHand.currentY += shNy * pushLocal;
 
-              // Segura o avanço do corpo do atacante para não esmagar a espada através do escudo
-              const bodyPushWorld = Math.min(8, penetrationWorld * 0.48);
-              attacker.position.x += shNx * bodyPushWorld;
-              attacker.position.y += shNy * bodyPushWorld;
+              // Empurra o corpo do atacante para fora do campo de força do escudo
+              const bodyPushWorld = Math.min(10, penetrationWorld * 0.55);
+              attacker.position.x += toAtkDirX * bodyPushWorld;
+              attacker.position.y += toAtkDirY * bodyPushWorld;
             }
           }
 
@@ -597,12 +612,9 @@ export class CombatPhysics {
               ? 0.85
               : isPunch
                 ? clamp(atkHand.smoothedSpeed / 850, 0.18, 0.45)
-                : clamp(atkHand.smoothedSpeed / 650, 0.35, 0.95);
-            const dx = attacker.position.x - defender.position.x;
-            const dy = attacker.position.y - defender.position.y;
-            const len = Math.hypot(dx, dy) || 1;
-            const awayX = dx / len;
-            const awayY = dy / len;
+                : clamp(atkHand.smoothedSpeed / 650, 0.4, 0.95);
+            const awayX = toAtkDirX;
+            const awayY = toAtkDirY;
 
             writeStrikeDirectionInto(attacker, defender, atkHand, SCRATCH_DIR_A);
 
@@ -627,27 +639,27 @@ export class CombatPhysics {
                 1.0,
               );
             } else {
-              // Escudo firme vence: rebate a espada para trás + empurra o atacante!
+              // Campo de força do escudo rebate ignorantemente a espada + empurra o atacante!
               atkHand.applyDeflection(
                 shieldPushX,
                 shieldPushY,
-                (isPunch ? 340 : 540) + 230 * intensity,
-                isPunch ? 0.22 : 0.34,
-                22,
+                (isPunch ? 360 : 580) + 240 * intensity,
+                isPunch ? 0.24 : 0.36,
+                24,
               );
               attacker.onBlocked?.(
-                awayX * (135 + 65 * intensity),
-                awayY * (135 + 65 * intensity),
-                Math.min(1.0, 0.55 + intensity * 0.35),
+                awayX * (155 + 70 * intensity),
+                awayY * (155 + 70 * intensity),
+                Math.min(1.0, 0.6 + intensity * 0.35),
               );
               if (isComboPunch) {
                 defender.onBlocked?.(-awayX * 95, -awayY * 95, 0.8);
                 defHand.applyDeflection(SCRATCH_DIR_A.x, SCRATCH_DIR_A.y, 90, 0.08, 0);
               } else if (!isPunch) {
                 defender.onBlocked?.(
-                  -awayX * 70 * intensity,
-                  -awayY * 70 * intensity,
-                  intensity * 0.65,
+                  -awayX * 65 * intensity,
+                  -awayY * 65 * intensity,
+                  intensity * 0.6,
                 );
               }
             }
