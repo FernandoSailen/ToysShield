@@ -45,9 +45,8 @@ export class GrassSimulation {
   private readonly windBuf: WindSample = { fx: 0, fy: 0 };
 
   /**
-   * Atualiza toda a vegetação reativa do mapa em dt segundos.
-   * Quando `enabled` é false (toggle nas Configurações), zera suavemente a
-   * movimentação e economiza CPU.
+   * Atualiza apenas a vegetação reativa dentro da BOLHA ATIVA da câmera (+ margem)!
+   * Custo constante O(1) independente se o mundo tem 1 chunk ou 27 chunks!
    */
   public update(
     dt: number,
@@ -55,26 +54,33 @@ export class GrassSimulation {
     windField: WindField,
     disturbers: readonly GrassDisturber[],
     enabled: boolean,
+    viewCenterX = 0,
+    viewCenterY = 0,
+    viewWidth = 1400,
+    viewHeight = 900,
   ): void {
     // Limita o passo da mola para garantir estabilidade numérica mesmo em lags pontuais
     const safeDt = Math.min(dt, 0.033);
+    const simPad = 140;
+    const minSimX = viewCenterX - viewWidth * 0.5 - simPad;
+    const maxSimX = viewCenterX + viewWidth * 0.5 + simPad;
+    const minSimY = viewCenterY - viewHeight * 0.5 - simPad;
+    const maxSimY = viewCenterY + viewHeight * 0.5 + simPad;
 
     if (!enabled) {
-      // Se o jogador desligou "Movimento das folhas e grama", estabiliza tudo sem peso
-      for (let i = 0; i < world.grassBlades.length; i++) {
-        const b = world.grassBlades[i];
+      // Se o jogador desligou "Movimento das folhas e grama", estabiliza apenas a bolha ativa
+      world.forEachGrassInRect(minSimX, minSimY, maxSimX, maxSimY, (b) => {
         b.bendX = 0;
         b.bendY = 0;
         b.velX = 0;
         b.velY = 0;
-      }
-      for (let i = 0; i < world.flowers.length; i++) {
-        const f = world.flowers[i];
+      });
+      world.forEachFlowerInRect(minSimX, minSimY, maxSimX, maxSimY, (f) => {
         f.bendX = 0;
         f.bendY = 0;
         f.velX = 0;
         f.velY = 0;
-      }
+      });
       return;
     }
 
@@ -153,11 +159,9 @@ export class GrassSimulation {
     }
 
     // ------------------------------------------------------------------------
-    // PASSO 2: Integração da mola amortecida + vento dinâmico local (WindField)
+    // PASSO 2: Integração da mola amortecida + vento dinâmico APENAS na bolha ativa!
     // ------------------------------------------------------------------------
-    const blades = world.grassBlades;
-    for (let i = 0; i < blades.length; i++) {
-      const blade = blades[i];
+    world.forEachGrassInRect(minSimX, minSimY, maxSimX, maxSimY, (blade) => {
       windField.sampleInto(blade.x, blade.y, this.windBuf);
 
       // Micro-variação por fase individual para evitar que hastes vizinhas pareçam coladas
@@ -172,11 +176,9 @@ export class GrassSimulation {
       blade.velY += ay * safeDt;
       blade.bendX = clamp(blade.bendX + blade.velX * safeDt, -MAX_BEND, MAX_BEND);
       blade.bendY = clamp(blade.bendY + blade.velY * safeDt, -MAX_BEND, MAX_BEND);
-    }
+    });
 
-    const flowers = world.flowers;
-    for (let i = 0; i < flowers.length; i++) {
-      const flower = flowers[i];
+    world.forEachFlowerInRect(minSimX, minSimY, maxSimX, maxSimY, (flower) => {
       windField.sampleInto(flower.x, flower.y, this.windBuf);
 
       // Flores balançam um pouco mais devagar e com caules mais elásticos
@@ -190,6 +192,6 @@ export class GrassSimulation {
       flower.velY += ay * safeDt;
       flower.bendX = clamp(flower.bendX + flower.velX * safeDt, -13, 13);
       flower.bendY = clamp(flower.bendY + flower.velY * safeDt, -13, 13);
-    }
+    });
   }
 }

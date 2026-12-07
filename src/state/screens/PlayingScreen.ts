@@ -165,7 +165,7 @@ export class PlayingScreen implements ScreenState {
     this.storage = storage;
     this.appLifecycle = appLifecycle;
 
-    this.world = new WorldMap(1800, 1350);
+    this.world = new WorldMap();
     this.windField = new WindField();
     this.grassSimulation = new GrassSimulation();
     this.player = new Player(0, 0);
@@ -287,7 +287,7 @@ export class PlayingScreen implements ScreenState {
 
     // Posiciona o oponente próximo ao jogador (a ~220px à direita) para duelo imediato!
     const oppStartX =
-      this.player.position.x + 220 < this.world.halfWidth - 90
+      this.player.position.x + 220 < this.world.maxWorldX - 90
         ? this.player.position.x + 220
         : this.player.position.x - 220;
     this.opponent.body.position.set(oppStartX, this.player.position.y - 10);
@@ -798,7 +798,16 @@ export class PlayingScreen implements ScreenState {
     this.sparkSystem.update(dt);
     this.screenShake.update(dt);
     this.camera.follow(this.player.position, dt, viewportW, viewportH, this.world);
-    this.windField.update(dt, this.world);
+
+    // Garante carregamento preguiçoso (lazy) dos chunks visíveis + vizinhos imediatos
+    this.world.ensureChunksInRect(
+      this.camera.position.x - viewportW * 0.75,
+      this.camera.position.y - viewportH * 0.75,
+      this.camera.position.x + viewportW * 0.75,
+      this.camera.position.y + viewportH * 0.75,
+    );
+
+    this.windField.update(dt, this.world, this.camera.position.x, this.camera.position.y);
 
     const isPlayerSkidding =
       this.player.locomotionState === 'SKID_TURN' ||
@@ -827,6 +836,10 @@ export class PlayingScreen implements ScreenState {
       this.windField,
       this.grassDisturbers,
       visuals.grassMotion,
+      this.camera.position.x,
+      this.camera.position.y,
+      viewportW,
+      viewportH,
     );
 
     this.worldRenderer.update(dt);
@@ -958,8 +971,11 @@ export class PlayingScreen implements ScreenState {
       const speedPct = Math.round(
         (this.player.velocity.length() / LOCOMOTION_CONSTANTS.MAX_SPEED) * 100,
       );
+      const regionIdx = this.world.getRegionAt(this.player.position.x, this.player.position.y);
+      const chunkX = this.world.worldToChunkX(this.player.position.x);
+      const chunkY = this.world.worldToChunkY(this.player.position.y);
       this.hudStatusPill.textContent =
-        `${modeTag} · ${this.player.getCompassLabel()} · ${this.player.getStateLabel()} · ${speedPct}%${lakeHint}`;
+        `Região ${regionIdx} (${chunkX},${chunkY}) · ${modeTag} · ${this.player.getCompassLabel()} · ${speedPct}%${lakeHint}`;
     }
 
     if (this.staminaFillEl) {

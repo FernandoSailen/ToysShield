@@ -49,13 +49,17 @@ export class Camera2D {
     this.position.x = lerp(this.position.x, target.x, alpha);
     this.position.y = lerp(this.position.y, target.y, alpha);
 
-    // Limita o enquadramento com uma margem externa de 120px para o limite do campo ficar legível
-    const outerMargin = 120;
-    const maxCamX = Math.max(0, world.halfWidth + outerMargin - viewportWidth * 0.5);
-    const maxCamY = Math.max(0, world.halfHeight + outerMargin - viewportHeight * 0.5);
+    // Limita o enquadramento aos limites globais do mundo expandido (27 chunks!)
+    const outerMargin = 140;
+    const minCamX = world.minWorldX - outerMargin + viewportWidth * 0.5;
+    const maxCamX = world.maxWorldX + outerMargin - viewportWidth * 0.5;
+    const minCamY = world.minWorldY - outerMargin + viewportHeight * 0.5;
+    const maxCamY = world.maxWorldY + outerMargin - viewportHeight * 0.5;
 
-    this.position.x = clamp(this.position.x, -maxCamX, maxCamX);
-    this.position.y = clamp(this.position.y, -maxCamY, maxCamY);
+    this.position.x =
+      minCamX < maxCamX ? clamp(this.position.x, minCamX, maxCamX) : (minCamX + maxCamX) * 0.5;
+    this.position.y =
+      minCamY < maxCamY ? clamp(this.position.y, minCamY, maxCamY) : (minCamY + maxCamY) * 0.5;
   }
 
   /**

@@ -396,8 +396,7 @@ export class WorldInteractionController {
         const cx = ax + abx * t;
         const cy = ay + aby * t;
         if (Math.hypot(fx - cx, fy - cy) <= 22) {
-          flower.cut = true;
-          flower.regrowTimer = 28;
+          this.world.markFlowerCut(flower, 28);
 
           const spd = Math.hypot(hand.vx, hand.vy) || 1;
           const dirX = spd > 20 ? hand.vx / spd : Math.cos(hand.itemAngle);

@@ -60,7 +60,7 @@ export class WindField {
    * Atualiza a brisa ambiente, desloca rajadas ativas, remove as expiradas
    * e gera novas rajadas periódicas em locais e sentidos variados do mapa.
    */
-  public update(dt: number, world: WorldMap): void {
+  public update(dt: number, world: WorldMap, focusX = 0, focusY = 0): void {
     this.elapsedTime += dt;
 
     // 1. Atualiza rajadas ativas e descarta as que já se dissiparam
@@ -75,10 +75,10 @@ export class WindField {
       }
     }
 
-    // 2. Gera novas rajadas localizadas em sentidos variados em pontos distintos do mapa
+    // 2. Gera novas rajadas localizadas ao redor da região ativa da câmera (27 chunks!)
     this.nextGustTimer -= dt;
     if (this.nextGustTimer <= 0 && this.gusts.length < 4) {
-      this.spawnGust(world);
+      this.spawnGust(world, focusX, focusY);
       // Intervalo variado (entre 1.8s e 3.8s) para que o vento passe "em alguns momentos"
       this.nextGustTimer = 1.8 + Math.random() * 2.0;
     }
@@ -150,17 +150,16 @@ export class WindField {
    * Cria uma nova rajada em uma região do mapa apontando para uma direção
    * variada em 360° (norte, sul, leste, oeste e diagonais).
    */
-  private spawnGust(world: WorldMap): void {
+  private spawnGust(world: WorldMap, focusX: number, focusY: number): void {
     const angle = Math.random() * TAU;
     const dirX = Math.cos(angle);
     const dirY = Math.sin(angle);
     const travelSpeed = 190 + Math.random() * 140;
     const duration = 3.2 + Math.random() * 2.4;
 
-    // Escolhe um ponto-alvo dentro do campo e inicia a rajada um pouco atrás dele
-    // para atravessar visivelmente aquela região do mapa!
-    const targetX = (Math.random() - 0.5) * world.halfWidth * 1.65;
-    const targetY = (Math.random() - 0.5) * world.halfHeight * 1.65;
+    // Escolhe um ponto-alvo na região ativa ao redor da câmera!
+    const targetX = focusX + (Math.random() - 0.5) * world.chunkWidth * 1.15;
+    const targetY = focusY + (Math.random() - 0.5) * world.chunkHeight * 1.15;
     const halfTravel = travelSpeed * duration * 0.45;
 
     this.gusts.push({

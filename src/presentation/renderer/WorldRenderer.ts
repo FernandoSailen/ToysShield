@@ -27,6 +27,7 @@ import type {
   WorldFlower,
   WorldGrassBlade,
   WorldMap,
+  WorldPineTree,
 } from '../../core/world/WorldMap.ts';
 import type { Camera2D } from './Camera2D.ts';
 
@@ -56,42 +57,54 @@ export class WorldRenderer {
   ): void {
     const { visuals } = this.settings.getSnapshot();
 
-    // 1. Área externa além do limite do campo (verde floresta profundo)
+    // 1. Área externa além do recorte dos 27 chunks (verde floresta profundo)
     ctx.fillStyle = '#4c6d48';
     ctx.fillRect(0, 0, width, height);
 
     ctx.save();
     ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
 
-    // 2. Superfície principal do campo verde suave (paleta da arte de Ambiente)
-    ctx.fillStyle = '#739a6d';
-    ctx.fillRect(
-      -world.halfWidth,
-      -world.halfHeight,
-      world.halfWidth * 2,
-      world.halfHeight * 2,
-    );
-
-    // Borda artesanal do campo inicial
-    ctx.strokeStyle = 'rgba(42, 66, 39, 0.55)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(
-      -world.halfWidth + 10,
-      -world.halfHeight + 10,
-      world.halfWidth * 2 - 20,
-      world.halfHeight * 2 - 20,
-    );
-
-    // 2.5 Lago cristalino artesanal (Etapa 6.7 — agachar na borda para encher garrafas!)
-    this.drawLake(ctx, world);
-
-    const cullPad = 60;
+    const cullPad = 90;
     const minVisX = camera.position.x - width * 0.5 - cullPad;
     const maxVisX = camera.position.x + width * 0.5 + cullPad;
     const minVisY = camera.position.y - height * 0.5 - cullPad;
-    const maxVisY = Math.min(camera.position.y + height * 0.5 + cullPad, splitY);
+    const maxFullVisY = camera.position.y + height * 0.5 + cullPad;
+    const maxVisY = Math.min(maxFullVisY, splitY);
 
-    // 3. Grama e flores que ficam atrás da linha dos pés do boneco
+    // 2. Superfície principal dos chunks visíveis (1 a 4 chunks no máximo — custo O(1)!)
+    ctx.fillStyle = '#739a6d';
+    ctx.strokeStyle = 'rgba(42, 66, 39, 0.55)';
+    ctx.lineWidth = 4;
+    world.forEachVisibleChunk(minVisX, minVisY, maxVisX, maxFullVisY, (chunk) => {
+      const cw = chunk.maxX - chunk.minX;
+      const ch = chunk.maxY - chunk.minY;
+      ctx.fillRect(chunk.minX, chunk.minY, cw + 1, ch + 1);
+
+      // Desenha borda artesanal APENAS nas arestas externas do mapa (transições internas invisíveis!)
+      ctx.beginPath();
+      if (!world.isValidChunk(chunk.cx - 1, chunk.cy)) {
+        ctx.moveTo(chunk.minX + 10, chunk.minY + 10);
+        ctx.lineTo(chunk.minX + 10, chunk.maxY - 10);
+      }
+      if (!world.isValidChunk(chunk.cx + 1, chunk.cy)) {
+        ctx.moveTo(chunk.maxX - 10, chunk.minY + 10);
+        ctx.lineTo(chunk.maxX - 10, chunk.maxY - 10);
+      }
+      if (!world.isValidChunk(chunk.cx, chunk.cy - 1)) {
+        ctx.moveTo(chunk.minX + 10, chunk.minY + 10);
+        ctx.lineTo(chunk.maxX - 10, chunk.minY + 10);
+      }
+      if (!world.isValidChunk(chunk.cx, chunk.cy + 1)) {
+        ctx.moveTo(chunk.minX + 10, chunk.maxY - 10);
+        ctx.lineTo(chunk.maxX - 10, chunk.maxY - 10);
+      }
+      ctx.stroke();
+    });
+
+    // 2.5 Lagos cristalinos artesanais (Lago 1 redondo + Grande Lago curvo na Região 3!)
+    this.drawLakes(ctx, world, minVisX, minVisY, maxVisX, maxFullVisY);
+
+    // 3. Grama, flores e pinheiros atrás da linha dos pés dos personagens (2.5D Y-sorted!)
     if (minVisY <= maxVisY) {
       ctx.lineCap = 'round';
       world.forEachGrassInRect(minVisX, minVisY, maxVisX, maxVisY, (blade) => {
@@ -105,6 +118,12 @@ export class WorldRenderer {
           this.drawFlower(ctx, flower, visuals.grassMotion);
         }
       });
+
+      world.forEachPineInRect(minVisX - 60, minVisY - 120, maxVisX + 60, maxVisY + 30, (tree) => {
+        if (tree.y <= splitY) {
+          this.drawPineTree(ctx, tree, visuals.grassMotion);
+        }
+      });
     }
 
     ctx.restore();
@@ -112,8 +131,8 @@ export class WorldRenderer {
 
   /**
    * Camada 2 (À FRENTE DO BONECO):
-   * Desenha a grama/flores com base y > splitY (para os pés entrarem de verdade
-   * na vegetação!) e as fitas visuais das rajadas de vento reais (WindGust).
+   * Desenha a grama, flores e pinheiros com base y > splitY (para os pés e corpos
+   * entrarem de verdade na vegetação e atrás das copas!) + rajadas de vento reais.
    */
   public renderForegroundLayer(
     ctx: CanvasRenderingContext2D,
@@ -129,13 +148,13 @@ export class WorldRenderer {
     ctx.save();
     ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
 
-    const cullPad = 60;
+    const cullPad = 90;
     const minVisX = camera.position.x - width * 0.5 - cullPad;
     const maxVisX = camera.position.x + width * 0.5 + cullPad;
     const minVisY = Math.max(camera.position.y - height * 0.5 - cullPad, splitY);
     const maxVisY = camera.position.y + height * 0.5 + cullPad;
 
-    // 1. Gramas e flores à frente da linha dos pés do boneco
+    // 1. Gramas, flores e pinheiros à frente da linha dos pés
     if (minVisY <= maxVisY) {
       ctx.lineCap = 'round';
       world.forEachGrassInRect(minVisX, minVisY, maxVisX, maxVisY, (blade) => {
@@ -147,6 +166,12 @@ export class WorldRenderer {
       world.forEachFlowerInRect(minVisX, minVisY, maxVisX, maxVisY, (flower) => {
         if (flower.y > splitY) {
           this.drawFlower(ctx, flower, visuals.grassMotion);
+        }
+      });
+
+      world.forEachPineInRect(minVisX - 60, minVisY - 40, maxVisX + 60, maxVisY + 130, (tree) => {
+        if (tree.y > splitY) {
+          this.drawPineTree(ctx, tree, visuals.grassMotion);
         }
       });
     }
@@ -381,66 +406,168 @@ export class WorldRenderer {
   }
 
   /**
-   * Desenha o Lago artesanal com margem suave, ondas animadas e brilho de água (Etapa 6.7).
+   * Desenha todos os lagos visíveis (Lago 1 redondo + Grande Lago curvo em L na Região 3).
+   * Renderização em camadas (margem -> borda profunda -> água cristalina -> ondas) para que
+   * lobos sobrepostos se fundam num único lago contínuo e orgânico — sem createRadialGradient!
    */
-  private drawLake(ctx: CanvasRenderingContext2D, world: WorldMap): void {
-    const { x, y, rx, ry } = world.lake;
+  private drawLakes(
+    ctx: CanvasRenderingContext2D,
+    world: WorldMap,
+    minVisX: number,
+    minVisY: number,
+    maxVisX: number,
+    maxVisY: number,
+  ): void {
+    const lakes = world.lakes;
+    let anyVisible = false;
+    for (let i = 0; i < lakes.length; i++) {
+      const l = lakes[i];
+      if (
+        l.x + l.rx + 24 >= minVisX &&
+        l.x - l.rx - 24 <= maxVisX &&
+        l.y + l.ry + 24 >= minVisY &&
+        l.y - l.ry - 24 <= maxVisY
+      ) {
+        anyVisible = true;
+        break;
+      }
+    }
+    if (!anyVisible) return;
+
+    // Camada 1: margem úmida de terra/areia (funde lobos vizinhos sem costuras!)
+    ctx.fillStyle = '#9e9c70';
+    for (let i = 0; i < lakes.length; i++) {
+      const l = lakes[i];
+      if (
+        l.x + l.rx + 24 < minVisX ||
+        l.x - l.rx - 24 > maxVisX ||
+        l.y + l.ry + 24 < minVisY ||
+        l.y - l.ry - 24 > maxVisY
+      ) {
+        continue;
+      }
+      ctx.beginPath();
+      ctx.ellipse(l.x, l.y, l.rx + 12, l.ry + 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Camada 2: água azul-profunda externa
+    ctx.fillStyle = '#257aa6';
+    for (let i = 0; i < lakes.length; i++) {
+      const l = lakes[i];
+      if (
+        l.x + l.rx + 24 < minVisX ||
+        l.x - l.rx - 24 > maxVisX ||
+        l.y + l.ry + 24 < minVisY ||
+        l.y - l.ry - 24 > maxVisY
+      ) {
+        continue;
+      }
+      ctx.beginPath();
+      ctx.ellipse(l.x, l.y, l.rx, l.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Camada 3: corpo cristalino intermediário
+    ctx.fillStyle = '#38a3d1';
+    for (let i = 0; i < lakes.length; i++) {
+      const l = lakes[i];
+      if (
+        l.x + l.rx + 24 < minVisX ||
+        l.x - l.rx - 24 > maxVisX ||
+        l.y + l.ry + 24 < minVisY ||
+        l.y - l.ry - 24 > maxVisY
+      ) {
+        continue;
+      }
+      ctx.beginPath();
+      ctx.ellipse(l.x - l.rx * 0.05, l.y - l.ry * 0.05, l.rx * 0.86, l.ry * 0.84, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Camada 4: brilho central + ondinhas suaves animadas
+    ctx.lineCap = 'round';
+    for (let i = 0; i < lakes.length; i++) {
+      const l = lakes[i];
+      if (
+        l.x + l.rx + 24 < minVisX ||
+        l.x - l.rx - 24 > maxVisX ||
+        l.y + l.ry + 24 < minVisY ||
+        l.y - l.ry - 24 > maxVisY
+      ) {
+        continue;
+      }
+      ctx.fillStyle = '#5bc5e8';
+      ctx.beginPath();
+      ctx.ellipse(l.x - l.rx * 0.14, l.y - l.ry * 0.14, l.rx * 0.46, l.ry * 0.44, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(225, 250, 255, 0.42)';
+      ctx.lineWidth = 2.0;
+      for (let w = 0; w < 3; w++) {
+        const phase = this.elapsedTime * 1.35 + i * 2.1 + w * 1.7;
+        const wx = l.x + Math.cos(w * 2.1 + i) * l.rx * 0.42 + Math.sin(phase) * 8;
+        const wy = l.y + Math.sin(w * 2.3 + i) * l.ry * 0.4;
+        const wLen = 18 + (w % 2) * 12;
+        ctx.beginPath();
+        ctx.moveTo(wx - wLen * 0.5, wy);
+        ctx.quadraticCurveTo(wx, wy - 4, wx + wLen * 0.5, wy);
+        ctx.stroke();
+      }
+    }
+  }
+
+  /**
+   * Desenha um pinheiro artesanal em camadas (sombra, tronco escuro e 3 copas cônicas
+   * fiéis à arte do mapa desenhado, com leve balanço ao vento).
+   */
+  private drawPineTree(
+    ctx: CanvasRenderingContext2D,
+    tree: WorldPineTree,
+    motionEnabled: boolean,
+  ): void {
+    const s = tree.scale;
+    const sway = motionEnabled
+      ? Math.sin(this.elapsedTime * 1.6 + tree.swayPhase) * 2.6 * s
+      : 0;
 
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(tree.x, tree.y);
 
-    // Margem úmida de terra/areia ao redor da água
+    // Sombra suave no chão
+    ctx.fillStyle = 'rgba(22, 36, 20, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(0, 0, rx + 11, ry + 8, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#9e9c70';
+    ctx.ellipse(4 * s, 3 * s, 26 * s, 11 * s, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(54, 72, 42, 0.45)';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
 
-    // Corpo principal da água (azul cristalino)
-    const waterGrad = ctx.createRadialGradient(-rx * 0.2, -ry * 0.2, 12, 0, 0, rx);
-    waterGrad.addColorStop(0, '#5ac4e8');
-    waterGrad.addColorStop(0.65, '#349ac7');
-    waterGrad.addColorStop(1, '#23759f');
+    // Tronco firme
+    ctx.fillStyle = '#533925';
+    ctx.fillRect(-4.5 * s, -18 * s, 9 * s, 20 * s);
+
+    // 3 camadas cônicas de folhagem de pinheiro (do mais escuro embaixo ao mais claro no topo)
+    ctx.fillStyle = '#385534';
     ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fillStyle = waterGrad;
+    ctx.moveTo(-27 * s, -14 * s);
+    ctx.lineTo(sway * 0.4, -56 * s);
+    ctx.lineTo(27 * s, -14 * s);
+    ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = 'rgba(218, 246, 255, 0.55)';
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
 
-    // Ondinhas suaves animadas na superfície
-    ctx.strokeStyle = 'rgba(225, 250, 255, 0.36)';
-    ctx.lineWidth = 1.8;
-    ctx.lineCap = 'round';
-    for (let i = 0; i < 4; i++) {
-      const phase = this.elapsedTime * 1.4 + i * 1.65;
-      const wx = Math.cos(i * 1.9) * rx * 0.44 + Math.sin(phase) * 7;
-      const wy = Math.sin(i * 2.1) * ry * 0.42;
-      const wLen = 16 + (i % 2) * 10;
-      ctx.beginPath();
-      ctx.moveTo(wx - wLen * 0.5, wy);
-      ctx.quadraticCurveTo(wx, wy - 3.5, wx + wLen * 0.5, wy);
-      ctx.stroke();
-    }
+    ctx.fillStyle = '#42633c';
+    ctx.beginPath();
+    ctx.moveTo(-22 * s, -34 * s);
+    ctx.lineTo(sway * 0.72, -76 * s);
+    ctx.lineTo(22 * s, -34 * s);
+    ctx.closePath();
+    ctx.fill();
 
-    // 3 pedrinhas decorativas na margem
-    const stones = [
-      { sx: rx * 0.86, sy: -ry * 0.48, sr: 7 },
-      { sx: -rx * 0.78, sy: ry * 0.62, sr: 8.5 },
-      { sx: rx * 0.32, sy: ry * 0.94, sr: 6 },
-    ];
-    for (const s of stones) {
-      ctx.beginPath();
-      ctx.ellipse(s.sx, s.sy, s.sr, s.sr * 0.65, 0.2, 0, Math.PI * 2);
-      ctx.fillStyle = '#8d887e';
-      ctx.fill();
-      ctx.strokeStyle = '#3b3730';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-    }
+    ctx.fillStyle = '#4d7346';
+    ctx.beginPath();
+    ctx.moveTo(-16 * s, -54 * s);
+    ctx.lineTo(sway, -94 * s);
+    ctx.lineTo(16 * s, -54 * s);
+    ctx.closePath();
+    ctx.fill();
 
     ctx.restore();
   }
