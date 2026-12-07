@@ -34,7 +34,7 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
   public readonly id = 'duelist-sword-shield';
   public readonly initialLeftItem = 'SHIELD' as const;
   public readonly initialRightItem = 'SWORD' as const;
-  public readonly maxHealth = 100;
+  public readonly maxHealth = 165;
   public readonly maxStamina = 160;
 
   private phase: DuelistPhase = 'WAIT';
@@ -72,20 +72,25 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
     const perpX = -ctx.dirY * this.strafeDir;
     const perpY = ctx.dirX * this.strafeDir;
 
+    const hasShield = ctx.leftHand.equippedItem === 'SHIELD';
+    const hasSword = ctx.rightHand.equippedItem === 'SWORD';
+
     if (this.phase === 'WAIT' || this.phase === 'APPROACH') {
       if (ctx.dist > 94) {
         this.phase = 'APPROACH';
         out.moveIntent.set(ctx.dirX, ctx.dirY);
-        out.shieldActive = ctx.dist < 165;
+        out.shieldActive = hasShield && ctx.dist < 165;
+        out.swordActive = false;
       } else {
         this.phase = 'GUARD';
         this.phaseTimer = 0.72 + Math.random() * 0.55;
         this.strafeDir = Math.random() > 0.5 ? 1 : -1;
       }
     } else if (this.phase === 'GUARD') {
-      out.shieldActive = true;
-      out.swordActive = true;
-      out.thrustVisual = 0.3;
+      // Disciplina de stamina: na guarda neutra, prioriza ESCUDO (sem ativar espada junto!)
+      out.shieldActive = hasShield;
+      out.swordActive = !hasShield && hasSword;
+      out.thrustVisual = 0.25;
 
       // Ética de Duelo: mantém faixa neutra de esgrima (~82..106 px) sem fugir pelo mapa!
       if (ctx.dist > 108) {
@@ -114,10 +119,10 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
         }
       }
     } else if (this.phase === 'WINDUP_THRUST') {
-      // Telegrafia clara: arma a espada e começa a fechar a distância!
-      out.shieldActive = true;
+      // Para preparar o ataque sem liquidar a stamina, DESATIVA o escudo antes de armar a espada!
+      out.shieldActive = false;
       out.swordActive = true;
-      out.thrustVisual = 0.2;
+      out.thrustVisual = 0.25;
       if (ctx.dist > 64) {
         out.moveIntent.set(ctx.dirX * 0.85, ctx.dirY * 0.85);
       }
@@ -126,7 +131,7 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
         this.phaseTimer = 0.3;
       }
     } else if (this.phase === 'STRIKE_THRUST') {
-      // Avanço firme (lunge-in) + brecha obrigatória do escudo ao atacar!
+      // Avanço firme (lunge-in) com escudo abaixado (brecha real!)
       out.shieldActive = false;
       out.swordActive = true;
       out.thrustVisual = 1.0;
@@ -135,10 +140,11 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
       }
       if (this.phaseTimer <= 0 || ctx.rightHand.deflectYieldTimer > 0.14) {
         this.phase = 'POST_STRIKE_RESET';
-        this.phaseTimer = 0.42;
+        this.phaseTimer = 0.46;
       }
     } else if (this.phase === 'WINDUP_LOW') {
-      out.shieldActive = true;
+      // Desativa o escudo para agachar e preparar o golpe baixo!
+      out.shieldActive = false;
       out.swordActive = true;
       out.crouching = true;
       out.thrustVisual = 0.25;
@@ -150,7 +156,7 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
         this.phaseTimer = 0.34;
       }
     } else if (this.phase === 'STRIKE_LOW') {
-      // Estocada baixa avançando + brecha obrigatória do escudo!
+      // Estocada baixa avançando com escudo abaixado!
       out.shieldActive = false;
       out.swordActive = true;
       out.crouching = true;
@@ -160,7 +166,7 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
       }
       if (this.phaseTimer <= 0 || ctx.rightHand.deflectYieldTimer > 0.14) {
         this.phase = 'POST_STRIKE_RESET';
-        this.phaseTimer = 0.42;
+        this.phaseTimer = 0.46;
       }
     } else if (this.phase === 'STRIKE_SWING') {
       // Corte em arco abrindo o escudo durante a passagem da lâmina!
@@ -172,13 +178,13 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
       }
       if (this.phaseTimer <= 0 || ctx.rightHand.deflectYieldTimer > 0.14) {
         this.phase = 'POST_STRIKE_RESET';
-        this.phaseTimer = 0.44;
+        this.phaseTimer = 0.48;
       }
     } else if (this.phase === 'POST_STRIKE_RESET') {
-      // 1 passinho curto de recomposição pós-ataque reerguendo o escudo até ~90px
-      out.shieldActive = true;
-      out.swordActive = true;
-      out.thrustVisual = 0.15;
+      // 1 passinho curto de recomposição pós-ataque: reergue apenas o ESCUDO e descansa a espada!
+      out.shieldActive = hasShield;
+      out.swordActive = false;
+      out.thrustVisual = 0.1;
       if (ctx.dist < 86) {
         out.moveIntent.set(-ctx.dirX * 0.72 + perpX * 0.45, -ctx.dirY * 0.72 + perpY * 0.45);
       }

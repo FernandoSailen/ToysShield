@@ -30,8 +30,16 @@ import { StaminaSystem } from '../combat/StaminaSystem.ts';
 import { clamp, positiveMod, TAU } from '../math/MathUtils.ts';
 import { Vector2 } from '../math/Vector2.ts';
 import type { WorldMap } from '../world/WorldMap.ts';
-import { Hand } from './Hand.ts';
+import { Hand, type HandSide } from './Hand.ts';
 import { Player, type PlayerGuardInput } from './Player.ts';
+
+export type NpcDropEquipmentHandler = (
+  kind: 'SWORD' | 'SHIELD',
+  worldX: number,
+  worldY: number,
+  dirX: number,
+  dirY: number,
+) => void;
 
 export class NpcEntity {
   public readonly id: string;
@@ -40,6 +48,7 @@ export class NpcEntity {
   public readonly leftHand: Hand;
   public readonly rightHand: Hand;
   private readonly behavior: NpcCombatBehavior;
+  private onDropEquipment: NpcDropEquipmentHandler | null = null;
 
   public readonly maxHealth: number;
   public health: number;
@@ -116,7 +125,38 @@ export class NpcEntity {
       onBlocked: (kx, ky, intensity) => {
         this.body.applyCombatRecoil(kx, ky, 'BLOCK', intensity);
       },
+      onExhaustedDisarm: (side) => {
+        this.disarmHand(side);
+      },
     };
+  }
+
+  public setDropEquipmentHandler(handler: NpcDropEquipmentHandler): void {
+    this.onDropEquipment = handler;
+  }
+
+  /**
+   * Desarma fisicamente o NPC quando sua stamina acaba sob pressão (dropa no chão!)
+   */
+  public disarmHand(side: HandSide): void {
+    const hand = side === 'LEFT' ? this.leftHand : this.rightHand;
+    if (hand.equippedItem !== 'SWORD' && hand.equippedItem !== 'SHIELD') {
+      return;
+    }
+    const droppedKind = hand.equippedItem;
+    hand.equippedItem = 'EMPTY';
+    hand.isActive = false;
+
+    const angle = hand.itemAngle + (Math.random() - 0.5) * 0.7;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    this.onDropEquipment?.(
+      droppedKind,
+      this.body.position.x + dx * 18,
+      this.body.position.y + dy * 14,
+      dx * 1.15,
+      dy * 1.15,
+    );
   }
 
   public asCombatant(): CombatantActor {
@@ -172,6 +212,12 @@ export class NpcEntity {
       this.health = Math.min(this.maxHealth, this.health + (this.maxHealth / 2.0) * dt);
       if (this.recoverTimer <= 0) {
         this.health = this.maxHealth;
+        this.delayedHealth = this.maxHealth;
+        this.stamina.current = this.stamina.max;
+        this.stamina.exhausted = false;
+        this.stamina.gripOverload = 0;
+        this.leftHand.equippedItem = this.behavior.initialLeftItem;
+        this.rightHand.equippedItem = this.behavior.initialRightItem;
         this.behavior.onRoundReset?.();
       }
     } else {
@@ -198,10 +244,43 @@ export class NpcEntity {
     this.rightHand.isActive = intent.swordActive;
 
     const power = this.stamina.getPowerFactor();
-    const cost =
-      this.leftHand.stepPhysics(dt, power) + this.rightHand.stepPhysics(dt, power);
-    if (cost > 0) this.stamina.consume(cost);
-    this.stamina.update(dt, cost > 0);
+    const leftCost = this.leftHand.stepPhysics(dt, power);
+    const rightCost = this.rightHand.stepPhysics(dt, power);
+    let totalCost = leftCost + rightCost;
+
+    // Mesma regra justa de stamina liquefeita para o NPC: escudo + espada ativos juntos drenam fôlego!
+    const dualShieldSwordActive =
+      this.leftHand.isActive &&
+      this.leftHand.equippedItem === 'SHIELD' &&
+      this.rightHand.isActive &&
+      this.rightHand.equippedItem === 'SWORD';
+    if (dualShieldSwordActive) {
+      totalCost += 28.0 * dt;
+    }
+
+    if (totalCost > 0) this.stamina.consume(totalCost);
+
+    // Se o NPC insistir em atacar/bloquear exausto, perde a pegada e DERRUBA a arma/escudo!
+    let npcPushingExhausted = false;
+    if (this.stamina.exhausted) {
+      const rightPushing =
+        this.rightHand.isActive &&
+        this.rightHand.equippedItem !== 'EMPTY' &&
+        (rightCost > 0 || dualShieldSwordActive || this.rightHand.smoothedSpeed > 130);
+      const leftPushing =
+        this.leftHand.isActive &&
+        this.leftHand.equippedItem !== 'EMPTY' &&
+        (leftCost > 0 || dualShieldSwordActive);
+
+      if (rightPushing || leftPushing) {
+        npcPushingExhausted = true;
+        if (this.stamina.registerOverexertion(dt / 4.2)) {
+          this.disarmHand(rightPushing ? 'RIGHT' : 'LEFT');
+        }
+      }
+    }
+
+    this.stamina.update(dt, totalCost > 0 || npcPushingExhausted);
 
     if (this.stumbleTimer > 0) {
       intent.moveIntent.scaleInPlace(0.35);

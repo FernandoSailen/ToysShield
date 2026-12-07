@@ -106,10 +106,10 @@ export class PlayingScreen implements ScreenState {
   private readonly activeBuffColorsScratch: PotionColor[] = [];
   private readonly playerCombatantScratch: CombatantActor;
 
-  // Estado de integridade / feedback físico do jogador no duelo
-  private readonly playerMaxHealth = 100;
-  private playerHealth = 100;
-  private playerDelayedHealth = 100;
+  // Estado de integridade / feedback físico do jogador no duelo (165 HP p/ duelos de ~1min30s)
+  private readonly playerMaxHealth = 165;
+  private playerHealth = 165;
+  private playerDelayedHealth = 165;
   private playerHitCooldown = 0;
   private playerDamageFlash = 0;
   private playerStumbleTimer = 0;
@@ -197,6 +197,9 @@ export class PlayingScreen implements ScreenState {
       this.droppedItemPool,
       this.eventBus,
     );
+    this.opponent.setDropEquipmentHandler((kind, wx, wy, dx, dy) => {
+      this.worldInteractions.spawnNpcDroppedEquipment(kind, wx, wy, dx, dy);
+    });
     this.playerCombatantScratch = {
       id: 'local-player',
       position: this.player.position,

@@ -272,7 +272,7 @@ export class DualHandController {
     const fatigueFactor = this.stamina.exhausted ? this.stamina.gripOverload : 0;
     const leftCost = this.leftHand.stepPhysics(dt, powerFactor, fatigueFactor, handSpeedMultiplier);
     const rightCost = this.rightHand.stepPhysics(dt, powerFactor, fatigueFactor, handSpeedMultiplier);
-    const totalHandCost = leftCost + rightCost;
+    let totalHandCost = leftCost + rightCost;
 
     const consumedPotions: Array<{
       side: HandSide;
@@ -321,6 +321,23 @@ export class DualHandController {
       this.rightPunchLungeCd = 0.22;
     }
 
+    // Stamina liquefeita em Dupla Ativação: manter Escudo + Espada ativos AO MESMO TEMPO
+    // drena fôlego rapidamente! Para atacar com eficiência, solte o escudo durante o golpe.
+    const leftShieldActive =
+      this.leftHand.isActive && this.leftHand.equippedItem === 'SHIELD';
+    const rightShieldActive =
+      this.rightHand.isActive && this.rightHand.equippedItem === 'SHIELD';
+    const leftSwordActive =
+      this.leftHand.isActive && this.leftHand.equippedItem === 'SWORD';
+    const rightSwordActive =
+      this.rightHand.isActive && this.rightHand.equippedItem === 'SWORD';
+    const dualShieldSwordActive =
+      (leftShieldActive && rightSwordActive) || (rightShieldActive && leftSwordActive);
+
+    if (dualShieldSwordActive) {
+      totalHandCost += 28.0 * dt;
+    }
+
     if (totalHandCost > 0) {
       this.stamina.consume(totalHandCost);
     }
@@ -340,6 +357,7 @@ export class DualHandController {
         const lag = Math.hypot(hand.targetX - hand.currentX, hand.targetY - hand.currentY);
         const pushing =
           handCost > 0 ||
+          dualShieldSwordActive ||
           lag > 7.5 ||
           mouseDemand > 2.2 ||
           hand.motionMode === 'FRENETIC' ||

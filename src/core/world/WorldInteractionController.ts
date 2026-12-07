@@ -100,6 +100,41 @@ export class WorldInteractionController {
   }
 
   /**
+   * Drop físico de espada/escudo quando um NPC é desarmado por exaustão!
+   */
+  public spawnNpcDroppedEquipment(
+    kind: 'SWORD' | 'SHIELD',
+    worldX: number,
+    worldY: number,
+    dirX: number,
+    dirY: number,
+  ): void {
+    const item =
+      kind === 'SWORD'
+        ? {
+            id: `npc-sword-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            kind: 'SWORD' as const,
+            name: 'Espada do Duelista',
+            bagX: 0.62,
+            bagY: 0.48,
+            bagRotationDeg: -36,
+          }
+        : {
+            id: `npc-shield-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            kind: 'SHIELD' as const,
+            name: 'Escudo do Duelista',
+            bagX: 0.36,
+            bagY: 0.48,
+            bagRotationDeg: -8,
+          };
+
+    this.droppedItemPool.acquire(item, worldX, worldY, dirX, dirY);
+    this.eventBus.emit('player:exhaustionDrop', {
+      side: kind === 'SHIELD' ? 'LEFT' : 'RIGHT',
+    });
+  }
+
+  /**
    * Drop de equipamento quando o personagem exige demais já sem fôlego (5s).
    */
   public dropHandByExhaustion(side: HandSide): void {
