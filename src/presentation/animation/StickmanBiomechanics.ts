@@ -2594,11 +2594,11 @@ export function computeCombatGuardPose(
 }
 
 // ============================================================================
-// PACK 1/13 — ARRANCADA EXPONENCIAL (Parado → Sprint 100%, 0.76s · u: 0.14 → 0.0)
+// PACK 1/13 + 2/13 — ARRANCADA EXPONENCIAL (Parado → Sprint 100%, 0.50s · u: 0.14 → 0.0)
 // Conectada matematicamente (C¹ sem tranco) diretamente na nossa corrida validada!
 // ============================================================================
 
-const T_LAUNCH = 0.76;
+const T_LAUNCH = 0.5;
 const LAUNCH_U_START = 0.14;
 const LAUNCH_DU_TOTAL = 1.0 - LAUNCH_U_START;
 const LAUNCH_V_SEC = V / CYCLE;
@@ -2681,8 +2681,8 @@ const LAUNCH_DUST_SPEC: readonly LaunchDustSpec[] = (() => {
     return seed / 4294967296;
   };
   const bursts = [
-    { t0: 0.19, span: 0.2, footX: 16, footZ: -26, count: 10, power: 1.0 },
-    { t0: 0.48, span: 0.18, footX: -16, footZ: -38, count: 12, power: 1.3 },
+    { t0: 0.12, span: 0.14, footX: 16, footZ: -26, count: 10, power: 1.0 },
+    { t0: 0.31, span: 0.13, footX: -16, footZ: -38, count: 12, power: 1.3 },
   ];
   for (const b of bursts) {
     for (let i = 0; i < b.count; i++) {

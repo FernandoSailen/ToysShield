@@ -26,6 +26,7 @@
  */
 
 import { resolveSolidBodyCollision } from '../../core/combat/BodyCollisionPhysics.ts';
+import { BowController } from '../../core/combat/BowController.ts';
 import {
   CombatPhysics,
   type CombatantActor,
@@ -36,6 +37,7 @@ import {
   OVERDOSE_MIN_HP,
   PotionEffectSystem,
 } from '../../core/combat/PotionEffectSystem.ts';
+import { ProjectileSystem } from '../../core/combat/ProjectileSystem.ts';
 import { StaminaSystem } from '../../core/combat/StaminaSystem.ts';
 import { POTION_HEX, type PotionColor } from '../../core/entities/Item.ts';
 import { NpcEntity } from '../../core/entities/NpcEntity.ts';
@@ -94,6 +96,8 @@ export class PlayingScreen implements ScreenState {
   private readonly potionEffects: PotionEffectSystem;
   private readonly inventory: InventorySystem;
   private readonly dualHands: DualHandController;
+  private readonly bowController: BowController;
+  private readonly projectiles: ProjectileSystem;
   private readonly combatPhysics: CombatPhysics;
   private readonly eventBus: GameEventBus;
   private readonly commandBuffer: ActionCommandBuffer;
@@ -117,6 +121,8 @@ export class PlayingScreen implements ScreenState {
   private punchLungeVx = 0;
   private punchLungeVy = 0;
   private drinkGlugCooldown = 0;
+  private speedWindCooldown = 0;
+  private skidDustCooldown = 0;
 
   // Camada presentation/ (Renderização, Pós-Processamento, Áudio e UI)
   private readonly camera: Camera2D;
@@ -183,6 +189,8 @@ export class PlayingScreen implements ScreenState {
       this.inventory.leftHandItem,
       this.inventory.rightHandItem,
     );
+    this.bowController = new BowController();
+    this.projectiles = new ProjectileSystem();
     this.combatPhysics = new CombatPhysics();
     this.eventBus = new GameEventBus();
     this.commandBuffer = new ActionCommandBuffer();
@@ -280,6 +288,8 @@ export class PlayingScreen implements ScreenState {
     this.commandBuffer.clearAll();
     this.worldInteractions.reset();
     this.dualHands.releaseHands();
+    this.bowController.reset();
+    this.projectiles.clearAll();
     this.dualHands.syncInventory(
       this.inventory.leftHandItem,
       this.inventory.rightHandItem,
@@ -669,6 +679,82 @@ export class PlayingScreen implements ScreenState {
       for (const droppedSide of handStep.exhaustionDroppedSides) {
         this.worldInteractions.dropHandByExhaustion(droppedSide);
       }
+
+      // Pack 3/13 — Controle dedicado do Arco Curvo (arco 220°, 1–4 flechas até 30°, Poção e Espada!)
+      const facingSign: 1 | -1 = Math.sin(this.player.yaw) >= 0 ? 1 : -1;
+      const bowStep = this.bowController.update(
+        dt,
+        this.dualHands.leftHand,
+        this.dualHands.rightHand,
+        this.inventory.leftHandItem,
+        this.inventory.rightHandItem,
+        {
+          cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
+          cursorRelPlayerScreenY: mouse.screenY - playerScreen.y,
+          mouseDeltaScreenX: mouse.deltaX,
+          mouseDeltaScreenY: mouse.deltaY,
+          leftDown: mouse.leftDown,
+          rightDown: mouse.rightDown,
+          leftJustPressed: mouse.leftJustPressed,
+          rightJustPressed: mouse.rightJustPressed,
+          leftJustReleased: mouse.leftJustReleased,
+          rightJustReleased: mouse.rightJustReleased,
+        },
+        this.stamina,
+        facingSign,
+      );
+
+      if (bowStep.nockLockedCount > 0) {
+        this.eventBus.emit('player:bowNock', { ammoCount: bowStep.nockLockedCount });
+      }
+      if (bowStep.firedShot) {
+        const shot = bowStep.firedShot;
+        const originX = this.player.position.x + shot.originOffsetX;
+        const originY = this.player.position.y + shot.originOffsetY;
+
+        if (shot.kind === 'ARROW') {
+          this.projectiles.spawnArrowVolley(
+            'local-player',
+            originX,
+            originY,
+            shot.aimAngle,
+            shot.tension,
+            shot.count,
+            shot.spreadTotalRad,
+            buffMods.damageMultiplier,
+          );
+        } else if (shot.kind === 'POTION') {
+          if (shot.consumedSupportSide) {
+            this.inventory.dropFromHand(shot.consumedSupportSide);
+          }
+          this.projectiles.spawnPotionShot(
+            'local-player',
+            originX,
+            originY,
+            shot.aimAngle,
+            shot.tension,
+            shot.potionColor ?? 'green',
+            shot.potionPalette,
+          );
+        } else if (shot.kind === 'SWORD' && shot.consumedSupportSide) {
+          const launchedSword = this.inventory.dropFromHand(shot.consumedSupportSide);
+          if (launchedSword) {
+            this.projectiles.spawnSwordShot(
+              'local-player',
+              originX,
+              originY,
+              shot.aimAngle,
+              shot.tension,
+              launchedSword,
+              buffMods.damageMultiplier,
+            );
+          }
+        }
+        this.eventBus.emit('player:bowTwang', {
+          tension: shot.tension,
+          isHeavy: shot.kind === 'SWORD',
+        });
+      }
     } else {
       this.dualHands.releaseHands();
       this.dualHands.update(
@@ -723,6 +809,54 @@ export class PlayingScreen implements ScreenState {
 
     // 3. Atualiza locomoção (com Agachar e Poção Azul de Velocidade!) do Player e do Oponente
     this.player.update(dt, intent, this.world, guardInput, crouchDown, buffMods.moveSpeedMultiplier);
+
+    // Pack 2/13 — Estouro sônico no arranque + tremor + rastro leve de vento + poeira de frenagem longa!
+    const sonicIntensity = this.player.consumeSonicLaunchTrigger();
+    if (sonicIntensity > 0) {
+      this.eventBus.emit('player:sonicBoom', {
+        worldX: this.player.position.x,
+        worldY: this.player.position.y,
+        dirX: Math.sin(this.player.yaw),
+        dirY: -Math.cos(this.player.yaw),
+        intensity: sonicIntensity,
+      });
+    }
+
+    this.speedWindCooldown = Math.max(0, this.speedWindCooldown - dt);
+    this.skidDustCooldown = Math.max(0, this.skidDustCooldown - dt);
+
+    if (this.player.superSpeedFactor > 0.08) {
+      // Micro-tremor de alta velocidade na câmera (respeita toggle Screen Shake nas Configurações!)
+      this.screenShake.applySustainedFloor(0.05 + this.player.superSpeedFactor * 0.14);
+
+      if (this.speedWindCooldown <= 0) {
+        const speedLen = this.player.velocity.length() || 1;
+        this.sparkSystem.emitSpeedWindStreak(
+          this.player.position.x,
+          this.player.position.y,
+          this.player.velocity.x / speedLen,
+          this.player.velocity.y / speedLen,
+          this.player.superSpeedFactor,
+        );
+        this.speedWindCooldown = 0.045 - this.player.superSpeedFactor * 0.015;
+      }
+    }
+
+    if (
+      (this.player.locomotionState === 'STOP_DECEL' ||
+        this.player.locomotionState === 'SKID_TURN') &&
+      this.player.stopInertiaMult > 1.12 &&
+      this.skidDustCooldown <= 0
+    ) {
+      const speedLen = this.player.velocity.length() || 1;
+      this.sparkSystem.emitBrakingSkidDust(
+        this.player.position.x,
+        this.player.position.y,
+        this.player.velocity.x / speedLen,
+        this.player.velocity.y / speedLen,
+      );
+      this.skidDustCooldown = 0.04;
+    }
 
     // Aplica impulso corporal breve de soco (decaimento rápido e orgânico!)
     if (Math.hypot(this.punchLungeVx, this.punchLungeVy) > 1.5) {
@@ -780,6 +914,22 @@ export class PlayingScreen implements ScreenState {
       opponentCombatant,
     );
 
+    // Pack 3/13 — Atualiza projéteis do Arco Curvo (flechas, poções e espadas lançadas!)
+    const projEvents = this.projectiles.update(
+      dt,
+      this.world,
+      [playerCombatant, opponentCombatant],
+      {
+        onPotionSplash: (x, y, color) => {
+          this.eventBus.emit('world:plantCut', { worldX: x, worldY: y, color });
+          this.eventBus.emit('player:chime', { color });
+        },
+        onSwordLanded: (item, x, y, dirX, dirY) => {
+          this.droppedItemPool.acquire(item, x, y, dirX, dirY);
+        },
+      },
+    );
+
     this.playerHealth = playerCombatant.health;
     this.playerHitCooldown = playerCombatant.hitCooldown;
     if (this.playerHealth <= 0) {
@@ -791,6 +941,9 @@ export class PlayingScreen implements ScreenState {
     // Emite os eventos puros de combate no Event Bus (SparkSystem, ScreenShake e SoundEffects escutam!)
     for (let i = 0; i < combatEvents.length; i++) {
       this.eventBus.emit('combat:event', combatEvents[i]);
+    }
+    for (let i = 0; i < projEvents.length; i++) {
+      this.eventBus.emit('combat:event', projEvents[i]);
     }
 
     // 6. Delega flora cortável, lago, pool de drops e esticada vazia ao WorldInteractionController!
@@ -942,6 +1095,15 @@ export class PlayingScreen implements ScreenState {
       this.world,
       this.windField,
       splitY,
+    );
+
+    // Camada 3.5: projéteis ativos do Arco Curvo (flechas voando/fincadas, poções e espadas!)
+    this.worldRenderer.renderProjectiles(
+      ctx,
+      width,
+      height,
+      this.camera,
+      this.projectiles.pool,
     );
 
     // Camada 4: faíscas de fogo e clarões de choque de espada (por cima de tudo!)

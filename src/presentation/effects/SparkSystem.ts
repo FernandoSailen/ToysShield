@@ -112,10 +112,121 @@ export class SparkSystem {
       bus.on('world:plantCut', ({ worldX, worldY, color }) =>
         this.emitPlantCut(worldX, worldY, color),
       ),
+      bus.on('player:sonicBoom', ({ worldX, worldY, dirX, dirY, intensity }) =>
+        this.emitSonicBoom(worldX, worldY, dirX, dirY, intensity),
+      ),
     ];
     return () => {
       for (const unsub of unsubs) unsub();
     };
+  }
+
+  /**
+   * Pack 2/13 — Anel de estouro sônico + filetes de ar no arranque em super velocidade!
+   */
+  public emitSonicBoom(
+    worldX: number,
+    worldY: number,
+    dirX: number,
+    dirY: number,
+    intensity: number,
+  ): void {
+    const { visuals } = this.settings.getSnapshot();
+    if (!visuals.clashSparks) return;
+
+    // Anel sônico translúcido expandindo do ponto de arrancada
+    this.spawnMark(
+      worldX,
+      worldY - 22,
+      dirX,
+      dirY,
+      0.24,
+      30 + intensity * 18,
+      '210, 242, 255',
+      'IMPACT_RING',
+    );
+    this.spawnMark(
+      worldX - dirX * 8,
+      worldY - 22 - dirY * 8,
+      -dirX,
+      -dirY,
+      0.2,
+      20 + intensity * 14,
+      '255, 255, 255',
+      'SHIELD_ARC',
+    );
+
+    // 5 filetes rápidos de ar rompido para trás
+    for (let i = 0; i < 5; i++) {
+      const spread = (i - 2) * 0.28 + (Math.random() - 0.5) * 0.14;
+      const cos = Math.cos(spread);
+      const sin = Math.sin(spread);
+      const bvx = (-dirX * cos + dirY * sin) * (170 + Math.random() * 140);
+      const bvy = (-dirY * cos - dirX * sin) * (170 + Math.random() * 140);
+      this.spawnParticle(
+        worldX + (Math.random() - 0.5) * 14,
+        worldY - 14 - Math.random() * 22,
+        bvx,
+        bvy,
+        0.16 + Math.random() * 0.08,
+        1.7,
+        'PUNCH',
+      );
+    }
+  }
+
+  /**
+   * Pack 2/13 — Rastro superficial e leve de vento atrás do personagem em super velocidade!
+   */
+  public emitSpeedWindStreak(
+    worldX: number,
+    worldY: number,
+    dirX: number,
+    dirY: number,
+    intensity: number,
+  ): void {
+    const { visuals } = this.settings.getSnapshot();
+    if (!visuals.clashSparks) return;
+
+    const perpX = -dirY;
+    const perpY = dirX;
+    const lateral = (Math.random() - 0.5) * 26;
+    const heightOff = -10 - Math.random() * 34;
+    const spd = 125 + intensity * 115;
+
+    this.spawnParticle(
+      worldX - dirX * 14 + perpX * lateral,
+      worldY + heightOff - dirY * 10 + perpY * lateral * 0.5,
+      -dirX * spd,
+      -dirY * spd,
+      0.13 + Math.random() * 0.07,
+      1.35,
+      'PUNCH',
+    );
+  }
+
+  /**
+   * Pack 2/13 — Poeira/terra arrastada durante frenagem longa de super velocidade!
+   */
+  public emitBrakingSkidDust(
+    worldX: number,
+    worldY: number,
+    dirX: number,
+    dirY: number,
+  ): void {
+    const { visuals } = this.settings.getSnapshot();
+    if (!visuals.clashSparks) return;
+
+    this.spawnParticle(
+      worldX + (Math.random() - 0.5) * 12,
+      worldY + (Math.random() - 0.5) * 6,
+      dirX * (45 + Math.random() * 40) + (Math.random() - 0.5) * 35,
+      dirY * (45 + Math.random() * 40) - 20 - Math.random() * 25,
+      0.18 + Math.random() * 0.1,
+      2.2,
+      'PETAL',
+      'rgba(128, 102, 72, 0.72)',
+    );
   }
 
   private spawnParticle(

@@ -18,6 +18,7 @@
  * ============================================================================
  */
 
+import type { ActiveProjectile } from '../../core/combat/ProjectileSystem.ts';
 import { getPotionPalette, POTION_HEX } from '../../core/entities/Item.ts';
 import { clamp } from '../../core/math/MathUtils.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
@@ -259,6 +260,24 @@ export class WorldRenderer {
         ctx.strokeStyle = '#1b1713';
         ctx.lineWidth = 1.2;
         ctx.stroke();
+      } else if (drop.item.kind === 'BOW') {
+        ctx.beginPath();
+        ctx.moveTo(-4, -13);
+        ctx.lineTo(-4, 13);
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(-4, -13);
+        ctx.quadraticCurveTo(11, 0, -4, 13);
+        ctx.quadraticCurveTo(6, 0, -4, -13);
+        ctx.closePath();
+        ctx.fillStyle = '#9e6740';
+        ctx.fill();
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
       } else if (drop.item.kind === 'BOTTLE_EMPTY' || drop.item.kind === 'BOTTLE_WATER') {
         const hasWater = drop.item.kind === 'BOTTLE_WATER';
         ctx.beginPath();
@@ -370,6 +389,111 @@ export class WorldRenderer {
         ctx.textBaseline = 'middle';
         ctx.fillText(label, x, boxY + 10);
       }
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Pack 3/13 — Renderiza todos os projéteis ativos do Arco (Flechas voando/fincadas,
+   * Poções parabólicas e Espadas girando no ar) no estilo artesanal do jogo!
+   */
+  public renderProjectiles(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    camera: Camera2D,
+    projectiles: readonly ActiveProjectile[],
+  ): void {
+    ctx.save();
+    ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
+
+    for (let i = 0; i < projectiles.length; i++) {
+      const p = projectiles[i];
+      if (!p.active) continue;
+
+      const fade = p.stuck ? clamp((p.maxAge - p.age) / 1.0, 0, 1) : 1;
+      const drawY = p.y - p.z * 0.65;
+
+      // Sombra no solo
+      ctx.fillStyle = `rgba(22, 34, 20, ${(0.24 * fade).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 2, p.kind === 'ARROW' ? 7 : 10, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(p.x, drawY);
+      ctx.rotate(p.angle);
+
+      if (p.kind === 'ARROW') {
+        // Haste de madeira
+        ctx.strokeStyle = '#9c663e';
+        ctx.lineWidth = 2.0;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-14, 0);
+        ctx.lineTo(12, 0);
+        ctx.stroke();
+
+        // Ponta cinza metálica
+        ctx.fillStyle = '#8b929a';
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(16, 0);
+        ctx.lineTo(9, -3.2);
+        ctx.lineTo(10.5, 0);
+        ctx.lineTo(9, 3.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Penas brancas com contorno preto (fiel ao esboço!)
+        ctx.fillStyle = '#f7f7f7';
+        ctx.strokeStyle = '#141414';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-13, 0);
+        ctx.lineTo(-17, -4.2);
+        ctx.lineTo(-10, -3.5);
+        ctx.lineTo(-7, 0);
+        ctx.lineTo(-10, 3.5);
+        ctx.lineTo(-17, 4.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.kind === 'POTION') {
+        const pal = p.potionPalette ?? POTION_HEX[p.potionColor ?? 'green'];
+        ctx.beginPath();
+        ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = pal.fill;
+        ctx.fill();
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      } else if (p.kind === 'SWORD') {
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.6;
+        ctx.fillStyle = '#6f4529';
+        ctx.fillRect(-11, -1.8, 7, 3.6);
+        ctx.strokeRect(-11, -1.8, 7, 3.6);
+        ctx.beginPath();
+        ctx.moveTo(-3, -2.8);
+        ctx.lineTo(14, -1.8);
+        ctx.lineTo(18, 0);
+        ctx.lineTo(14, 1.8);
+        ctx.lineTo(-3, 2.8);
+        ctx.closePath();
+        ctx.fillStyle = '#cbd2da';
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#9aa0a6';
+        ctx.fillRect(-4, -6.5, 2.6, 13);
+        ctx.strokeRect(-4, -6.5, 2.6, 13);
+      }
+
+      ctx.restore();
     }
 
     ctx.restore();

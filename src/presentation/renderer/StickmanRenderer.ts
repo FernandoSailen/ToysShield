@@ -219,6 +219,7 @@ export class StickmanRenderer {
         }
         ctx.restore();
       } else if (item.kind === 'equippedItem') {
+        const sourceHand = item.side === 'LEFT' ? hands.leftHand : hands.rightHand;
         this.drawEquippedItem(
           ctx,
           item.item,
@@ -235,10 +236,20 @@ export class StickmanRenderer {
           item.motionMode,
           item.activeBlend,
           style.activeBuffColors,
+          sourceHand,
         );
       } else if (item.kind === 'fist') {
+        const fistHand = item.side === 'LEFT' ? hands.leftHand : hands.rightHand;
         // Etapa 6.3: punho fechado em guarda alta / soco + brilho sutil da janela de combo!
         ctx.save();
+        if (fistHand.holdingNockArrow) {
+          ctx.save();
+          ctx.translate(item.handX, item.handY);
+          ctx.rotate(fistHand.itemAngle);
+          ctx.scale(item.scale, item.scale);
+          this.drawArrowSprite(ctx, -12, 0);
+          ctx.restore();
+        }
         if (item.comboReadyGlow > 0.05) {
           const glowR = (9.5 + (1 - item.comboReadyGlow) * 6) * item.scale;
           ctx.beginPath();
@@ -375,6 +386,7 @@ export class StickmanRenderer {
     motionMode: HandMotionMode,
     activeBlend: number,
     activeBuffColors?: PotionColor[],
+    sourceHand?: Hand,
   ): void {
     ctx.save();
     ctx.translate(handX, handY);
@@ -482,6 +494,116 @@ export class StickmanRenderer {
       ctx.strokeStyle = 'rgba(42, 24, 12, 0.48)';
       ctx.lineWidth = 1.8;
       ctx.stroke();
+
+      ctx.restore();
+    } else if (item === 'BOW') {
+      // Pack 3/13 — Arco Curvo artesanal com madeira texturizada, corda elástica + 1..4 flechas / poção / espada!
+      const tension = sourceHand?.bowDrawTension ?? 0;
+      const twang = sourceHand?.bowTwang ?? 0;
+      const nockedKind = sourceHand?.bowNockedKind ?? 'NONE';
+      const nockedCount = sourceHand?.bowNockedCount ?? 0;
+
+      // Pontas do arco envergam suavemente para trás conforme a tensão da corda!
+      const tipX = -11 - tension * 7.5;
+      const tipY = 38 - tension * 2.5;
+      const bellyX = 9 - tension * 1.5;
+      const twangOsc = twang > 0.01 ? Math.sin(twang * 42) * 8.5 * twang : 0;
+      const stringPullX = tipX - tension * 46 + twangOsc;
+
+      ctx.save();
+
+      // 1. Corda preta elástica (curva suave no ápice como no esboço validado!)
+      ctx.beginPath();
+      ctx.moveTo(tipX, -tipY);
+      ctx.quadraticCurveTo(stringPullX - tension * 10, 0, tipX, tipY);
+      ctx.strokeStyle = '#141210';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // 2. Corpo de madeira do arco (mesmo estilo artesanal de madeira + contorno escuro do jogo)
+      ctx.beginPath();
+      ctx.moveTo(tipX, -tipY);
+      ctx.quadraticCurveTo(bellyX + 6, 0, tipX, tipY);
+      ctx.quadraticCurveTo(bellyX - 2, 0, tipX, -tipY);
+      ctx.closePath();
+      ctx.fillStyle = '#9e6740';
+      ctx.fill();
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Veios sutis da madeira
+      ctx.strokeStyle = 'rgba(56, 30, 14, 0.52)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(tipX + 5, -tipY * 0.62);
+      ctx.quadraticCurveTo(bellyX + 1.5, -tipY * 0.25, bellyX + 2.5, -6);
+      ctx.moveTo(bellyX + 2.5, 6);
+      ctx.quadraticCurveTo(bellyX + 1.5, tipY * 0.25, tipX + 5, tipY * 0.62);
+      ctx.stroke();
+
+      // Empunhadura central de couro escuro
+      ctx.fillStyle = '#5a361e';
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 1.8;
+      ctx.fillRect(bellyX - 2.5, -6.5, 6.5, 13);
+      ctx.strokeRect(bellyX - 2.5, -6.5, 6.5, 13);
+
+      // 3. Munição travada na corda (1..4 Flechas em leque até 30°, Poção ou Espada!)
+      const nockX = stringPullX - tension * 4;
+      if (nockedKind === 'ARROW' && nockedCount > 0) {
+        const spreadRad = nockedCount > 1 ? Math.min(30, (nockedCount - 1) * 10) * (Math.PI / 180) : 0;
+        for (let i = 0; i < nockedCount; i++) {
+          const frac = nockedCount <= 1 ? 0 : i / (nockedCount - 1) - 0.5;
+          ctx.save();
+          ctx.translate(nockX, 0);
+          ctx.rotate(frac * spreadRad);
+          this.drawArrowSprite(ctx, 0, 0);
+          ctx.restore();
+        }
+      } else if (nockedKind === 'POTION') {
+        const pal =
+          sourceHand?.bowNockedPotionPalette ??
+          POTION_HEX[sourceHand?.bowNockedPotionColor ?? 'green'];
+        ctx.save();
+        ctx.translate(nockX + 18, 0);
+        ctx.beginPath();
+        ctx.arc(0, 0, 10.5, 0, Math.PI * 2);
+        ctx.fillStyle = pal.fill;
+        ctx.fill();
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.beginPath();
+        ctx.arc(-3, -3, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (nockedKind === 'SWORD') {
+        ctx.save();
+        ctx.translate(nockX + 16, 0);
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 2.2;
+        ctx.fillStyle = '#6f4529';
+        ctx.fillRect(-10, -2.6, 12, 5.2);
+        ctx.strokeRect(-10, -2.6, 12, 5.2);
+        ctx.beginPath();
+        ctx.moveTo(2, -4.5);
+        ctx.lineTo(44, -3.2);
+        ctx.lineTo(54, 0);
+        ctx.lineTo(44, 3.2);
+        ctx.lineTo(2, 4.5);
+        ctx.closePath();
+        ctx.fillStyle = '#c8d0d8';
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#9aa0a6';
+        ctx.fillRect(0, -11, 5, 22);
+        ctx.strokeRect(0, -11, 5, 22);
+        ctx.restore();
+      }
 
       ctx.restore();
     } else if (item === 'POTION') {
@@ -653,6 +775,57 @@ export class StickmanRenderer {
     }
 
     ctx.restore();
+  }
+
+  /**
+   * Desenha uma flecha artesanal (haste de madeira, ponta cinza metálica e penas brancas
+   * com contorno preto — fiel ao esboço enviado pelo jogador!).
+   */
+  private drawArrowSprite(
+    ctx: CanvasRenderingContext2D,
+    startX: number,
+    startY: number,
+  ): void {
+    const len = 62;
+    const tipX = startX + len;
+
+    // Haste de madeira
+    ctx.strokeStyle = '#a46c44';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.lineTo(tipX - 8, startY);
+    ctx.stroke();
+
+    // Penas brancas duplas com contorno preto (como no esboço!)
+    ctx.fillStyle = '#fafafa';
+    ctx.strokeStyle = '#141414';
+    ctx.lineWidth = 1.9;
+    ctx.lineJoin = 'round';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(startX + 4, startY + side * 2);
+      ctx.lineTo(startX - 4, startY + side * 11);
+      ctx.lineTo(startX + 9, startY + side * 10);
+      ctx.lineTo(startX + 15, startY + side * 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Ponta cinza metálica
+    ctx.fillStyle = '#8b929a';
+    ctx.strokeStyle = '#1b1713';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(tipX + 6, startY);
+    ctx.lineTo(tipX - 10, startY - 6);
+    ctx.lineTo(tipX - 7.5, startY);
+    ctx.lineTo(tipX - 10, startY + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
   private resolvePose(

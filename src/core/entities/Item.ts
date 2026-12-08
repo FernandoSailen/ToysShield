@@ -16,6 +16,7 @@
 export type ItemKind =
   | 'SWORD'
   | 'SHIELD'
+  | 'BOW'
   | 'POTION'
   | 'BOTTLE_EMPTY'
   | 'BOTTLE_WATER'
@@ -379,6 +380,15 @@ export function createStarterLoadout(): {
       // Etapa 6.7: garrafas vazias iniciais prontas para encher no lago e fazer craft!
       createEmptyBottle(0.22, 0.66, -16),
       createEmptyBottle(0.74, 0.36, 18),
+      // Pack 3/13: Arco Curvo pronto na bolsa para equipar em qualquer mão!
+      {
+        id: 'item-bow-starter',
+        kind: 'BOW',
+        name: 'Arco Curvo',
+        bagX: 0.2,
+        bagY: 0.34,
+        bagRotationDeg: 18,
+      },
     ],
   };
 }

@@ -36,6 +36,7 @@ import {
 const HAND_STRATEGY_MAP: Record<EquippedItemKind, HandBehaviorStrategy> = {
   SWORD: SwordHandStrategy,
   SHIELD: ShieldHandStrategy,
+  BOW: UtilityHandStrategy,
   EMPTY: UnarmedHandStrategy,
   POTION: PotionHandStrategy,
   BOTTLE_EMPTY: UtilityHandStrategy,
@@ -54,6 +55,7 @@ export type EquippedItemKind =
   | 'EMPTY'
   | 'SWORD'
   | 'SHIELD'
+  | 'BOW'
   | 'POTION'
   | 'BOTTLE_EMPTY'
   | 'BOTTLE_WATER'
@@ -155,6 +157,21 @@ export class Hand {
   public punchImpulse = 0;
   public comboChargeTimer = 0;
   public comboReadyGlow = 0;
+
+  // Pack 3/13 — Estado visual do Arco e Flecha (preenchido pelo BowController!)
+  /** Tensão atual da corda do arco (0 = solta/reta, 1 = puxada máxima até o rosto!) */
+  public bowDrawTension = 0;
+  /** Vibração amortecida da corda pós-disparo (twang: 0..1) */
+  public bowTwang = 0;
+  /** Tipo de munição travada na corda do arco (ou 'NONE' se arco vazio) */
+  public bowNockedKind: 'NONE' | 'ARROW' | 'POTION' | 'SWORD' = 'NONE';
+  /** Quantidade de flechas encaixadas na corda (1..4, leque de até 30°) */
+  public bowNockedCount = 0;
+  /** Cor/paleta caso a munição travada no arco seja uma Poção */
+  public bowNockedPotionColor?: PotionColor;
+  public bowNockedPotionPalette?: PotionPalette;
+  /** True quando a mão livre está segurando uma flecha durante o saque/arco de 220° */
+  public holdingNockArrow = false;
 
   /** Alvo desejado relativo ao ombro (unidades do protótipo, +x direita, +y baixo) */
   public targetX: number;

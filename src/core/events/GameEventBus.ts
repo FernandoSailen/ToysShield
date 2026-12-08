@@ -37,6 +37,18 @@ export interface GameEventMap {
   'player:chime': { color?: PotionColor };
   /** Arma/escudo solto por sobrecarga de exaustão após os 5s */
   'player:exhaustionDrop': { side: HandSide };
+  /** Estouro sônico ao arrancar em super velocidade (Poção Azul+ — Pack 2/13) */
+  'player:sonicBoom': {
+    worldX: number;
+    worldY: number;
+    dirX: number;
+    dirY: number;
+    intensity: number;
+  };
+  /** Encaixe travado (LOCK 220°) de flecha/poção/espada na corda do arco (Pack 3/13) */
+  'player:bowNock': { ammoCount: number };
+  /** Disparo da corda do arco (twang + assobio proporcional à tensão — Pack 3/13) */
+  'player:bowTwang': { tension: number; isHeavy: boolean };
 }
 
 export type GameEventName = keyof GameEventMap;

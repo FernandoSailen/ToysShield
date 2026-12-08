@@ -54,6 +54,9 @@ export class ScreenShake {
       bus.on('player:exhaustionDrop', () => {
         this.addTrauma(0.28);
       }),
+      bus.on('player:sonicBoom', ({ intensity }) => {
+        this.addTrauma(0.24 + intensity * 0.24);
+      }),
     ];
 
     return () => {

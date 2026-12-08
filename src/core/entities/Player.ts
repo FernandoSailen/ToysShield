@@ -81,8 +81,8 @@ export const LOCOMOTION_CONSTANTS = {
   /** Distância no mundo por ciclo de caminhada (passada mais curta -> no-slip!) */
   WALK_CYCLE_DISTANCE_WORLD: ((34 + 34) / 0.56) * 0.36,
 
-  /** Duração exata da Arrancada Exponencial (Parado -> Sprint 100%, 46 frames @ 60fps) */
-  T_LAUNCH_DURATION: 0.76,
+  /** Duração exata da Arrancada Exponencial (Parado -> Sprint 100% em 0.50s!) */
+  T_LAUNCH_DURATION: 0.5,
 
   /** Marcos temporais exatos da frenagem/giro 3D (Missões 2 e 4) */
   T_SKID_START: 0.48,
@@ -173,8 +173,17 @@ export class Player {
   /** Relógio da parada suave (STOP_DECEL / STOP_RECOVER) */
   public stopTime: number = LOCOMOTION_CONSTANTS.T_STOP_START;
 
-  /** Relógio da arrancada exponencial (SPRINT_LAUNCH: 0 -> 0.76s -> SPRINT em u=0.0) */
+  /** Relógio da arrancada exponencial (SPRINT_LAUNCH: 0 -> 0.50s -> SPRINT em u=0.0) */
   public launchTime = 0;
+
+  /** Intensidade normalizada de super velocidade ativa (0 = normal, 0..1 = Poção Azul+) */
+  public superSpeedFactor = 0;
+
+  /** Multiplicador de inércia de frenagem capturado ao frear em alta velocidade (1.0..2.35) */
+  public stopInertiaMult = 1.0;
+
+  /** Flag de consumo único para disparar o estouro sônico ao arrancar em super velocidade */
+  private pendingSonicLaunchIntensity = 0;
 
   /** Relógio da frenagem com giro 3D (SKID_TURN / PIVOT_3D / ACCEL) */
   public transitionTime: number = LOCOMOTION_CONSTANTS.T_SKID_START;
@@ -202,6 +211,12 @@ export class Player {
 
   constructor(startX = 0, startY = 0) {
     this.position = new Vector2(startX, startY);
+  }
+
+  public consumeSonicLaunchTrigger(): number {
+    const v = this.pendingSonicLaunchIntensity;
+    this.pendingSonicLaunchIntensity = 0;
+    return v;
   }
 
   /**
@@ -291,7 +306,7 @@ export class Player {
       return;
     }
 
-    // 1.5. Arrancada Exponencial (Parado -> Sprint 100% em 0.76s, entregando u = 0.0 sem tranco!)
+    // 1.5. Arrancada Exponencial (Parado -> Sprint 100% em 0.50s, entregando u = 0.0 sem tranco!)
     if (this.locomotionState === 'SPRINT_LAUNCH') {
       this.guardActiveAmt = lerp(this.guardActiveAmt, 0, 1 - Math.exp(-14 * dt));
       this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
@@ -319,7 +334,7 @@ export class Player {
         if (this.currentSpeed < 20) {
           this.yaw = targetYaw;
           if (this.sprintMode) {
-            this.beginSprintLaunch(targetYaw);
+            this.beginSprintLaunch(targetYaw, moveSpeedMultiplier);
             this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
             return;
           }
@@ -345,7 +360,7 @@ export class Player {
         this.guardThrustAmt = 0;
         this.cycleU = 0;
         if (this.sprintMode) {
-          this.beginSprintLaunch(targetYaw);
+          this.beginSprintLaunch(targetYaw, moveSpeedMultiplier);
           this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
           return;
         }
@@ -364,12 +379,13 @@ export class Player {
       this.gaitBlend = lerp(this.gaitBlend, this.sprintMode ? 1 : 0, 1 - Math.exp(-8 * dt));
       this.velocity.set(0, 0);
       this.currentSpeed = 0;
+      this.superSpeedFactor = 0;
 
       if (hasInput) {
         this.yaw = targetYaw;
         this.cycleU = 0;
         if (this.sprintMode) {
-          this.beginSprintLaunch(targetYaw);
+          this.beginSprintLaunch(targetYaw, moveSpeedMultiplier);
           this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
           return;
         }
@@ -488,6 +504,11 @@ export class Player {
     }
 
     this.walkWeight = clamp(this.currentSpeed / LOCOMOTION_CONSTANTS.WALK_SPEED, 0, 1);
+    this.superSpeedFactor = clamp(
+      (this.currentSpeed / LOCOMOTION_CONSTANTS.MAX_SPEED - 1.04) / 0.72,
+      0,
+      1,
+    );
     this.locomotionState = this.gaitBlend >= 0.5 ? 'SPRINT' : 'WALK';
 
     const dirX = Math.sin(this.yaw);
@@ -569,7 +590,10 @@ export class Player {
 
   private beginStopSequence(): void {
     const C = LOCOMOTION_CONSTANTS;
-    const speedRatio = clamp(this.currentSpeed / C.MAX_SPEED, 0, 1);
+    // Pack 2/13: captura o multiplicador real de super velocidade (Poção Azul+) para
+    // prolongar linearmente a inércia de frenagem e o rastro percorrido!
+    this.stopInertiaMult = clamp(this.currentSpeed / C.MAX_SPEED, 1.0, 2.35);
+    const speedRatio = clamp(this.currentSpeed / (C.MAX_SPEED * this.stopInertiaMult), 0, 1);
     const kStart = 1 - Math.pow(speedRatio, 1 / 1.85);
     const decelDur = C.T_STOP_END - C.T_STOP_START;
 
@@ -580,13 +604,17 @@ export class Player {
 
   private updateStopSequence(dt: number, world: WorldMap): void {
     const C = LOCOMOTION_CONSTANTS;
-    this.stopTime += dt;
+    // Quanto maior a velocidade da poção, mais tempo e distância leva para vencer a inércia!
+    const decelTimeScale =
+      this.stopTime < C.T_STOP_END ? 1 / this.stopInertiaMult : 1.0;
+    this.stopTime += dt * decelTimeScale;
     this.bankDeg = lerp(this.bankDeg, 0, 1 - Math.exp(-12 * dt));
 
     if (this.stopTime < C.T_STOP_END) {
       this.locomotionState = 'STOP_DECEL';
       const k = (this.stopTime - C.T_STOP_START) / (C.T_STOP_END - C.T_STOP_START);
-      this.currentSpeed = C.MAX_SPEED * Math.pow(1 - k, 1.85);
+      this.currentSpeed = C.MAX_SPEED * this.stopInertiaMult * Math.pow(1 - k, 1.85);
+      this.superSpeedFactor = clamp((this.currentSpeed / C.MAX_SPEED - 1.04) / 0.72, 0, 1);
 
       const dirX = Math.sin(this.yaw);
       const dirY = -Math.cos(this.yaw);
@@ -598,10 +626,13 @@ export class Player {
     } else if (this.stopTime < C.T_RECOV_END) {
       this.locomotionState = 'STOP_RECOVER';
       this.currentSpeed = 0;
+      this.superSpeedFactor = 0;
       this.velocity.set(0, 0);
     } else {
       this.locomotionState = 'IDLE';
       this.currentSpeed = 0;
+      this.superSpeedFactor = 0;
+      this.stopInertiaMult = 1.0;
       this.velocity.set(0, 0);
       this.idleTime = 0;
     }
@@ -611,8 +642,9 @@ export class Player {
     const C = LOCOMOTION_CONSTANTS;
     this.skidOriginYaw = this.yaw;
     this.bankDeg = 0;
+    this.stopInertiaMult = clamp(this.currentSpeed / C.MAX_SPEED, 1.0, 2.35);
 
-    const speedRatio = clamp(this.currentSpeed / C.MAX_SPEED, 0, 1);
+    const speedRatio = clamp(this.currentSpeed / (C.MAX_SPEED * this.stopInertiaMult), 0, 1);
     const kStart = 1 - Math.pow(speedRatio, 1 / 1.65);
     const skidDur = C.T_SKID_END - C.T_SKID_START;
 
@@ -627,7 +659,9 @@ export class Player {
     world: WorldMap,
   ): void {
     const C = LOCOMOTION_CONSTANTS;
-    this.transitionTime += dt;
+    const skidTimeScale =
+      this.transitionTime < C.T_SKID_END ? 1 / this.stopInertiaMult : 1.0;
+    this.transitionTime += dt * skidTimeScale;
 
     const originDirX = Math.sin(this.skidOriginYaw);
     const originDirY = -Math.cos(this.skidOriginYaw);
@@ -638,7 +672,7 @@ export class Player {
     if (this.transitionTime < C.T_SKID_END) {
       this.locomotionState = 'SKID_TURN';
       const k = (this.transitionTime - C.T_SKID_START) / (C.T_SKID_END - C.T_SKID_START);
-      signedSpeed = C.MAX_SPEED * Math.pow(1 - k, 1.65);
+      signedSpeed = C.MAX_SPEED * this.stopInertiaMult * Math.pow(1 - k, 1.65);
       this.yaw = this.skidOriginYaw;
     } else if (this.transitionTime < C.T_PIVOT_END) {
       this.locomotionState = 'PIVOT_3D';
@@ -683,7 +717,7 @@ export class Player {
     world.clampPosition(this.position);
   }
 
-  private beginSprintLaunch(targetYaw: number): void {
+  private beginSprintLaunch(targetYaw: number, moveSpeedMultiplier = 1.0): void {
     this.locomotionState = 'SPRINT_LAUNCH';
     this.launchTime = 0;
     this.yaw = targetYaw;
@@ -691,11 +725,14 @@ export class Player {
     this.bankDeg = 0;
     this.currentSpeed = 0;
     this.cycleU = 0;
+    if (moveSpeedMultiplier > 1.12) {
+      this.pendingSonicLaunchIntensity = clamp((moveSpeedMultiplier - 1.05) / 0.75, 0.4, 1.0);
+    }
   }
 
   /**
-   * Atualiza a Arrancada Exponencial (Parado -> Sprint 100% em 0.76s).
-   * Ao concluir 0.76s, conecta exatamente em u = 0.0 na nossa corrida validada (SPRINT)!
+   * Atualiza a Arrancada Exponencial (Parado -> Sprint 100% em 0.50s).
+   * Ao concluir 0.50s, conecta exatamente em u = 0.0 na nossa corrida validada (SPRINT)!
    */
   private updateSprintLaunch(
     dt: number,
@@ -736,13 +773,18 @@ export class Player {
 
     this.launchTime += dt;
     const s = clamp(this.launchTime / T_LAUNCH, 0, 1);
-    const cad = s <= 0 ? 0 : s >= 1 ? 1 : smoothstep(0, 1, Math.pow(s, 0.8633));
+    const cad = s <= 0 ? 0 : s >= 1 ? 1 : smoothstep(0, 1, Math.pow(s, 0.315));
     const amp = s <= 0 ? 0 : s >= 1 ? 1 : smoothstep(0, 1, Math.pow(s, 1.05));
     const speedNorm = cad * amp;
 
     const crouchSpeedMult = lerp(1.0, 0.58, this.crouchAmount);
     this.currentSpeed =
       LOCOMOTION_CONSTANTS.MAX_SPEED * speedNorm * crouchSpeedMult * moveSpeedMultiplier;
+    this.superSpeedFactor = clamp(
+      (this.currentSpeed / LOCOMOTION_CONSTANTS.MAX_SPEED - 1.04) / 0.72,
+      0,
+      1,
+    );
 
     const dirX = Math.sin(this.yaw);
     const dirY = -Math.cos(this.yaw);

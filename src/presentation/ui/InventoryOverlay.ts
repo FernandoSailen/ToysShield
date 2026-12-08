@@ -64,6 +64,21 @@ function renderItemSvg(item: GameItem): string {
     `;
   }
 
+  if (item.kind === 'BOW') {
+    return `
+      <svg viewBox="0 0 100 104" class="inv-item-svg" aria-hidden="true">
+        <g transform="rotate(-24 50 52)">
+          <line x1="34" y1="12" x2="34" y2="92" stroke="#1b1713" stroke-width="2.6" stroke-linecap="round"/>
+          <path d="M34 12 Q78 52 34 92 Q64 52 34 12 Z"
+                fill="#9e6740" stroke="#1b1713" stroke-width="2.8" stroke-linejoin="round"/>
+          <path d="M47 28 Q57 42 56 54 M52 64 Q48 74 42 82"
+                fill="none" stroke="rgba(48,26,12,0.52)" stroke-width="2.0" stroke-linecap="round"/>
+          <rect x="52" y="45" width="7" height="14" rx="2" fill="#5e3a21" stroke="#1b1713" stroke-width="2.0"/>
+        </g>
+      </svg>
+    `;
+  }
+
   if (item.kind === 'BOTTLE_EMPTY' || item.kind === 'BOTTLE_WATER') {
     const hasWater = item.kind === 'BOTTLE_WATER';
     const bodyFill = hasWater ? '#4fc1ef' : 'rgba(225, 242, 248, 0.52)';

@@ -39,6 +39,9 @@ export class SoundEffects {
       bus.on('player:drinkGlug', () => this.playDrinkGlug()),
       bus.on('player:waterFill', () => this.playWaterFill()),
       bus.on('player:chime', () => this.playBuffActivated()),
+      bus.on('player:sonicBoom', ({ intensity }) => this.playSonicBoom(intensity)),
+      bus.on('player:bowNock', ({ ammoCount }) => this.playBowNock(ammoCount)),
+      bus.on('player:bowTwang', ({ tension, isHeavy }) => this.playBowTwang(tension, isHeavy)),
     ];
 
     return () => {
@@ -62,6 +65,116 @@ export class SoundEffects {
     } else if (event.kind === 'PUNCH_HIT') {
       this.playPunchImpact(ctx, volume * (0.55 + 0.45 * event.intensity), event.intensity >= 0.92);
     }
+  }
+
+  /**
+   * Pack 3/13 — Estalo seco de madeira ao travar (LOCK 220°) a flecha na corda do arco.
+   */
+  public playBowNock(ammoCount: number): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    const baseFreq = 520 + ammoCount * 75;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.4, now + 0.045);
+    gain.gain.setValueAtTime(volume * 0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.065);
+  }
+
+  /**
+   * Pack 3/13 — Vibração da corda (twang) + assobio da flecha proporcional à tensão!
+   */
+  public playBowTwang(tension: number, isHeavy: boolean): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const strength = 0.45 + 0.55 * Math.min(1, Math.max(0, tension));
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    const startFreq = isHeavy ? 145 : 220 + 95 * strength;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(startFreq * 0.52, now + 0.19);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1100 + 600 * strength, now);
+    filter.frequency.exponentialRampToValueAtTime(280, now + 0.2);
+
+    gain.gain.setValueAtTime(volume * 0.22 * strength, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+
+  /**
+   * Pack 2/13 — Estouro sônico no arranque em super velocidade (sub-grave + rompimento de ar!).
+   */
+  public playSonicBoom(intensity: number): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const strength = 0.5 + 0.5 * Math.min(1, Math.max(0, intensity));
+
+    // 1. Sub-grave de impacto de ar (thump sônico)
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(165 + 45 * strength, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.22);
+    oscGain.gain.setValueAtTime(volume * 0.34 * strength, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.26);
+
+    // 2. Ruído filtrado agudo simulando o estalo de vento rompido
+    const dur = 0.24;
+    const sampleCount = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      const env = Math.pow(1 - i / sampleCount, 1.8);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(360, now + dur);
+    filter.Q.value = 1.4;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(volume * 0.24 * strength, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + dur + 0.01);
   }
 
   /**

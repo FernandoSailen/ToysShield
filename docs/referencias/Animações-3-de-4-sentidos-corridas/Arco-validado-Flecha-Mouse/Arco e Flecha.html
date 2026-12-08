@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arco e Flecha — Controle por Mouse (220° + Força ao Centro + 4 Flechas / Poção / Espada)</title>
+<style>
+  :root {
+    --bg: #f7f6f2; --ink: #18181b; --ink-far: #788090; --mut: #5a5f6c;
+    --line: #dfddd6; --surf: #ffffff; --rule: #b8b4aa; --hi: #2563eb;
+    --sh: rgba(0, 0, 0, .16); --idle: #6b7280; --arc: #d97706; --lock: #059669; --pwr: #dc2626; --pot: #10b981;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111216; --ink: #f0f0f2; --ink-far: #7d8597; --mut: #9da2b0;
+      --line: #23252e; --surf: #181a20; --rule: #353844; --hi: #70a5ff;
+      --sh: rgba(0, 0, 0, .50); --idle: #a1a1aa; --arc: #fbbf24; --lock: #5fe09f; --pwr: #ff6b6b; --pot: #34d399;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1020px; margin: 0 auto; padding: 22px 18px 48px; }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+  .sub { margin: 0 0 14px; color: var(--mut); font-size: 13px; }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tabs button { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--mut);
+    border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 12.5px; cursor: pointer; font-weight: 500; }
+  .tabs button[aria-selected="true"] { background: var(--hi); border-color: var(--hi); color: #fff; font-weight: 600; }
+
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--surf); }
+  .seg button { appearance: none; border: 0; background: none; color: var(--mut); padding: 6px 10px;
+    font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+
+  .toggle { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--mut);
+    border-radius: 7px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  .toggle[aria-pressed="true"] { border-color: var(--hi); color: var(--ink); font-weight: 500; }
+
+  .spread-ctl { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line);
+    background: var(--surf); border-radius: 7px; padding: 4px 10px; font-size: 12px; color: var(--mut); }
+  .spread-ctl input { width: 78px; accent-color: var(--hi); }
+  .spread-ctl b { color: var(--ink); font-variant-numeric: tabular-nums; min-width: 28px; }
+
+  .stage-wrap { position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--surf); overflow: hidden; user-select: none; }
+  svg.stage { display: block; width: 100%; height: 400px; touch-action: none; }
+  svg.stage.live { cursor: crosshair; }
+
+  .hud-left { position: absolute; top: 12px; left: 14px; display: flex; gap: 7px; flex-wrap: wrap; align-items: center; pointer-events: none; }
+  .pill { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+    padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); background: var(--bg); }
+  .pill.arc  { border-color: var(--arc);  color: var(--arc); }
+  .pill.lock { border-color: var(--lock); color: var(--lock); }
+  .pill.pwr  { border-color: var(--pwr);  color: var(--pwr); }
+
+  .badge { position: absolute; top: 12px; right: 14px; font-size: 11.5px; font-weight: 600; pointer-events: none;
+    padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); background: var(--bg); }
+  .badge.idle { border-color: var(--idle); color: var(--idle); }
+  .badge.arc  { border-color: var(--arc);  color: var(--arc); }
+  .badge.lock { border-color: var(--lock); color: var(--lock); }
+  .badge.pwr  { border-color: var(--pwr);  color: var(--pwr); }
+
+  .meter-box { position: absolute; right: 14px; bottom: 12px; width: 170px; pointer-events: none;
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent); }
+  .meter-hdr { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); font-weight: 600; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+  .meter-track { height: 7px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .meter-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--hi); transition: width 40ms linear; }
+
+  .live-hint { position: absolute; left: 14px; bottom: 12px; font-size: 11.5px; color: var(--mut);
+    padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--bg) 88%, transparent); pointer-events: none; }
+  .live-hint[hidden] { display: none; }
+
+  .gr { fill: none; stroke: var(--rule); stroke-width: 1.25; }
+  .sh { fill: var(--sh); }
+  .jn { fill: var(--bg); stroke: var(--hi); stroke-width: 2.3; }
+
+  .note { margin: 10px 0 0; font-size: 12.5px; color: var(--mut); min-height: 20px; }
+
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
+  .row[hidden] { display: none; }
+  .play { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--ink);
+    border-radius: 7px; padding: 7px 14px; font: inherit; font-weight: 500; cursor: pointer; min-width: 102px; }
+  .scrub { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 10px; }
+  .scrub input { flex: 1; accent-color: var(--hi); }
+  .num { font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--mut); min-width: 140px; }
+
+  h2 { margin: 24px 0 6px; font-size: 13px; font-weight: 600; color: var(--mut); text-transform: uppercase; letter-spacing: .04em; }
+  .strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 660px) { .strip { grid-template-columns: repeat(2, 1fr); } }
+  .key { appearance: none; border: 1px solid var(--line); border-radius: 8px; background: var(--surf);
+    padding: 4px; cursor: pointer; text-align: left; }
+  .key svg { display: block; width: 100%; height: 112px; }
+  .key .cap { display: block; padding: 2px 4px 1px; font-size: 11px; color: var(--mut); font-variant-numeric: tabular-nums; }
+  .key.on { border-color: var(--hi); box-shadow: 0 0 0 1px var(--hi); }
+  .key.arc .cap b  { color: var(--arc); }
+  .key.lock .cap b { color: var(--lock); }
+  .key.pwr .cap b  { color: var(--pwr); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Arco e Flecha — Sistema de Mouse (220° + Força ao Centro + Munições Especiais)</h1>
+  <p class="sub">Arco vazio desce à frente do pé; clique puxa da aljava e gira <b>220°</b> até os joelhos (cancelável devolvendo à aljava antes de travar). Armado, o braço do arco permanece <b>esticado</b> seguindo o mouse enquanto puxar o mouse <b>para o centro</b> estica a corda — suportando <b>1–4 flechas (até 30°)</b>, <b>Poção</b> e até a <b>Espada</b>!</p>
+
+  <div class="tabs" id="tabs" role="tablist">
+    <button type="button" data-tab="full_cycle" aria-selected="true">1 · Armar 220° → Mirar → Força → Disparo</button>
+    <button type="button" data-tab="cancel" aria-selected="false">2 · Cancelar (Devolver à Aljava)</button>
+    <button type="button" data-tab="aim_tension" aria-selected="false">3 · Mira + Puxar p/ Centro (Força)</button>
+    <button type="button" data-tab="sandbox" aria-selected="false">4 · Testar com Seu Mouse (Interativo!)</button>
+  </div>
+
+  <div class="bar">
+    <div class="group">
+      <div class="seg" id="ammos" role="group" aria-label="Munição no arco">
+        <button type="button" data-ammo="arrow1" aria-pressed="true">1 Flecha</button>
+        <button type="button" data-ammo="arrow2" aria-pressed="false">2 Flechas</button>
+        <button type="button" data-ammo="arrow3" aria-pressed="false">3 Flechas</button>
+        <button type="button" data-ammo="arrow4" aria-pressed="false">4 Flechas</button>
+        <button type="button" data-ammo="potion" aria-pressed="false">Poção</button>
+        <button type="button" data-ammo="sword"  aria-pressed="false">Espada</button>
+      </div>
+      <label class="spread-ctl" id="spreadWrap">
+        <span>Leque:</span>
+        <input type="range" id="spreadSlider" min="4" max="30" step="1" value="30">
+        <b id="spreadVal">30°</b>
+      </label>
+    </div>
+    <div class="group">
+      <div class="seg" id="views" role="group" aria-label="Camada do corpo">
+        <button type="button" data-view="juntos" aria-pressed="true">Juntos</button>
+        <button type="button" data-view="pernas" aria-pressed="false">Só pernas</button>
+        <button type="button" data-view="tronco" aria-pressed="false">Só tronco</button>
+      </div>
+      <button type="button" class="toggle" id="guidesBtn" aria-pressed="true">Guias Mouse</button>
+      <button type="button" class="toggle" id="depthBtn" aria-pressed="true">3D</button>
+      <button type="button" class="toggle" id="hipBtn" aria-pressed="true">Quadril</button>
+      <div class="seg" id="speeds" role="group" aria-label="Velocidade">
+        <button type="button" data-speed="0.25" aria-pressed="false">0,25×</button>
+        <button type="button" data-speed="0.5"  aria-pressed="false">0,5×</button>
+        <button type="button" data-speed="1"    aria-pressed="true">1×</button>
+        <button type="button" data-speed="1.5"  aria-pressed="false">1,5×</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage-wrap">
+    <svg class="stage" id="stage" viewBox="-210 -175 470 285" aria-label="Arqueiro com arco e flecha">
+      <g id="ground"></g>
+      <g id="guides"></g>
+      <g id="fig"></g>
+      <g id="fxLayer"></g>
+    </svg>
+    <div class="hud-left">
+      <span class="pill" id="arcHud">Arco 220°: 0°</span>
+      <span class="pill" id="stateHud">Arco Vazio</span>
+    </div>
+    <span class="badge idle" id="phaseBadge">Arco Vazio · Braço Baixo</span>
+    <div class="live-hint" id="liveHint" hidden>
+      <b>Mouse ao vivo:</b> Clique e segure para sacar da aljava → contorne por cima até os joelhos (220°) para travar! Depois mova para mirar, aproxime do centro p/ força e clique p/ atirar.
+    </div>
+    <div class="meter-box" aria-hidden="true">
+      <div class="meter-hdr"><span id="meterLabel">Tensão da Corda</span><span id="meterVal">0%</span></div>
+      <div class="meter-track"><div class="meter-fill" id="meterFill"></div></div>
+    </div>
+  </div>
+
+  <p class="note" id="note"></p>
+
+  <div class="row" id="timeRow">
+    <button type="button" class="play" id="play">Pausar</button>
+    <label class="scrub">
+      <span class="num" id="fr">Frame 0 / 150</span>
+      <input type="range" id="scrub" min="0" max="149" step="1" value="0" aria-label="Frame da animação">
+    </label>
+  </div>
+
+  <section id="stripSection">
+    <h2>8 desenhos-chave da cena</h2>
+    <p class="sub" style="margin-bottom:10px">Use ← / → para inspecionar quadro a quadro e Espaço para pausar. Troque a munição acima (<b>4 Flechas</b>, <b>Poção</b> ou <b>Espada</b>) em qualquer aba!</p>
+    <div class="strip" id="strip"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+
+  // EXATAMENTE os mesmos parâmetros validados de corpo e câmera 3D!
+  const C = {
+    L1: 53, L2: 51, FOOT: 14,
+    TORSO: 64, HX: 21, HY: 20, UA: 40, FA: 32,
+    HIP_W: 14, SH_W: 21,
+    CAM_D: 430, CAM_PITCH: 26 * DEG, Y_FOCUS: 68,
+    H_STANCE: 89.0
+  };
+  const CP = Math.cos(C.CAM_PITCH), SP = Math.sin(C.CAM_PITCH);
+
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  const vAdd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const vSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const vMul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const vDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const vCross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const vLen = a => Math.hypot(a[0], a[1], a[2]);
+  const vNorm = a => { const l = vLen(a); return l > 1e-6 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0]; };
+  const vLerp = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+
+  function ik2(root, target, l1, l2, poleHint) {
+    const diff = vSub(target, root);
+    const d = vLen(diff) || 1;
+    const dc = clamp(d, Math.abs(l1 - l2) + 0.5, l1 + l2 - 0.05);
+    const u = vMul(diff, 1 / d);
+    const a = (l1 * l1 - l2 * l2 + dc * dc) / (2 * dc);
+    const hg = Math.sqrt(Math.max(l1 * l1 - a * a, 0));
+
+    let p = vSub(poleHint, vMul(u, vDot(poleHint, u)));
+    const pl = vLen(p);
+    if (pl < 1e-4) {
+      p = vCross(u, [0, 1, 0]);
+      p = vLen(p) < 1e-4 ? [1, 0, 0] : vNorm(p);
+    } else {
+      p = vMul(p, 1 / pl);
+    }
+    return { mid: vAdd(root, vAdd(vMul(u, a), vMul(p, hg))), end: vAdd(root, vMul(u, dc)) };
+  }
+
+  function toeFlat(ankle, yaw, side) {
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const toeOut = side * 4.2 * Math.abs(cy);
+    return [ankle[0] + C.FOOT * sy + toeOut * cy, Math.max(0, ankle[1]), ankle[2] + C.FOOT * cy - toeOut * sy];
+  }
+
+  function proj(pt) {
+    const [x, y, z] = pt;
+    const yc = (y - C.Y_FOCUS) * CP + z * SP;
+    const zc = z * CP - (y - C.Y_FOCUS) * SP;
+    const depth = C.CAM_D + zc;
+    const sc = C.CAM_D / Math.max(depth, 80);
+    return [x * sc, -yc * sc, sc, depth];
+  }
+
+  function ammoCount(ammo) {
+    if (ammo === 'arrow2') return 2;
+    if (ammo === 'arrow3') return 3;
+    if (ammo === 'arrow4') return 4;
+    return 1;
+  }
+
+  // Calcula os 7 pontos da madeira flexível do arco + pontas + ponto da corda!
+  function computeBow(handL, aimDir, bowUp, tension, stringPt) {
+    const bowHalf = 36.0;
+    const bend = 8.5 + 18.5 * tension;
+    const stave = [];
+    for (let i = 0; i < 7; i++) {
+      const u = -1 + 2 * (i / 6);
+      const back = bend * (u * u) - 2.0 * (1 - u * u);
+      stave.push(vAdd(handL, vAdd(vMul(bowUp, u * bowHalf), vMul(aimDir, -back))));
+    }
+    return { stave, tipBot: stave[0], tipTop: stave[6], stringPt };
+  }
+
+  // =========================================================================
+  // ARQUEIRO 3D PADRONIZADO
+  // - state = 'empty': braço do arco esticado p/ baixo à frente do pé; mão livre relaxada.
+  // - state = 'nock_arc': mão livre puxa da aljava atrás da cabeça e executa arco de 0°→220° até os joelhos
+  //     (cancelável devolvendo 220°→0° antes de travar!).
+  // - state = 'raise': arco sobe dos joelhos para a linha de mira já com a munição encaixada!
+  // - state = 'armed': braço do arco SEMPRE esticado seguindo aimElevDeg; mão livre puxa a corda conforme
+  //     o mouse aproxima do centro (drawTension ∈ [0, 1])!
+  // - state = 'release': disparo com vibração da corda (twang) e follow-through!
+  // =========================================================================
+  function archerPose({
+    aimYaw = 90 * DEG,
+    aimElevDeg = 0,
+    state = 'empty',
+    arcDeg = 0,
+    raiseK = 1,
+    drawTension = 0,
+    releaseK = 0,
+    ammo = 'arrow1',
+    spreadDeg = 30,
+    breathU = 0,
+    tremorPhase = 0
+  }) {
+    const breath = 0.5 - 0.5 * Math.cos(breathU * TAU);
+    const sy = Math.sin(aimYaw), cy = Math.cos(aimYaw);
+    const aimF = [sy, 0, cy];
+    const aimR = [cy, 0, -sy];
+
+    const armedW = state === 'armed' || state === 'release' ? 1 : (state === 'raise' ? sm(0, 1, raiseK) : 0);
+    const nockW  = state === 'nock_arc' ? 1 : 0;
+
+    // Micro tremor muscular real quando a corda está em 90–100% de força máxima!
+    const tremorAmt = state === 'armed' ? sm(0.85, 1.0, drawTension) * (ammo === 'sword' ? 1.8 : 1.0) : 0;
+    const tremY = tremorAmt * Math.sin(tremorPhase * 42);
+    const tremX = tremorAmt * 0.5 * Math.cos(tremorPhase * 57);
+
+    const stanceYaw = aimYaw + (24 + 24 * armedW + 14 * drawTension) * DEG;
+    const bsy = Math.sin(stanceYaw), bcy = Math.cos(stanceYaw);
+    const bodyR = [bcy, 0, -bsy];
+
+    const H = C.H_STANCE - 3.5 * armedW - 4.0 * drawTension + 1.1 * breath;
+    const hipC = [0, H, 0];
+
+    const fFwdL = 22 + 6 * armedW;
+    const fFwdR = -20 - 5 * armedW;
+    const hipR = vAdd(hipC, vMul(bodyR,  C.HIP_W));
+    const hipL = vAdd(hipC, vMul(bodyR, -C.HIP_W));
+    const legR = ik2(hipR, vAdd(vMul(aimF, fFwdR), vMul(aimR,  16)), C.L1, C.L2, vNorm(vAdd(aimF, vMul(aimR,  0.30))));
+    const legL = ik2(hipL, vAdd(vMul(aimF, fFwdL), vMul(aimR, -15)), C.L1, C.L2, vNorm(vAdd(aimF, vMul(aimR, -0.25))));
+    const legs = [
+      { hip: hipR, knee: legR.mid, ankle: legR.end, toe: toeFlat(legR.end, aimYaw + 22 * DEG,  1) },
+      { hip: hipL, knee: legL.mid, ankle: legL.end, toe: toeFlat(legL.end, aimYaw -  4 * DEG, -1) }
+    ];
+
+    const leanDeg = 5 + 9 * nockW * sm(110, 220, arcDeg) - 6.5 * drawTension + 3 * releaseK - 0.8 * breath;
+    const leanRad = leanDeg * DEG;
+    const neck = vAdd(hipC, vAdd(vMul(aimF, Math.sin(leanRad) * C.TORSO), [0, Math.cos(leanRad) * C.TORSO, 0]));
+    const shC  = vAdd(hipC, vAdd(vMul(aimF, Math.sin(leanRad) * C.TORSO * 0.92), [0, Math.cos(leanRad) * C.TORSO * 0.92 + 1.2 * breath, 0]));
+
+    const shTwist = (20 + 38 * armedW + 14 * drawTension - 14 * nockW * (1 - sm(0, 70, arcDeg))) * DEG;
+    const shYaw = aimYaw + shTwist;
+    const shRDir = [Math.cos(shYaw), 0, -Math.sin(shYaw)];
+    const shR = vAdd(shC, vMul(shRDir,  C.SH_W));
+    const shL = vAdd(shC, vMul(shRDir, -C.SH_W));
+
+    const headPitch = (leanDeg * 0.5 + 12 * nockW * sm(130, 220, arcDeg) - 4 * drawTension - aimElevDeg * 0.28 * armedW) * DEG;
+    const head = vAdd(neck, vAdd(vMul(aimF, Math.sin(headPitch) * 20), [0, Math.cos(headPitch) * 20, 0]));
+
+    // Aljava diagonal nas costas (atrás do ombro)
+    const qTop = vAdd(shC, vAdd(vMul(aimF, -18), vAdd(vMul(aimR,  11), [0, 14, 0])));
+    const qBot = vAdd(hipC, vAdd(vMul(aimF, -15), vAdd(vMul(aimR,  -8), [0, 18, 0])));
+
+    // --- BRAÇO DO ARCO (ESQUERDO) — SEMPRE ESTICADO! ---
+    // Condição 1: sem flecha -> braço esticado p/ baixo apontando à frente do pé!
+    const armReach = C.UA + C.FA - 1.2; // 70.8 px (esticado!)
+    const downDir = vNorm(vAdd(vMul(aimF, 0.48), vAdd(vMul(aimR, -0.08), [0, -0.87, 0])));
+    const elevRad = aimElevDeg * DEG;
+    const targetDir = vNorm(vAdd(vMul(aimF, Math.cos(elevRad)), [0, Math.sin(elevRad), 0]));
+
+    let bowAimDir;
+    if (state === 'empty' || state === 'nock_arc') {
+      bowAimDir = downDir;
+    } else if (state === 'raise') {
+      bowAimDir = vNorm(vLerp(downDir, targetDir, sm(0, 1, raiseK)));
+    } else {
+      bowAimDir = targetDir;
+    }
+
+    let bowUp = vNorm(vCross(bowAimDir, aimR));
+    if (vDot(bowUp, [0, 1, 0]) < -0.25 && armedW > 0.5) bowUp = vMul(bowUp, -1);
+    if (armedW <= 0.5 && vDot(bowUp, aimF) < 0) bowUp = vMul(bowUp, -1);
+    if (state === 'armed' || state === 'release') {
+      bowUp = vNorm(vAdd(vMul(aimF, -Math.sin(elevRad)), [0, Math.cos(elevRad), 0]));
+    }
+    if (state === 'release') {
+      const kick = 0.07 * Math.sin(Math.PI * clamp(releaseK * 2, 0, 1));
+      bowAimDir = vNorm(vAdd(bowAimDir, vMul(bowUp, kick)));
+    }
+
+    const tgtL = vAdd(shL, vAdd(vMul(bowAimDir, armReach), [tremX, tremY, 0]));
+    const elPoleL = vNorm(vAdd(vMul(aimR, -0.5), [0, -0.85, 0]));
+    const armL = ik2(shL, tgtL, C.UA, C.FA, elPoleL);
+    const handL = armL.end;
+    const restStringPt = vAdd(handL, vMul(bowAimDir, -10.5));
+
+    // --- MÃO LIVRE / FLECHA (DIREITA) ---
+    let tgtR, elPoleR, stringPt = restStringPt;
+    let arrowInHand = false, arrowOnBow = false, arrowHandDir = bowAimDir;
+
+    // Centro do arco de 220° (usado também para desenhar o guia visual do mouse!)
+    const arcCenter = vAdd(shC, vAdd(vMul(aimF, 6), [0, -8, 0]));
+
+    if (state === 'empty') {
+      tgtR = vAdd(shR, vAdd(vMul(aimR, 12), vAdd(vMul(aimF, 4), [0, -56, 0])));
+      elPoleR = vNorm(vAdd(vMul(aimR, 0.6), vAdd(vMul(aimF, -0.4), [0, -0.6, 0])));
+    } else if (state === 'nock_arc') {
+      const tArc = clamp(arcDeg / 220, 0, 1);
+      const ang = (-65 + arcDeg) * DEG; // -65° (atrás cabeça/aljava) → 0° (topo) → +90° (frente) → +155° (joelhos/arco) = 220°!
+      const rad = lerp(42, 62, Math.sin(Math.PI * tArc));
+      const rawPt = vAdd(arcCenter, vAdd(vMul(aimF, Math.sin(ang) * rad), vAdd(vMul(aimR, 14 * (1 - 0.5 * tArc)), [0, Math.cos(ang) * rad, 0])));
+      const startPt = vAdd(qTop, vAdd(vMul(aimF, -4), [0, 12, 0]));
+      const endPt = restStringPt;
+      if (tArc < 0.14) tgtR = vLerp(startPt, rawPt, sm(0, 0.14, tArc));
+      else if (tArc > 0.78) tgtR = vLerp(rawPt, endPt, sm(0.78, 1, tArc));
+      else tgtR = rawPt;
+
+      const poleBack = vNorm(vAdd(vMul(aimR, 0.55), vAdd(vMul(aimF, -0.25), [0,  0.80, 0])));
+      const poleLow  = vNorm(vAdd(vMul(aimR, 0.50), vAdd(vMul(aimF, -0.40), [0, -0.75, 0])));
+      elPoleR = vNorm(vLerp(poleBack, poleLow, sm(0.25, 0.75, tArc)));
+      arrowInHand = true;
+      const tanDir = vNorm(vAdd(vMul(aimF, Math.cos(ang)), [0, -Math.sin(ang), 0]));
+      arrowHandDir = vNorm(vLerp(tanDir, bowAimDir, sm(0.68, 1, tArc)));
+    } else if (state === 'raise') {
+      tgtR = vAdd(handL, vMul(bowAimDir, -11));
+      elPoleR = vNorm(vAdd(vMul(aimR, 0.55), vAdd(vMul(bowAimDir, -0.45), [0, 0.35, 0])));
+      arrowOnBow = true;
+    } else if (state === 'armed') {
+      // Puxada real até a linha do rosto (cotovelo puxado atrás do ombro em 100% de força!)
+      const pullDist = lerp(11.0, 69.0, drawTension);
+      tgtR = vAdd(handL, vAdd(vMul(bowAimDir, -pullDist), vAdd(vMul(aimR, 3.5 * (1 - 0.4 * drawTension)), [-tremX, tremY, 0])));
+      elPoleR = vNorm(vAdd(vMul(aimR, 0.55), vAdd(vMul(bowAimDir, -0.60), [0, 0.62, 0])));
+      arrowOnBow = true;
+    } else {
+      // Release: vibração da corda (twang!) + recuo limpo da mão direita
+      const twang = Math.exp(-releaseK * 5.2) * Math.cos(releaseK * 28) * 9.0;
+      stringPt = vAdd(handL, vMul(bowAimDir, -10.5 - twang));
+      tgtR = vAdd(shR, vAdd(vMul(bowAimDir, -22 - 12 * releaseK), vAdd(vMul(aimR, 15), [0, 4 - 8 * releaseK, 0])));
+      elPoleR = vNorm(vAdd(vMul(aimR, 0.60), vAdd(vMul(bowAimDir, -0.55), [0, 0.55, 0])));
+    }
+
+    const armR = ik2(shR, tgtR, C.UA, C.FA, elPoleR);
+    if (state === 'armed' || state === 'raise') stringPt = armR.end;
+
+    const bow = computeBow(handL, bowAimDir, bowUp, state === 'armed' ? drawTension : 0, stringPt);
+
+    // Munição na mão (durante 220°) ou carregada na corda (1–4 flechas até 30°, Poção ou Espada!)
+    const loaded = [];
+    if (arrowInHand) {
+      const n = ammoCount(ammo);
+      for (let i = 0; i < n; i++) {
+        const fanOff = n === 1 ? 0 : lerp(-4, 4, i / (n - 1)) * DEG;
+        const pdir = vNorm(vAdd(vMul(arrowHandDir, Math.cos(fanOff)), vMul(bowUp, Math.sin(fanOff))));
+        loaded.push({ kind: ammo, tail: vAdd(armR.end, vMul(pdir, -16)), dir: pdir, len: 56 });
+      }
+    } else if (arrowOnBow) {
+      const n = ammoCount(ammo);
+      for (let i = 0; i < n; i++) {
+        const offDeg = n === 1 ? 0 : lerp(-spreadDeg * 0.5, spreadDeg * 0.5, i / (n - 1));
+        const oa = offDeg * DEG;
+        const pdir = vNorm(vAdd(vMul(bowAimDir, Math.cos(oa)), vMul(bowUp, Math.sin(oa))));
+        loaded.push({ kind: ammo, tail: stringPt, dir: pdir, len: ammo === 'sword' ? 66 : (ammo === 'potion' ? 42 : 60) });
+      }
+    }
+
+    return {
+      hipC, neck, head, shC, arcCenter, legs,
+      arms: [{ sh: shR, el: armR.mid, hand: armR.end }, { sh: shL, el: armL.mid, hand: handL }],
+      quiver: { top: qTop, bot: qBot, hasArrows: !(state === 'nock_arc' && arcDeg > 10) },
+      bow, bowAimDir, bowUp,
+      loaded,
+      drawTension: state === 'armed' ? drawTension : 0
+    };
+  }
+
+  const f1 = n => n.toFixed(1);
+  function depthStroke(depth, depth3D) {
+    if (!depth3D) return 'var(--ink)';
+    const pctFar = Math.round(clamp((depth - 385) / 115, 0, 1) * 100);
+    return `color-mix(in srgb, var(--ink-far) ${pctFar}%, var(--ink))`;
+  }
+
+  // Renderiza projétil (flecha, poção alquímica ou espada!) em 3D
+  function renderProjectileSVG(kind, tail3D, dir3D, len, spinAngle = 0) {
+    const p0 = proj(tail3D);
+    const tip3D = vAdd(tail3D, vMul(dir3D, len));
+    const p1 = proj(tip3D);
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+    const angDeg = Math.atan2(dy, dx) / DEG;
+
+    if (kind === 'potion') {
+      // Frasco de poção acoplado/arremessado pelo arco!
+      const cx = p1[0], cy = p1[1], sc = p1[2];
+      let o = '';
+      if (len > 15) {
+        // Suporte / guia de disparo até a corda
+        o += `<line x1="${f1(p0[0])}" y1="${f1(p0[1])}" x2="${f1(cx)}" y2="${f1(cy)}" stroke="#a89882" stroke-width="1.6" stroke-dasharray="3 2" opacity="0.65"/>`;
+      }
+      o += `<g transform="translate(${f1(cx)} ${f1(cy)}) rotate(${f1(angDeg + 90 + spinAngle)}) scale(${f1(sc)})">`;
+      o += `<rect x="-3" y="-12" width="6" height="5" rx="1.2" fill="#8b5a2b" stroke="#4a2e14" stroke-width="0.9"/>`;
+      o += `<rect x="-4" y="-8" width="8" height="3.5" rx="1" fill="#d4f4e7" stroke="#5a7d72" stroke-width="1"/>`;
+      o += `<circle cx="0" cy="2" r="8.2" fill="#18c97e" stroke="#d8f8ea" stroke-width="1.6"/>`;
+      o += `<path d="M-5.5 2 A5.5 5.5 0 0 0 5.5 2 Z" fill="#0d985d"/>`;
+      o += `<circle cx="-2.6" cy="-0.8" r="2.1" fill="#ffffff" opacity="0.72"/>`;
+      o += `</g>`;
+      return o;
+    }
+
+    if (kind === 'sword') {
+      // A própria espada do jogo disparada como grande projétil pelo arco!
+      const mid3D = vAdd(tail3D, vMul(dir3D, len * 0.5));
+      const pm = proj(mid3D);
+      const sc = pm[2];
+      const L = Math.hypot(dx, dy);
+      let o = `<g transform="translate(${f1(pm[0])} ${f1(pm[1])}) rotate(${f1(angDeg + spinAngle)})">`;
+      // Cabo de couro na cauda (encaixado na corda!)
+      o += `<line x1="${f1(-L * 0.5)}" y1="0" x2="${f1(-L * 0.28)}" y2="0" stroke="#945b2f" stroke-width="${f1(3.8 * sc)}" stroke-linecap="round"/>`;
+      // Lâmina de aço
+      o += `<polygon points="${f1(-L * 0.28)},${f1(-4.0 * sc)} ${f1(L * 0.5)},0 ${f1(-L * 0.28)},${f1(4.0 * sc)}" fill="#dfe5ee" stroke="#7d8796" stroke-width="1.2" stroke-linejoin="round"/>`;
+      o += `<line x1="${f1(-L * 0.26)}" y1="0" x2="${f1(L * 0.46)}" y2="0" stroke="#ffffff" stroke-width="1" opacity="0.7"/>`;
+      // Guarda-mão prateado
+      o += `<line x1="${f1(-L * 0.28)}" y1="${f1(-9.5 * sc)}" x2="${f1(-L * 0.28)}" y2="${f1(9.5 * sc)}" stroke="#aeb6c4" stroke-width="${f1(3.4 * sc)}" stroke-linecap="round"/>`;
+      o += `</g>`;
+      return o;
+    }
+
+    // Flecha padrão (haste de madeira + ponta metálica + penas vermelhas!)
+    const sc = (p0[2] + p1[2]) * 0.5;
+    const L = Math.hypot(dx, dy);
+    let o = `<g transform="translate(${f1(p0[0])} ${f1(p0[1])}) rotate(${f1(angDeg)})">`;
+    // Penas na cauda
+    o += `<path d="M0 0 L-6 -3.6 L3 -3.6 L6 0 L3 3.6 L-6 3.6 Z" fill="#e65050" opacity="0.92"/>`;
+    // Haste
+    o += `<line x1="0" y1="0" x2="${f1(L - 5)}" y2="0" stroke="#e4cda0" stroke-width="${f1(2.1 * sc)}" stroke-linecap="round"/>`;
+    // Ponta metálica
+    o += `<polygon points="${f1(L - 8)},-3.2 ${f1(L + 2)},0 ${f1(L - 8)},3.2" fill="#dfe6f0" stroke="#6f7a8a" stroke-width="0.8"/>`;
+    o += `</g>`;
+    return o;
+  }
+
+  function renderArcherSVG(p, view, depth3D, showHip) {
+    let o = '';
+    if (depth3D && view !== 'tronco') {
+      const shP = proj([p.hipC[0], 0, p.hipC[2]]);
+      o += `<ellipse class="sh" cx="${f1(shP[0])}" cy="${f1(shP[1])}" rx="${f1(36 * shP[2])}" ry="${f1(9.2 * shP[2])}" opacity="0.82"/>`;
+    }
+    const items = [];
+    const hipP = proj(p.hipC), neckP = proj(p.neck);
+
+    if (view !== 'pernas') {
+      const qt = proj(p.quiver.top), qb = proj(p.quiver.bot);
+      items.push({ depth: (qt[3] + qb[3]) * 0.5 + 3.5, kind: 'quiver', data: [qt, qb, p.quiver.hasArrows] });
+      const headP = proj(p.head);
+      items.push({ depth: headP[3], kind: 'head', data: headP });
+      items.push({
+        depth: (hipP[3] + neckP[3]) * 0.5,
+        kind: 'torso',
+        data: [hipP, neckP, proj(p.arms[0].sh), proj(p.arms[1].sh), proj(p.legs[0].hip), proj(p.legs[1].hip)]
+      });
+      for (const A of p.arms) {
+        const ps = proj(A.sh), pe = proj(A.el), ph = proj(A.hand);
+        items.push({ depth: (ps[3] + pe[3]) * 0.5, kind: 'seg', data: [ps, pe] });
+        items.push({ depth: (pe[3] + ph[3]) * 0.5, kind: 'seg', data: [pe, ph] });
+      }
+      const pst = p.bow.stave.map(proj);
+      items.push({
+        depth: pst[3][3] - 2.0,
+        kind: 'bow',
+        data: [pst, proj(p.bow.tipBot), proj(p.bow.tipTop), proj(p.bow.stringPt), p.drawTension]
+      });
+      for (const prj of p.loaded) {
+        const pm = proj(vAdd(prj.tail, vMul(prj.dir, prj.len * 0.5)));
+        items.push({ depth: pm[3] - 3.2, kind: 'proj', data: prj });
+      }
+    }
+    if (view !== 'tronco') {
+      if (view === 'pernas') {
+        items.push({ depth: hipP[3], kind: 'pelvis', data: [proj(p.legs[0].hip), proj(p.legs[1].hip)] });
+      }
+      for (const L of p.legs) {
+        const ph = proj(L.hip), pk = proj(L.knee), pa = proj(L.ankle), pt = proj(L.toe);
+        items.push({ depth: (ph[3] + pk[3]) * 0.5, kind: 'seg', data: [ph, pk] });
+        items.push({ depth: (pk[3] + pa[3]) * 0.5, kind: 'shin', data: [pk, pa, pt] });
+      }
+    }
+
+    items.sort((a, b) => b.depth - a.depth);
+
+    for (const it of items) {
+      if (it.kind === 'quiver') {
+        const [qt, qb, hasArr] = it.data;
+        const sc = qt[2];
+        // Tubo de couro da aljava nas costas
+        o += `<line x1="${f1(qb[0])}" y1="${f1(qb[1])}" x2="${f1(qt[0])}" y2="${f1(qt[1])}" stroke="#7b4a24" stroke-width="${f1(9.5 * sc)}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(qb[0])}" y1="${f1(qb[1])}" x2="${f1(qt[0])}" y2="${f1(qt[1])}" stroke="#9d6334" stroke-width="${f1(6.5 * sc)}" stroke-linecap="round"/>`;
+        if (hasArr) {
+          // Penas das flechas espiando no topo da aljava
+          for (const dx of [-3.5, 0, 3.5]) {
+            o += `<line x1="${f1(qt[0] + dx)}" y1="${f1(qt[1] - 2)}" x2="${f1(qt[0] + dx * 1.4 - 2)}" y2="${f1(qt[1] - 10 * sc)}" stroke="#e4cda0" stroke-width="1.5"/>`;
+            o += `<circle cx="${f1(qt[0] + dx * 1.4 - 2)}" cy="${f1(qt[1] - 10 * sc)}" r="2.2" fill="#e65050"/>`;
+          }
+        }
+      } else if (it.kind === 'head') {
+        const [hx, hy, sc] = it.data;
+        o += `<ellipse cx="${f1(hx)}" cy="${f1(hy)}" rx="${f1(C.HX * sc)}" ry="${f1(C.HY * sc)}" fill="var(--bg)" stroke="var(--ink)" stroke-width="${f1(Math.max(2.2, 3.2 * sc))}"/>`;
+      } else if (it.kind === 'torso') {
+        const [hp2, np2, s0, s1, h0, h1] = it.data;
+        const scT = (hp2[2] + np2[2]) * 0.5;
+        o += `<line x1="${f1(h0[0])}" y1="${f1(h0[1])}" x2="${f1(h1[0])}" y2="${f1(h1[1])}" stroke="var(--ink)" stroke-width="${f1(2.8 * hp2[2])}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(hp2[0])}" y1="${f1(hp2[1])}" x2="${f1(np2[0])}" y2="${f1(np2[1])}" stroke="var(--ink)" stroke-width="${f1(3.6 * scT)}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(s0[0])}" y1="${f1(s0[1])}" x2="${f1(s1[0])}" y2="${f1(s1[1])}" stroke="var(--ink)" stroke-width="${f1(3.0 * np2[2])}" stroke-linecap="round"/>`;
+      } else if (it.kind === 'pelvis') {
+        const [h0, h1] = it.data;
+        o += `<line x1="${f1(h0[0])}" y1="${f1(h0[1])}" x2="${f1(h1[0])}" y2="${f1(h1[1])}" stroke="var(--ink)" stroke-width="2.8" stroke-linecap="round"/>`;
+      } else if (it.kind === 'seg') {
+        const [a, b] = it.data;
+        o += `<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${depthStroke(it.depth, depth3D)}" stroke-width="${f1(Math.max(2.1, 3.3 * (a[2] + b[2]) * 0.5))}" stroke-linecap="round"/>`;
+      } else if (it.kind === 'shin') {
+        const [pk, pa, pt] = it.data;
+        o += `<path d="M${f1(pk[0])} ${f1(pk[1])}L${f1(pa[0])} ${f1(pa[1])}L${f1(pt[0])} ${f1(pt[1])}" fill="none" stroke="${depthStroke(it.depth, depth3D)}" stroke-width="${f1(Math.max(2.1, 3.3 * (pk[2] + pa[2]) * 0.5))}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      } else if (it.kind === 'bow') {
+        const [pst, ptb, ptt, psp, tens] = it.data;
+        const sc = pst[3][2];
+        const strCol = tens > 0.85 ? '#ffd166' : '#d2d8e4';
+        o += `<polyline points="${f1(ptb[0])},${f1(ptb[1])} ${f1(psp[0])},${f1(psp[1])} ${f1(ptt[0])},${f1(ptt[1])}" fill="none" stroke="${strCol}" stroke-width="${f1(1.6 + 0.7 * tens)}" stroke-linejoin="round"/>`;
+        const stavePts = pst.map(q => `${f1(q[0])},${f1(q[1])}`).join(' ');
+        o += `<polyline points="${stavePts}" fill="none" stroke="#a66832" stroke-width="${f1(4.2 * sc)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+        o += `<polyline points="${stavePts}" fill="none" stroke="#cf8c4e" stroke-width="${f1(1.5 * sc)}" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>`;
+      } else if (it.kind === 'proj') {
+        const prj = it.data;
+        o += renderProjectileSVG(prj.kind, prj.tail, prj.dir, prj.len, 0);
+      }
+    }
+
+    if (showHip || view !== 'juntos') {
+      o += `<circle class="jn" cx="${f1(hipP[0])}" cy="${f1(hipP[1])}" r="${f1(4.2 * hipP[2])}"/>`;
+    }
+    return o;
+  }
+
+  // Guias visuais: arco de 220° (aljava → joelhos), anéis radiais de força ao centro e cursor virtual!
+  function guidesSVG({ p, showGuides, showArcGuide, arcDeg, arcCanceling, showTensionRing, drawTension, lockFlash, cursor3D, clicked }) {
+    let o = '';
+    if (showGuides && showArcGuide) {
+      const c3 = p.arcCenter;
+      const rad = 64;
+      let bgPts = [], fgPts = [];
+      for (let d = 0; d <= 220; d += 5) {
+        const ang = (-65 + d) * DEG;
+        const pt = proj([c3[0] + Math.sin(ang) * rad, c3[1] + Math.cos(ang) * rad, c3[2]]);
+        bgPts.push(`${f1(pt[0])},${f1(pt[1])}`);
+        if (d <= arcDeg) fgPts.push(`${f1(pt[0])},${f1(pt[1])}`);
+      }
+      o += `<polyline points="${bgPts.join(' ')}" fill="none" stroke="var(--rule)" stroke-width="2" stroke-dasharray="4 4" opacity="0.65"/>`;
+      if (fgPts.length >= 2) {
+        const col = arcCanceling ? '#ff6b6b' : (arcDeg >= 218 ? 'var(--lock)' : 'var(--arc)');
+        o += `<polyline points="${fgPts.join(' ')}" fill="none" stroke="${col}" stroke-width="3" stroke-linecap="round" opacity="0.88"/>`;
+      }
+      // Marcador de destino (220° = ENCAIXE!)
+      const endAng = (-65 + 220) * DEG;
+      const ep = proj([c3[0] + Math.sin(endAng) * rad, c3[1] + Math.cos(endAng) * rad, c3[2]]);
+      o += `<circle cx="${f1(ep[0])}" cy="${f1(ep[1])}" r="5.5" fill="none" stroke="${arcDeg >= 218 ? 'var(--lock)' : 'var(--arc)'}" stroke-width="2" opacity="0.85"/>`;
+    }
+
+    if (showGuides && showTensionRing) {
+      const cp = proj(p.shC);
+      // Anel externo (0% força) e anel interno (100% força — puxar para o centro!)
+      o += `<circle cx="${f1(cp[0])}" cy="${f1(cp[1])}" r="142" fill="none" stroke="var(--rule)" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.45"/>`;
+      o += `<circle cx="${f1(cp[0])}" cy="${f1(cp[1])}" r="42" fill="none" stroke="${drawTension > 0.8 ? 'var(--pwr)' : 'var(--hi)'}" stroke-width="1.5" stroke-dasharray="3 3" opacity="${(0.35 + 0.55 * drawTension).toFixed(2)}"/>`;
+      if (cursor3D) {
+        const mp = proj(cursor3D);
+        const col = drawTension > 0.8 ? 'var(--pwr)' : 'var(--hi)';
+        o += `<line x1="${f1(cp[0])}" y1="${f1(cp[1])}" x2="${f1(mp[0])}" y2="${f1(mp[1])}" stroke="${col}" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.55"/>`;
+      }
+    }
+
+    if (lockFlash > 0) {
+      const sp = proj(p.bow.stringPt);
+      const r = 6 + 22 * (1 - lockFlash);
+      o += `<circle cx="${f1(sp[0])}" cy="${f1(sp[1])}" r="${f1(r)}" fill="none" stroke="var(--lock)" stroke-width="2.6" opacity="${lockFlash.toFixed(2)}"/>`;
+    }
+
+    if (showGuides && cursor3D) {
+      const cp = proj(cursor3D);
+      const x = cp[0], y = cp[1];
+      if (clicked) o += `<circle cx="${f1(x)}" cy="${f1(y)}" r="10.5" fill="none" stroke="var(--arc)" stroke-width="1.8" opacity="0.65"/>`;
+      o += `<circle cx="${f1(x)}" cy="${f1(y)}" r="4.2" fill="${clicked ? 'var(--arc)' : 'var(--hi)'}" opacity="0.9"/>`;
+      o += `<path d="M${f1(x)} ${f1(y)} L${f1(x + 10)} ${f1(y + 10)} L${f1(x + 4.5)} ${f1(y + 11)} L${f1(x + 2)} ${f1(y + 16)} Z" fill="var(--ink)" stroke="var(--bg)" stroke-width="1"/>`;
+    }
+    return o;
+  }
+
+  // Renderiza projéteis voando após o disparo (1–4 flechas em leque até 30°, Poção parabólica + splash, Espada girando!)
+  function flyingFxSVG(flying) {
+    let o = '';
+    for (const fl of flying) {
+      if (fl.splash > 0) {
+        // Estouro alquímico da poção!
+        const sp = proj(fl.pos);
+        const k = fl.splash;
+        o += `<circle cx="${f1(sp[0])}" cy="${f1(sp[1])}" r="${f1(8 + 26 * k)}" fill="none" stroke="#18c97e" stroke-width="2.6" opacity="${(1 - k).toFixed(2)}"/>`;
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * TAU;
+          const rr = 6 + 24 * k;
+          o += `<circle cx="${f1(sp[0] + Math.cos(a) * rr)}" cy="${f1(sp[1] + Math.sin(a) * rr * 0.7)}" r="${f1(3.2 * (1 - 0.5 * k))}" fill="#34d399" opacity="${(1 - k).toFixed(2)}"/>`;
+        }
+        continue;
+      }
+      const pTrail = proj(vAdd(fl.pos, vMul(fl.dir, -32)));
+      const pCur = proj(fl.pos);
+      const col = fl.kind === 'potion' ? '#34d399' : (fl.kind === 'sword' ? '#ffffff' : '#ffe3a3');
+      o += `<line x1="${f1(pTrail[0])}" y1="${f1(pTrail[1])}" x2="${f1(pCur[0])}" y2="${f1(pCur[1])}" stroke="${col}" stroke-width="${fl.kind === 'sword' ? 3.2 : 1.8}" stroke-linecap="round" opacity="0.45"/>`;
+      o += renderProjectileSVG(fl.kind, vAdd(fl.pos, vMul(fl.dir, -22)), fl.dir, fl.kind === 'sword' ? 62 : (fl.kind === 'potion' ? 14 : 56), fl.spin || 0);
+    }
+    return o;
+  }
+
+  const TAB_CFG = {
+    full_cycle:  { frames: 150, dur: 3.0 },
+    cancel:      { frames: 110, dur: 2.2 },
+    aim_tension: { frames: 140, dur: 2.8 },
+    sandbox:     { frames: 1,   dur: 1.0 }
+  };
+
+  function evalAnimatedTab(tab, tn, ammo, spreadDeg) {
+    const aimYaw = 90 * DEG;
+
+    if (tab === 'full_cycle') {
+      // f0-f15 (0..0.10): Arco vazio apontando para baixo à frente do pé
+      // f15-f60 (0.10..0.40): Saque da aljava + arco de 220° até os joelhos (LOCK em 0.40!)
+      // f60-f80 (0.40..0.53): Arco sobe (braço sempre esticado!) para a mira
+      // f80-f123 (0.53..0.82): Mouse puxa para o centro → força 0% → 100%!
+      // f123-f150 (0.82..1.00): Disparo (1–4 flechas em 30°, Poção ou Espada) + twang da corda!
+      let state = 'empty', arcDeg = 0, raiseK = 0, drawTension = 0, releaseK = 0, lockFlash = 0;
+      let showArcGuide = false, showTensionRing = false, clicked = false;
+      let cursor3D = [60, 72, 0];
+      const aimElevDeg = 6;
+
+      if (tn < 0.10) {
+        state = 'empty';
+        cursor3D = [lerp(48, -22, sm(0.03, 0.10, tn)), lerp(72, 166, sm(0.03, 0.10, tn)), 0];
+        clicked = tn > 0.08;
+      } else if (tn < 0.40) {
+        state = 'nock_arc';
+        arcDeg = 220 * sm(0.10, 0.39, tn);
+        showArcGuide = true;
+        clicked = true;
+        const ang = (-65 + arcDeg) * DEG;
+        cursor3D = [6 + Math.sin(ang) * 76, 134 + Math.cos(ang) * 76, 0];
+        if (tn > 0.37) lockFlash = 1 - sm(0.37, 0.40, tn);
+      } else if (tn < 0.53) {
+        state = 'raise';
+        raiseK = sm(0.40, 0.53, tn);
+        lockFlash = 1 - sm(0.40, 0.47, tn);
+        cursor3D = [lerp(36, 152, raiseK), lerp(68, 156, raiseK), 0];
+      } else if (tn < 0.82) {
+        state = 'armed';
+        drawTension = sm(0.54, 0.80, tn);
+        showTensionRing = true;
+        // Mouse recua sutilmente em direção ao centro do personagem para aumentar a força!
+        const rad = lerp(146, 44, drawTension);
+        const er = aimElevDeg * DEG;
+        cursor3D = [Math.cos(er) * rad, 142 + Math.sin(er) * rad, 0];
+      } else {
+        state = 'release';
+        releaseK = clamp((tn - 0.82) / 0.18, 0, 1);
+        const er = aimElevDeg * DEG;
+        cursor3D = [Math.cos(er) * 52, 142 + Math.sin(er) * 52, 0];
+      }
+
+      const p = archerPose({ aimYaw, aimElevDeg, state, arcDeg, raiseK, drawTension, releaseK, ammo, spreadDeg, breathU: tn, tremorPhase: tn });
+
+      // Projéteis voando durante release!
+      const flying = [];
+      if (state === 'release') {
+        const n = ammoCount(ammo);
+        const er = aimElevDeg * DEG;
+        for (let i = 0; i < n; i++) {
+          const offDeg = n === 1 ? 0 : lerp(-spreadDeg * 0.5, spreadDeg * 0.5, i / (n - 1));
+          const a = er + offDeg * DEG;
+          const spd = ammo === 'potion' ? 240 : (ammo === 'sword' ? 300 : 390);
+          const dt = releaseK * 0.62;
+          const grav = ammo === 'potion' ? 360 : (ammo === 'sword' ? 120 : 55);
+          const vx = Math.cos(a) * spd, vy = Math.sin(a) * spd;
+          const x = 68 + vx * dt;
+          const y = 148 + vy * dt - 0.5 * grav * dt * dt;
+          const dNow = vNorm([vx, vy - grav * dt, 0]);
+          const isSplash = ammo === 'potion' && y <= 14;
+          flying.push({
+            kind: ammo,
+            pos: [x, Math.max(8, y), 0],
+            dir: dNow,
+            spin: ammo === 'sword' ? releaseK * 520 : (ammo === 'potion' ? releaseK * 240 : 0),
+            splash: isSplash ? clamp((releaseK - 0.65) / 0.35, 0, 1) : 0
+          });
+        }
+      }
+
+      const badge = state === 'empty'
+        ? { text: 'Arco Vazio · Braço Baixo', cls: 'idle' }
+        : (state === 'nock_arc'
+            ? (arcDeg >= 215 ? { text: '220° COMPLETO · ENCAIXADO!', cls: 'lock' } : { text: `Saque Aljava · Arco ${Math.round(arcDeg)}°/220°`, cls: 'arc' })
+            : (state === 'raise'
+                ? { text: 'Arco Armado · Sem Volta!', cls: 'lock' }
+                : (state === 'armed'
+                    ? { text: `Mouse ao Centro · Força ${Math.round(drawTension * 100)}%`, cls: drawTension > 0.7 ? 'pwr' : 'lock' }
+                    : { text: 'DISPARO!', cls: 'pwr' })));
+
+      return {
+        p, flying, showArcGuide, arcDeg, arcCanceling: false, showTensionRing, drawTension, lockFlash, cursor3D, clicked,
+        arcHud: state === 'nock_arc' ? `Arco 220°: ${Math.round(arcDeg)}°` : (state === 'empty' ? 'Arco 220°: 0°' : 'Arco 220°: TRAVADO ✓'),
+        stateHud: state === 'empty' ? 'Arco Vazio' : (state === 'nock_arc' ? 'Pode cancelar ↑' : 'Armado · Braço Esticado'),
+        stateCls: state === 'empty' ? '' : (state === 'nock_arc' ? 'arc' : 'lock'),
+        meterVal: state === 'armed' ? Math.round(drawTension * 100) : (state === 'nock_arc' ? Math.round((arcDeg / 220) * 100) : 0),
+        meterLabel: state === 'nock_arc' ? 'Progresso 220°' : 'Tensão da Corda',
+        badge
+      };
+    }
+
+    if (tab === 'cancel') {
+      // Demonstra exatamente o cancelamento: puxa da aljava (0° → 155°), desiste antes de 220° e devolve (155° → 0°)!
+      let state = 'empty', arcDeg = 0, canceling = false, clicked = false;
+      let cursor3D = [50, 74, 0];
+      if (tn < 0.12) {
+        state = 'empty';
+        cursor3D = [lerp(48, -22, sm(0.03, 0.12, tn)), lerp(74, 166, sm(0.03, 0.12, tn)), 0];
+        clicked = tn > 0.09;
+      } else if (tn < 0.48) {
+        state = 'nock_arc';
+        arcDeg = 158 * sm(0.12, 0.46, tn);
+        clicked = true;
+        const ang = (-65 + arcDeg) * DEG;
+        cursor3D = [6 + Math.sin(ang) * 76, 134 + Math.cos(ang) * 76, 0];
+      } else if (tn < 0.86) {
+        state = 'nock_arc';
+        canceling = true;
+        arcDeg = 158 * (1 - sm(0.50, 0.84, tn));
+        clicked = true;
+        const ang = (-65 + arcDeg) * DEG;
+        cursor3D = [6 + Math.sin(ang) * 76, 134 + Math.cos(ang) * 76, 0];
+      } else {
+        state = 'empty';
+        cursor3D = [lerp(-22, 48, sm(0.86, 0.98, tn)), lerp(166, 74, sm(0.86, 0.98, tn)), 0];
+      }
+      const p = archerPose({ aimYaw, state, arcDeg, ammo, spreadDeg, breathU: tn });
+      const badge = state === 'empty'
+        ? { text: 'Devolvida à Aljava · Arco Vazio', cls: 'idle' }
+        : (canceling
+            ? { text: `Cancelando ↑ Devolvendo (${Math.round(arcDeg)}° → 0°)`, cls: 'pwr' }
+            : { text: `Descendo ${Math.round(arcDeg)}° / 220° (Cancelável)`, cls: 'arc' });
+      return {
+        p, flying: [], showArcGuide: state === 'nock_arc', arcDeg, arcCanceling: canceling,
+        showTensionRing: false, drawTension: 0, lockFlash: 0, cursor3D, clicked,
+        arcHud: `Arco 220°: ${Math.round(arcDeg)}° (< 220°)`,
+        stateHud: canceling ? 'Retornando à Aljava' : (state === 'empty' ? 'Arco Vazio' : 'Antes do Lock'),
+        stateCls: canceling ? 'pwr' : (state === 'nock_arc' ? 'arc' : ''),
+        meterVal: Math.round((arcDeg / 220) * 100),
+        meterLabel: 'Progresso 220° (Cancelável)',
+        badge
+      };
+    }
+
+    // aim_tension: Mira livre com braço esticado + mouse aproximando/afastando do centro!
+    const aimElevDeg = 28 * Math.sin(tn * TAU);
+    const drawTension = 0.5 - 0.5 * Math.cos(tn * 2 * TAU);
+    const rad = lerp(144, 42, drawTension);
+    const er = aimElevDeg * DEG;
+    const cursor3D = [Math.cos(er) * rad, 142 + Math.sin(er) * rad, 0];
+    const p = archerPose({ aimYaw, aimElevDeg, state: 'armed', drawTension, ammo, spreadDeg, breathU: tn, tremorPhase: tn * 1.5 });
+    return {
+      p, flying: [], showArcGuide: false, arcDeg: 220, arcCanceling: false,
+      showTensionRing: true, drawTension, lockFlash: 0, cursor3D, clicked: false,
+      arcHud: `Mira: ${aimElevDeg >= 0 ? '+' : ''}${Math.round(aimElevDeg)}°`,
+      stateHud: 'Braço Esticado · Mão Livre',
+      stateCls: drawTension > 0.75 ? 'pwr' : 'lock',
+      meterVal: Math.round(drawTension * 100),
+      meterLabel: 'Força (Distância ao Centro)',
+      badge: { text: `Força ao Centro: ${Math.round(drawTension * 100)}%`, cls: drawTension > 0.75 ? 'pwr' : 'lock' }
+    };
+  }
+
+  // =========================================================================
+  // ABA 4: SANDBOX INTERATIVO AO VIVO COM O MOUSE REAL DO USUÁRIO!
+  // =========================================================================
+  const sb = {
+    state: 'empty', // 'empty' | 'nock_arc' | 'armed' | 'release'
+    arcDeg: 0,
+    prevArcDeg: 0,
+    canceling: false,
+    aimElevDeg: 0,
+    drawTension: 0,
+    lockFlash: 0,
+    releaseT: 0,
+    flying: [],
+    mouseDown: false,
+    mouseSvg: [60, 0]
+  };
+
+  function svgCoordsFromEvent(e) {
+    const pt = stage.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const m = stage.getScreenCTM().inverse();
+    const res = pt.matrixTransform(m);
+    return [res.x, res.y];
+  }
+
+  function updateSandboxFromPointer(mx, my) {
+    sb.mouseSvg = [mx, my];
+    // Centro do ombro em coordenadas SVG (y invertido: shC ≈ [0, 142] -> proj ≈ [0, -68])
+    const cx = 4, cy = -68;
+    const dx = mx - cx, dy = my - cy;
+
+    if (sb.state === 'nock_arc') {
+      // Ângulo no sentido horário a partir de cima (0° = topo, -65° = atrás da cabeça/aljava, +155° = joelhos!)
+      let angDeg = Math.atan2(dx, -dy) / DEG; // -180..+180 (0 = topo, +90 = frente, +155 = joelhos, -65 = atrás cabeça)
+      let mapped = angDeg + 65;
+      if (mapped < -40) mapped += 360;
+      const newArc = clamp(mapped, 0, 225);
+      sb.canceling = newArc < sb.arcDeg - 1.5;
+      sb.arcDeg = newArc;
+      if (sb.arcDeg >= 212) {
+        // TRAVOU NO ARCO! Não volta mais atrás!
+        sb.state = 'armed';
+        sb.arcDeg = 220;
+        sb.lockFlash = 1.0;
+        sb.drawTension = 0.0;
+        sb.mouseDown = false;
+      }
+    } else if (sb.state === 'armed') {
+      const dist = Math.hypot(dx, dy);
+      sb.aimElevDeg = clamp(Math.atan2(-dy, Math.max(12, dx)) / DEG, -52, 56);
+      // Conforme o usuário aproxima o mouse do centro (145px → 42px), a mão livre estica a corda!
+      sb.drawTension = clamp((145 - dist) / (145 - 42), 0, 1);
+    }
+  }
+
+  function fireSandbox(ammo, spreadDeg) {
+    const n = ammoCount(ammo);
+    const er = sb.aimElevDeg * DEG;
+    const pwr = 0.35 + 0.65 * sb.drawTension;
+    for (let i = 0; i < n; i++) {
+      const offDeg = n === 1 ? 0 : lerp(-spreadDeg * 0.5, spreadDeg * 0.5, i / (n - 1));
+      const a = er + offDeg * DEG;
+      const baseSpd = ammo === 'potion' ? 250 : (ammo === 'sword' ? 320 : 420);
+      const spd = baseSpd * pwr;
+      sb.flying.push({
+        kind: ammo,
+        pos: [68, 148, 0],
+        vel: [Math.cos(a) * spd, Math.sin(a) * spd, 0],
+        dir: [Math.cos(a), Math.sin(a), 0],
+        grav: ammo === 'potion' ? 360 : (ammo === 'sword' ? 120 : 60),
+        spin: 0,
+        spinSpd: ammo === 'sword' ? 760 : (ammo === 'potion' ? 320 : 0),
+        life: 0,
+        splash: 0
+      });
+    }
+    sb.state = 'release';
+    sb.releaseT = 0;
+  }
+
+  function stepSandbox(dt) {
+    if (sb.lockFlash > 0) sb.lockFlash = Math.max(0, sb.lockFlash - dt * 2.5);
+    if (sb.state === 'release') {
+      sb.releaseT += dt;
+      if (sb.releaseT >= 0.42) {
+        sb.state = 'empty';
+        sb.arcDeg = 0;
+        sb.drawTension = 0;
+      }
+    }
+    for (const fl of sb.flying) {
+      fl.life += dt;
+      if (fl.splash > 0) {
+        fl.splash += dt * 2.4;
+      } else {
+        fl.vel[1] -= fl.grav * dt;
+        fl.pos[0] += fl.vel[0] * dt;
+        fl.pos[1] += fl.vel[1] * dt;
+        fl.dir = vNorm(fl.vel);
+        fl.spin += fl.spinSpd * dt;
+        if (fl.kind === 'potion' && fl.pos[1] <= 12) {
+          fl.pos[1] = 10;
+          fl.splash = 0.01;
+        }
+      }
+    }
+    sb.flying = sb.flying.filter(fl => fl.life < 1.6 && fl.splash < 1.0 && fl.pos[0] < 460 && fl.pos[1] > -60);
+  }
+
+  const NOTES = {
+    full_cycle: 'Ciclo completo: arco vazio apontado para baixo à frente do pé → clique saca da aljava atrás da cabeça → trajeto de 220° até os joelhos trava a munição → arco sobe esticado → puxar o mouse para o centro tensiona a corda (0%–100%) → disparo!',
+    cancel: 'Condição de cancelamento: antes da flecha completar os 220° até o arco nos joelhos, basta inverter o trajeto do mouse de baixo para cima para devolvê-la perfeitamente à aljava nas costas.',
+    aim_tension: 'Estudo de mira e força: com o arco armado, o braço do arco permanece sempre esticado acompanhando o ângulo do mouse enquanto movimentos sutis do mouse para o centro puxam a corda de 0% a 100%.',
+    sandbox: 'Modo interativo ao vivo! Clique e segure na área do palco para puxar da aljava, faça o arco de 220° por cima até os joelhos para travar (ou volte para cima para cancelar). Depois mire, aproxime o mouse do centro para tensionar e clique para atirar!'
+  };
+
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), ground = $('ground'), guides = $('guides'), fig = $('fig'), fxLayer = $('fxLayer'),
+        strip = $('strip'), stripSection = $('stripSection'), timeRow = $('timeRow'),
+        scrub = $('scrub'), fr = $('fr'), playBtn = $('play'), note = $('note'),
+        spreadWrap = $('spreadWrap'), spreadSlider = $('spreadSlider'), spreadVal = $('spreadVal'),
+        guidesBtn = $('guidesBtn'), depthBtn = $('depthBtn'), hipBtn = $('hipBtn'),
+        arcHud = $('arcHud'), stateHud = $('stateHud'), phaseBadge = $('phaseBadge'),
+        meterLabel = $('meterLabel'), meterVal = $('meterVal'), meterFill = $('meterFill'),
+        liveHint = $('liveHint');
+
+  let tab = 'full_cycle', ammo = 'arrow1', view = 'juntos', speed = 1, spreadDeg = 30;
+  let showGuides = true, depth3D = true, showHip = true;
+  let T = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lastFrame = -1, lastKey = -1;
+
+  function groundSVG() {
+    const a = proj([-180, 0, 0]), b = proj([220, 0, 0]);
+    return `<line class="gr" x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}"/>`;
+  }
+
+  function buildStrip() {
+    if (tab === 'sandbox') return;
+    strip.innerHTML = '';
+    const cfg = TAB_CFG[tab];
+    for (let k = 0; k < 8; k++) {
+      const tn = k / 7;
+      const frame = Math.min(cfg.frames - 1, Math.round(tn * (cfg.frames - 1)));
+      const ev = evalAnimatedTab(tab, tn, ammo, spreadDeg);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'key ' + ev.badge.cls;
+      b.innerHTML = `<svg viewBox="-145 -165 340 275" aria-hidden="true">${groundSVG()}${guidesSVG({ ...ev, showGuides })}${renderArcherSVG(ev.p, view, depth3D, showHip)}${flyingFxSVG(ev.flying)}</svg><span class="cap"><b>#${k + 1}</b> · f${frame} · ${ev.badge.text.split(' · ')[0]}</span>`;
+      b.addEventListener('click', () => { playing = false; syncPlay(); T = frame / cfg.frames; draw(); });
+      strip.appendChild(b);
+    }
+    lastKey = -1;
+  }
+
+  function syncTabUI() {
+    const isSb = tab === 'sandbox';
+    stage.classList.toggle('live', isSb);
+    liveHint.hidden = !isSb;
+    timeRow.hidden = isSb;
+    stripSection.hidden = isSb;
+    note.textContent = NOTES[tab];
+    if (!isSb) {
+      scrub.max = String(TAB_CFG[tab].frames - 1);
+      lastFrame = -1; lastKey = -1;
+      buildStrip();
+    } else {
+      sb.state = 'empty'; sb.arcDeg = 0; sb.drawTension = 0; sb.flying = [];
+    }
+    draw();
+  }
+
+  function applyHUD(ev) {
+    arcHud.textContent = ev.arcHud;
+    stateHud.textContent = ev.stateHud;
+    stateHud.className = 'pill' + (ev.stateCls ? ' ' + ev.stateCls : '');
+    phaseBadge.textContent = ev.badge.text;
+    phaseBadge.className = 'badge ' + ev.badge.cls;
+    meterLabel.textContent = ev.meterLabel;
+    meterVal.textContent = `${ev.meterVal}%`;
+    meterFill.style.width = `${ev.meterVal}%`;
+    meterFill.style.background = ev.meterVal > 80 ? 'var(--pwr)' : (ev.badge.cls === 'lock' ? 'var(--lock)' : 'var(--hi)');
+  }
+
+  function draw() {
+    ground.innerHTML = groundSVG();
+    if (tab === 'sandbox') {
+      const p = archerPose({
+        aimYaw: 90 * DEG,
+        aimElevDeg: sb.aimElevDeg,
+        state: sb.state,
+        arcDeg: sb.arcDeg,
+        drawTension: sb.drawTension,
+        releaseK: clamp(sb.releaseT / 0.42, 0, 1),
+        ammo, spreadDeg,
+        breathU: (performance.now() / 2200) % 1,
+        tremorPhase: performance.now() / 1000
+      });
+      const ev = {
+        p,
+        showGuides,
+        showArcGuide: sb.state === 'nock_arc',
+        arcDeg: sb.arcDeg,
+        arcCanceling: sb.canceling,
+        showTensionRing: sb.state === 'armed',
+        drawTension: sb.drawTension,
+        lockFlash: sb.lockFlash,
+        cursor3D: null,
+        clicked: sb.mouseDown,
+        arcHud: sb.state === 'armed' ? `Mira: ${sb.aimElevDeg >= 0 ? '+' : ''}${Math.round(sb.aimElevDeg)}°` : `Arco 220°: ${Math.round(sb.arcDeg)}°`,
+        stateHud: sb.state === 'empty' ? 'Arco Vazio (Clique p/ sacar)' : (sb.state === 'nock_arc' ? 'Arraste até 220° (ou volte ↑)' : 'Armado · Clique p/ atirar'),
+        stateCls: sb.state === 'armed' ? (sb.drawTension > 0.75 ? 'pwr' : 'lock') : (sb.state === 'nock_arc' ? 'arc' : ''),
+        meterLabel: sb.state === 'nock_arc' ? 'Progresso 220°' : 'Força ao Centro',
+        meterVal: sb.state === 'armed' ? Math.round(sb.drawTension * 100) : (sb.state === 'nock_arc' ? Math.round((sb.arcDeg / 220) * 100) : 0),
+        badge: sb.state === 'empty'
+          ? { text: 'Arco Vazio · Clique p/ Sacar', cls: 'idle' }
+          : (sb.state === 'nock_arc'
+              ? { text: sb.canceling ? 'Cancelando ↑ p/ Aljava' : `Girando ${Math.round(sb.arcDeg)}° / 220°`, cls: sb.canceling ? 'pwr' : 'arc' }
+              : (sb.state === 'armed'
+                  ? { text: `Mirando · Força ${Math.round(sb.drawTension * 100)}%`, cls: sb.drawTension > 0.75 ? 'pwr' : 'lock' }
+                  : { text: 'DISPARO!', cls: 'pwr' }))
+      };
+      guides.innerHTML = guidesSVG(ev);
+      fig.innerHTML = renderArcherSVG(p, view, depth3D, showHip);
+      fxLayer.innerHTML = flyingFxSVG(sb.flying);
+      applyHUD(ev);
+      return;
+    }
+
+    const cfg = TAB_CFG[tab];
+    const tn = ((T % 1) + 1) % 1;
+    const ev = evalAnimatedTab(tab, tn, ammo, spreadDeg);
+    guides.innerHTML = guidesSVG({ ...ev, showGuides });
+    fig.innerHTML = renderArcherSVG(ev.p, view, depth3D, showHip);
+    fxLayer.innerHTML = flyingFxSVG(ev.flying);
+    applyHUD(ev);
+
+    const frame = Math.min(cfg.frames - 1, Math.floor(tn * cfg.frames + 1e-6));
+    if (frame !== lastFrame) {
+      lastFrame = frame;
+      scrub.value = frame;
+      fr.textContent = `Frame ${frame} / ${cfg.frames}`;
+      const k = Math.min(7, Math.round((frame / (cfg.frames - 1)) * 7));
+      if (k !== lastKey) {
+        if (strip.children[lastKey]) strip.children[lastKey].classList.remove('on');
+        if (strip.children[k]) strip.children[k].classList.add('on');
+        lastKey = k;
+      }
+    }
+  }
+
+  // Eventos de mouse ao vivo para a Aba 4 (Sandbox)
+  stage.addEventListener('pointerdown', e => {
+    if (tab !== 'sandbox') return;
+    stage.setPointerCapture(e.pointerId);
+    const [mx, my] = svgCoordsFromEvent(e);
+    sb.mouseDown = true;
+    if (sb.state === 'empty') {
+      sb.state = 'nock_arc';
+      sb.arcDeg = 0;
+      sb.canceling = false;
+      updateSandboxFromPointer(mx, my);
+    } else if (sb.state === 'armed') {
+      fireSandbox(ammo, spreadDeg);
+    }
+    draw();
+  });
+
+  stage.addEventListener('pointermove', e => {
+    if (tab !== 'sandbox') return;
+    const [mx, my] = svgCoordsFromEvent(e);
+    updateSandboxFromPointer(mx, my);
+  });
+
+  stage.addEventListener('pointerup', () => {
+    if (tab !== 'sandbox') return;
+    sb.mouseDown = false;
+    // Se soltou antes de atingir os 220°, devolve a flecha para a aljava!
+    if (sb.state === 'nock_arc') {
+      sb.state = 'empty';
+      sb.arcDeg = 0;
+      sb.canceling = false;
+    }
+  });
+
+  function syncPlay() { playBtn.textContent = playing ? 'Pausar' : 'Reproduzir'; }
+  function setPressed(group, attr, val) {
+    group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
+  }
+  function syncSpreadUI() {
+    spreadWrap.style.opacity = ammoCount(ammo) > 1 ? '1' : '0.45';
+    spreadSlider.disabled = ammoCount(ammo) <= 1;
+  }
+
+  $('tabs').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    tab = b.dataset.tab;
+    $('tabs').querySelectorAll('button').forEach(x => x.setAttribute('aria-selected', String(x.dataset.tab === tab)));
+    T = 0; syncTabUI();
+  });
+  $('ammos').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    ammo = b.dataset.ammo; setPressed($('ammos'), 'ammo', ammo);
+    syncSpreadUI(); buildStrip(); draw();
+  });
+  spreadSlider.addEventListener('input', () => {
+    spreadDeg = parseInt(spreadSlider.value, 10);
+    spreadVal.textContent = `${spreadDeg}°`;
+    buildStrip(); draw();
+  });
+  $('views').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    view = b.dataset.view; setPressed($('views'), 'view', view);
+    buildStrip(); draw();
+  });
+  $('speeds').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    speed = parseFloat(b.dataset.speed); setPressed($('speeds'), 'speed', b.dataset.speed);
+  });
+  guidesBtn.addEventListener('click', () => { showGuides = !showGuides; guidesBtn.setAttribute('aria-pressed', String(showGuides)); buildStrip(); draw(); });
+  depthBtn.addEventListener('click',  () => { depth3D = !depth3D; depthBtn.setAttribute('aria-pressed', String(depth3D)); buildStrip(); draw(); });
+  hipBtn.addEventListener('click',    () => { showHip = !showHip; hipBtn.setAttribute('aria-pressed', String(showHip)); buildStrip(); draw(); });
+  playBtn.addEventListener('click',   () => { playing = !playing; syncPlay(); });
+  scrub.addEventListener('input',     () => {
+    playing = false; syncPlay();
+    T = parseInt(scrub.value, 10) / TAB_CFG[tab].frames;
+    draw();
+  });
+
+  window.addEventListener('keydown', e => {
+    if (tab === 'sandbox' || e.target.tagName === 'INPUT') return;
+    const fMax = TAB_CFG[tab].frames;
+    if (e.code === 'Space') { e.preventDefault(); playing = !playing; syncPlay(); }
+    if (e.code === 'ArrowRight') { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame + 1) % fMax) / fMax; draw(); }
+    if (e.code === 'ArrowLeft')  { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame - 1 + fMax) % fMax) / fMax; draw(); }
+  });
+
+  let last = 0;
+  function tick(ts) {
+    const dt = Math.min((ts - last) / 1000, 0.05); last = ts;
+    if (tab === 'sandbox') {
+      stepSandbox(dt);
+      draw();
+    } else if (playing) {
+      T = (T + dt / (TAB_CFG[tab].dur / speed)) % 1;
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  syncSpreadUI();
+  syncPlay();
+  syncTabUI();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
