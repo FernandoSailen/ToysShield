@@ -553,6 +553,7 @@ export class PlayingScreen implements ScreenState {
 
     // Etapa 6.1: CORRER consome stamina continuamente; se zerar, força voltar para Caminhada!
     const isRunningFast =
+      this.player.locomotionState === 'SPRINT_LAUNCH' ||
       this.player.locomotionState === 'SPRINT' ||
       this.player.locomotionState === 'ACCEL' ||
       this.player.locomotionState === 'SKID_TURN' ||

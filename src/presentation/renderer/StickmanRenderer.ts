@@ -37,6 +37,7 @@ import {
   computeCombatGuardPose,
   computeSkid360Pose,
   computeSprint360Pose,
+  computeSprintLaunch360Pose,
   computeStopAndIdlePose,
   computeWalk360Pose,
   type DualHandPoseOverride,
@@ -713,6 +714,12 @@ export class StickmanRenderer {
           player.stopTime,
           player.yaw,
           player.idleTime,
+          poseHands,
+        );
+      case 'SPRINT_LAUNCH':
+        return computeSprintLaunch360Pose(
+          player.launchTime,
+          player.yaw,
           poseHands,
         );
       case 'SPRINT':

@@ -2592,3 +2592,318 @@ export function computeCombatGuardPose(
     items: zItems.map((entry) => entry.item),
   };
 }
+
+// ============================================================================
+// PACK 1/13 — ARRANCADA EXPONENCIAL (Parado → Sprint 100%, 0.76s · u: 0.14 → 0.0)
+// Conectada matematicamente (C¹ sem tranco) diretamente na nossa corrida validada!
+// ============================================================================
+
+const T_LAUNCH = 0.76;
+const LAUNCH_U_START = 0.14;
+const LAUNCH_DU_TOTAL = 1.0 - LAUNCH_U_START;
+const LAUNCH_V_SEC = V / CYCLE;
+
+const LAUNCH_P_CAD = (() => {
+  const targetMean = LAUNCH_DU_TOTAL / (T_LAUNCH / CYCLE);
+  let lo = 0.2;
+  let hi = 3.0;
+  for (let it = 0; it < 44; it++) {
+    const mid = 0.5 * (lo + hi);
+    let acc = 0;
+    for (let i = 0; i < 1000; i++) {
+      acc += smoothstep(0, 1, Math.pow((i + 0.5) / 1000, mid));
+    }
+    if (acc / 1000 > targetMean) lo = mid;
+    else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+})();
+
+const launchCadenceNorm = (s: number): number =>
+  s <= 0 ? 0 : s >= 1 ? 1 : smoothstep(0, 1, Math.pow(s, LAUNCH_P_CAD));
+const launchStrideAmp = (s: number): number =>
+  s <= 0 ? 0 : s >= 1 ? 1 : smoothstep(0, 1, Math.pow(s, 1.05));
+
+/** Velocidade normalizada exponencial da arrancada (0..1), compartilhada com Player.ts */
+export function computeSprintLaunchSpeedNorm(t: number): number {
+  const s = clamp(t / T_LAUNCH, 0, 1);
+  return launchCadenceNorm(s) * launchStrideAmp(s);
+}
+
+const LAUNCH_STEPS = 480;
+const LAUNCH_U_TAB: number[] = [0];
+const LAUNCH_GD_TAB: number[] = [0];
+for (let i = 0; i < LAUNCH_STEPS; i++) {
+  const smid = (i + 0.5) / LAUNCH_STEPS;
+  const cad = launchCadenceNorm(smid);
+  const spd = cad * launchStrideAmp(smid);
+  LAUNCH_U_TAB.push(LAUNCH_U_TAB[i] + (cad / CYCLE) * (T_LAUNCH / LAUNCH_STEPS));
+  LAUNCH_GD_TAB.push(LAUNCH_GD_TAB[i] + spd * LAUNCH_V_SEC * (T_LAUNCH / LAUNCH_STEPS));
+}
+const LAUNCH_U_SCALE = LAUNCH_DU_TOTAL / LAUNCH_U_TAB[LAUNCH_STEPS];
+for (let i = 0; i <= LAUNCH_STEPS; i++) {
+  LAUNCH_U_TAB[i] = LAUNCH_U_START + LAUNCH_U_TAB[i] * LAUNCH_U_SCALE;
+}
+
+function launchPhaseAt(t: number): number {
+  if (t <= 0) return LAUNCH_U_START;
+  if (t >= T_LAUNCH) return 0;
+  const fidx = (t / T_LAUNCH) * LAUNCH_STEPS;
+  const i = Math.min(LAUNCH_STEPS - 1, Math.floor(fidx));
+  return lerp(LAUNCH_U_TAB[i], LAUNCH_U_TAB[i + 1], fidx - i);
+}
+
+function launchGroundDAt(t: number): number {
+  if (t <= 0) return 0;
+  if (t >= T_LAUNCH) return LAUNCH_GD_TAB[LAUNCH_STEPS];
+  const fidx = (t / T_LAUNCH) * LAUNCH_STEPS;
+  const i = Math.min(LAUNCH_STEPS - 1, Math.floor(fidx));
+  return lerp(LAUNCH_GD_TAB[i], LAUNCH_GD_TAB[i + 1], fidx - i);
+}
+
+interface LaunchDustSpec {
+  t0: number;
+  life: number;
+  x0: number;
+  z0: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  r: number;
+}
+
+// 2 jatos determinísticos de poeira/terra nos 2 impulsos explosivos da arrancada
+const LAUNCH_DUST_SPEC: readonly LaunchDustSpec[] = (() => {
+  const out: LaunchDustSpec[] = [];
+  let seed = 4219;
+  const rnd = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const bursts = [
+    { t0: 0.19, span: 0.2, footX: 16, footZ: -26, count: 10, power: 1.0 },
+    { t0: 0.48, span: 0.18, footX: -16, footZ: -38, count: 12, power: 1.3 },
+  ];
+  for (const b of bursts) {
+    for (let i = 0; i < b.count; i++) {
+      out.push({
+        t0: b.t0 + rnd() * b.span,
+        life: 0.22 + rnd() * 0.22,
+        x0: b.footX + (rnd() - 0.5) * 14,
+        z0: b.footZ + (rnd() - 0.5) * 12,
+        vx: (rnd() - 0.5) * 56 * b.power,
+        vy: (60 + rnd() * 110) * b.power,
+        vz: (-120 - rnd() * 150) * b.power,
+        r: 2.0 + rnd() * 2.4,
+      });
+    }
+  }
+  return out;
+})();
+
+/**
+ * Pose biomecânica 3D da Arrancada Exponencial (Parado → Sprint 100%) em 360°.
+ * Entrega exatamente u = 0.0 ao final de 0.76s para conectar na nossa corrida validada!
+ */
+export function computeSprintLaunch360Pose(
+  launchTime: number,
+  yaw: number,
+  handsOverride?: DualHandPoseOverride,
+): RenderableStickmanPose {
+  const t = clamp(launchTime, 0, T_LAUNCH);
+  const s = clamp(t / T_LAUNCH, 0, 1);
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const frontW = smoothstep(0.08, -0.78, cy);
+  const backW = smoothstep(-0.08, 0.85, cy);
+
+  const L_SPRINT = 47.0 - 17.0 * frontW;
+  const HD_SPRINT = 3.2 + 3.3 * backW - 2.7 * frontW;
+  const HA_SPRINT = 11.0 + 3.0 * backW - 5.0 * frontW;
+  const AC_SPRINT = -51.0 + 9.0 * frontW;
+
+  const u0 = launchPhaseAt(t);
+  const u1 = positiveMod(u0 + 0.5, 1);
+
+  const coil = Math.sin(Math.PI * clamp(s / 0.34, 0, 1));
+  const driveBoost = Math.sin(Math.PI * smoothstep(0.18, 0.96, s));
+  const swayGain = smoothstep(0.08, 0.38, s) * (1 + 0.45 * driveBoost);
+
+  const Hspr = hh(u0);
+  const H = lerp(C.H_IDLE, Hspr, smoothstep(0, 0.58, s)) - 4.2 * coil;
+
+  const bw = Math.cos(TAU * (u0 - C.s / 2));
+  const es = Math.cos(TAU * (u0 - 0.9));
+  const hipLx = 8.5 * bw * swayGain;
+  const hipRoll = -9.5 * DEG * bw * swayGain;
+  const hipYaw =
+    lerp(3.0 * DEG, -12.0 * DEG * es, smoothstep(0.04, 0.52, s)) * (1 + 0.25 * driveBoost);
+
+  const legK = smoothstep(0.06, 0.56, s);
+  const legsLocal: Array<{ tgt: Vec3; mode: 'sprint' | 'tilt'; uX: number; tiltDeg: number }> = [
+    [1, u0] as const,
+    [-1, u1] as const,
+  ].map(([side, uX]) => {
+    const [fzS, dyS] = footSagittal(uX);
+    const fyS = Math.max(0, Hspr - dyS);
+    const sf = uX < C.s ? 0 : 6.5 * Math.sin((Math.PI * (uX - C.s)) / (1 - C.s));
+    const fxS = side * (16.5 + sf) + 3.0 * bw;
+
+    if (s >= 0.999) {
+      return { tgt: [fxS, fyS, fzS], mode: 'sprint', uX, tiltDeg: 0 };
+    }
+
+    const idleZ = side === 1 ? -5 : 6;
+    const coilZ = side === 1 ? -18 : -4;
+    const baseZ = lerp(idleZ, coilZ, coil);
+    const baseY = side === 1 ? 0 : 4.0 * smoothstep(0.08, 0.22, s);
+    const baseX = side * 15;
+
+    const fx = lerp(baseX, fxS, legK);
+    const fy = lerp(baseY, fyS, smoothstep(0.08, 0.48, s));
+    const fz = lerp(baseZ, fzS, legK);
+
+    if (legK < 0.22) {
+      return {
+        tgt: [fx, fy, fz],
+        mode: 'tilt',
+        uX,
+        tiltDeg: -16.0 * smoothstep(0.04, 0.2, s),
+      };
+    }
+    return { tgt: [fx, fy, fz], mode: 'sprint', uX, tiltDeg: 0 };
+  });
+
+  const leanSpr = (L_SPRINT + 2.5 * Math.cos(2 * TAU * (u0 - C.s / 2))) * DEG;
+  const overLean = (3.5 - 1.5 * frontW) * DEG * Math.sin(Math.PI * smoothstep(0.32, 1.0, s));
+  const lean = lerp(3.0 * DEG, leanSpr, smoothstep(0, 0.48, s)) + overLean;
+
+  const torsoLat = -11.0 * es * swayGain;
+  const shRoll = 13.5 * DEG * es * swayGain;
+  const shYaw =
+    lerp(3.0 * DEG, 22.0 * DEG * es, smoothstep(0.05, 0.5, s)) * (1 + 0.3 * driveBoost);
+
+  const iw = Math.cos(2 * TAU * (u0 - 0.16));
+  const hsw = Math.cos(TAU * (u0 - 0.96));
+  const haSpr = leanSpr + (HA_SPRINT + 8.5 * iw) * DEG;
+  const hdSpr = HD_SPRINT + 3.8 * iw;
+  const headAng = lerp(2.0 * DEG, haSpr, smoothstep(0.06, 0.65, s));
+  const headDrop = lerp(0, hdSpr, smoothstep(0.12, 0.68, s));
+  const headLat = -12.5 * hsw * swayGain;
+  const headRoll = -18.0 * hsw * swayGain;
+
+  const armK = smoothstep(0.03, 0.52, s);
+  const armSpecs = [
+    [1, u0] as const,
+    [-1, u1] as const,
+  ].map(([side, ph]) => {
+    const c = Math.cos(TAU * (ph - 0.9));
+    const aSpr = (AC_SPRINT - 67 * c) * DEG;
+    const flSpr = (79 - 2 * c) * DEG;
+    const efSpr = side * (14.0 + 7.5 * Math.abs(c));
+    const hxSpr = side * (5.0 + 7.0 * c);
+
+    const aIdle = (side === 1 ? -4 : 4) * DEG;
+    const launchAntic = (side === 1 ? -14 : 14) * DEG * coil * (1 - armK);
+    return {
+      a: lerp(aIdle, aSpr, armK) + launchAntic,
+      fl: lerp(18 * DEG, flSpr, smoothstep(0.02, 0.36, s)),
+      ef: lerp(side * 5.5, efSpr, armK),
+      hx: lerp(side * 1.5, hxSpr, armK),
+    };
+  });
+
+  const hipC = rotateY([hipLx, H, 0], yaw);
+  const legs = [0, 1].map((idx) => {
+    const side = idx === 0 ? 1 : -1;
+    const spec = legsLocal[idx];
+    const hs = rotateY(
+      [
+        hipLx + side * C.HIP_W * Math.cos(hipRoll),
+        H + side * C.HIP_W * Math.sin(hipRoll),
+        side * C.HIP_W * Math.sin(hipYaw),
+      ],
+      yaw,
+    );
+    const r = ik3dWorld(hs, rotateY(spec.tgt, yaw), yaw, side * 0.2);
+    return {
+      hip: hs,
+      knee: r.knee,
+      ankle: r.ankle,
+      toe: toe3dWorld(r.knee, r.ankle, yaw, side, spec.mode, spec.uX, spec.tiltDeg),
+    };
+  });
+
+  const neckL: Vec3 = [hipLx + torsoLat, H + Math.cos(lean) * C.TORSO, Math.sin(lean) * C.TORSO];
+  const shCL: Vec3 = [
+    hipLx + torsoLat * 0.92,
+    H + Math.cos(lean) * C.TORSO * 0.92,
+    Math.sin(lean) * C.TORSO * 0.92,
+  ];
+  const neck = rotateY(neckL, yaw);
+  const head = rotateY(
+    [
+      neckL[0] + headLat,
+      neckL[1] + Math.cos(headAng) * 20 - headDrop,
+      neckL[2] + Math.sin(headAng) * 20,
+    ],
+    yaw,
+  );
+  const headRot = headRoll * cy + (22 + 7 * iw) * smoothstep(0.15, 0.7, s) * sy;
+
+  const arms = [0, 1].map((idx) => {
+    const side = idx === 0 ? 1 : -1;
+    const sp = armSpecs[idx];
+    const shL: Vec3 = [
+      shCL[0] + side * C.SH_W * Math.cos(shRoll),
+      shCL[1] + side * C.SH_W * Math.sin(shRoll),
+      shCL[2] + side * C.SH_W * Math.sin(shYaw),
+    ];
+    const elL: Vec3 = [
+      shL[0] + sp.ef,
+      shL[1] - Math.cos(sp.a) * C.UA,
+      shL[2] + Math.sin(sp.a) * C.UA,
+    ];
+    const haL: Vec3 = [
+      elL[0] + sp.hx,
+      elL[1] - Math.cos(sp.a + sp.fl) * C.FA,
+      elL[2] + Math.sin(sp.a + sp.fl) * C.FA,
+    ];
+    return { sh: rotateY(shL, yaw), el: rotateY(elL, yaw), hand: rotateY(haL, yaw) };
+  });
+
+  // Poeira/terra lançada para trás nos 2 impulsos explosivos da arrancada
+  const dust: DustPuff[] = [];
+  const gdNow = launchGroundDAt(t);
+  for (let i = 0; i < LAUNCH_DUST_SPEC.length; i++) {
+    const d = LAUNCH_DUST_SPEC[i];
+    const age = t - d.t0;
+    if (age < 0 || age > d.life) continue;
+    const k = age / d.life;
+    const gdShift = gdNow - launchGroundDAt(d.t0);
+    const lx = d.x0 + d.vx * age;
+    const ly = Math.max(1.5, d.vy * age - 390 * age * age);
+    const lz = d.z0 + d.vz * age - gdShift * 0.55;
+    const pr = proj(rotateY([lx, ly, lz], yaw));
+    dust.push({
+      x: pr[0],
+      y: pr[1],
+      radius: d.r * pr[2] * (1 - 0.35 * k),
+      opacity: (1 - k * k) * 0.72,
+    });
+  }
+
+  const sk: Skeleton3D = { hipC, neck, head, headRot, H, legs, arms };
+  return projectSkeletonToPose(
+    sk,
+    34,
+    8.5,
+    66,
+    36,
+    0.26,
+    [],
+    dust,
+    [],
+    handsOverride,
+  );
+}

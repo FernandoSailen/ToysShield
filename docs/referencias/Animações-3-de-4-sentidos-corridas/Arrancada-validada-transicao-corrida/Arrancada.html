@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arrancada — Transição Exponencial (Parado → Sprint 100% · 8 Direções)</title>
+<style>
+  :root {
+    --bg: #f7f6f2; --ink: #18181b; --ink-far: #788090; --mut: #5a5f6c;
+    --line: #dfddd6; --surf: #ffffff; --rule: #b8b4aa; --hi: #2563eb;
+    --sh: rgba(0, 0, 0, .16); --idle: #6b7280; --coil: #d97706; --drive: #ea580c; --sprint: #059669;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111216; --ink: #f0f0f2; --ink-far: #7d8597; --mut: #9da2b0;
+      --line: #23252e; --surf: #181a20; --rule: #353844; --hi: #70a5ff;
+      --sh: rgba(0, 0, 0, .50); --idle: #a1a1aa; --coil: #fbbf24; --drive: #fb923c; --sprint: #5fe09f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 18px 48px; }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+  .sub { margin: 0 0 14px; color: var(--mut); font-size: 13px; }
+
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--surf); }
+  .seg button { appearance: none; border: 0; background: none; color: var(--mut); padding: 6px 11px;
+    font: inherit; font-size: 12.5px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+
+  .toggle { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--mut);
+    border-radius: 7px; padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .toggle[aria-pressed="true"] { border-color: var(--hi); color: var(--ink); font-weight: 500; }
+
+  .compass { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin-bottom: 12px; }
+  @media (max-width: 720px) { .compass { grid-template-columns: repeat(4, 1fr); } }
+  .compass button { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--mut);
+    border-radius: 7px; padding: 6px 4px; font: inherit; font-size: 12px; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .compass button.active { background: var(--hi); border-color: var(--hi); color: #fff; font-weight: 600; }
+
+  .stage-wrap { position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--surf); overflow: hidden; }
+  svg.stage { display: block; width: 100%; height: 380px; }
+  .hud-left { position: absolute; top: 12px; left: 14px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pill { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+    padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); background: var(--bg); }
+  .pill.hot { border-color: var(--drive); color: var(--drive); }
+  .pill.max { border-color: var(--sprint); color: var(--sprint); }
+  .badge { position: absolute; top: 12px; right: 14px; font-size: 11.5px; font-weight: 600;
+    padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); background: var(--bg); }
+  .badge.idle   { border-color: var(--idle);   color: var(--idle); }
+  .badge.coil   { border-color: var(--coil);   color: var(--coil); }
+  .badge.drive  { border-color: var(--drive);  color: var(--drive); }
+  .badge.sprint { border-color: var(--sprint); color: var(--sprint); }
+
+  .graph-box { position: absolute; right: 14px; bottom: 12px; width: 158px; height: 64px;
+    border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--bg) 88%, transparent);
+    padding: 4px 6px; pointer-events: none; }
+  .graph-lbl { font-size: 9.5px; color: var(--mut); display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .graph-svg { width: 100%; height: 42px; display: block; }
+
+  .gr { fill: none; stroke: var(--rule); stroke-width: 1.25; }
+  .sh { fill: var(--sh); }
+  .jn { fill: var(--bg); stroke: var(--hi); stroke-width: 2.3; }
+
+  .note { margin: 10px 0 0; font-size: 12.5px; color: var(--mut); min-height: 20px; }
+
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
+  .play { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--ink);
+    border-radius: 7px; padding: 7px 14px; font: inherit; font-weight: 500; cursor: pointer; min-width: 102px; }
+  .scrub { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 10px; }
+  .scrub input { flex: 1; accent-color: var(--hi); }
+  .num { font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--mut); min-width: 138px; }
+
+  h2 { margin: 26px 0 6px; font-size: 13px; font-weight: 600; color: var(--mut); text-transform: uppercase; letter-spacing: .04em; }
+  .strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 660px) { .strip { grid-template-columns: repeat(2, 1fr); } }
+  .key { appearance: none; border: 1px solid var(--line); border-radius: 8px; background: var(--surf);
+    padding: 4px; cursor: pointer; text-align: left; }
+  .key svg { display: block; width: 100%; height: 112px; }
+  .key .cap { display: block; padding: 2px 4px 1px; font-size: 11px; color: var(--mut); font-variant-numeric: tabular-nums; }
+  .key.on { border-color: var(--hi); box-shadow: 0 0 0 1px var(--hi); }
+  .key.drive .cap b  { color: var(--drive); }
+  .key.coil .cap b   { color: var(--coil); }
+  .key.sprint .cap b { color: var(--sprint); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Arrancada — Aceleração Exponencial (Parado → Sprint 100%)</h1>
+  <p class="sub">Clique único de <b>Shift</b>: sai do idle estático, pende o corpo para frente sob força de impulso, balança tronco/quadril a cada passada e conecta em <code>u = 0,0</code> direto na corrida validada.</p>
+
+  <div class="bar">
+    <div class="group">
+      <div class="seg" id="modes" role="group" aria-label="Modo do clipe">
+        <button type="button" data-mode="arrancada" aria-pressed="true">Só Arrancada (0,76s · 46f)</button>
+        <button type="button" data-mode="arrancada_sprint" aria-pressed="false">Arrancada + Sprint (1,24s · 74f)</button>
+      </div>
+      <div class="seg" id="views" role="group" aria-label="Camada do corpo">
+        <button type="button" data-view="juntos" aria-pressed="true">Juntos</button>
+        <button type="button" data-view="pernas" aria-pressed="false">Só pernas</button>
+        <button type="button" data-view="tronco" aria-pressed="false">Só tronco</button>
+      </div>
+    </div>
+    <div class="group">
+      <button type="button" class="toggle" id="depthBtn" aria-pressed="true">Profundidade 3D</button>
+      <button type="button" class="toggle" id="fragBtn" aria-pressed="true">Poeira</button>
+      <button type="button" class="toggle" id="trackBtn" aria-pressed="true">Pista</button>
+      <button type="button" class="toggle" id="hipBtn" aria-pressed="true">Quadril</button>
+      <div class="seg" id="speeds" role="group" aria-label="Velocidade">
+        <button type="button" data-speed="0.25" aria-pressed="false">0,25×</button>
+        <button type="button" data-speed="0.5"  aria-pressed="false">0,5×</button>
+        <button type="button" data-speed="1"    aria-pressed="true">1×</button>
+        <button type="button" data-speed="1.5"  aria-pressed="false">1,5×</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="compass" id="compass" aria-label="Direção da arrancada"></div>
+
+  <div class="stage-wrap">
+    <svg class="stage" id="stage" viewBox="-215 -168 430 278" aria-label="Arrancada do boneco">
+      <g id="ground"></g>
+      <g id="fig"></g>
+      <g id="dust"></g>
+    </svg>
+    <div class="hud-left">
+      <span class="pill" id="spdHud">Velocidade: 0%</span>
+      <span class="pill" id="leanHud">Inclinação: 3°</span>
+      <span class="pill" id="phaseHud">Fase u: 0,14</span>
+    </div>
+    <span class="badge idle" id="phaseBadge">Parado · Idle</span>
+    <div class="graph-box" aria-hidden="true">
+      <div class="graph-lbl"><span>Curva v(t)</span><span id="graphPct">0%</span></div>
+      <svg class="graph-svg" id="graphSvg" viewBox="0 0 146 42"></svg>
+    </div>
+  </div>
+
+  <p class="note" id="note"></p>
+
+  <div class="row">
+    <button type="button" class="play" id="play">Pausar</button>
+    <label class="scrub">
+      <span class="num" id="fr">Frame 0 / 46</span>
+      <input type="range" id="scrub" min="0" max="45" step="1" value="0" aria-label="Frame da arrancada">
+    </label>
+  </div>
+
+  <section>
+    <h2>8 desenhos-chave da arrancada</h2>
+    <p class="sub" style="margin-bottom:10px">Use ← / → para inspecionar quadro a quadro e Espaço para pausar. Troque para <b>W ↑</b> ou <b>WD ↗</b> na bússola para observar o balanço lateral do corpo durante o arranque.</p>
+    <div class="strip" id="strip"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+
+  // EXATAMENTE os mesmos parâmetros validados de corpo, corrida e câmera 3D!
+  const C = {
+    L1: 53, L2: 51, FOOT: 14,
+    s: 0.30, xF: 55, xB: 57, H0: 78.5, D1: 11.0, D2: 2.5,
+    TORSO: 64, HX: 21, HY: 20, UA: 40, FA: 32,
+    HIP_W: 14, SH_W: 21,
+    CAM_D: 430, CAM_PITCH: 26 * DEG, Y_FOCUS: 68
+  };
+  const CYCLE = 0.48;
+  const V = (C.xF + C.xB) / C.s;
+  const V_SEC = V / CYCLE;
+  const H_IDLE = 98.0;
+  const CP = Math.cos(C.CAM_PITCH), SP = Math.sin(C.CAM_PITCH);
+
+  const T_START = 0.76;   // 46 frames @ 60fps — clipe curto de arrancada para o Gravi!
+  const T_SPRINT = 0.48;  // 29 frames @ 60fps — 1 ciclo completo de sprint para conferir o encaixe!
+  const U_START = 0.14;
+  const DU_TOTAL = 1.0 - U_START;
+
+  const MODE_CFG = {
+    arrancada:        { dur: T_START,             frames: 46 },
+    arrancada_sprint: { dur: T_START + T_SPRINT,  frames: 74 }
+  };
+
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  const hh = u => { const p = 2 * TAU * (u - C.s / 2); return C.H0 - C.D1 * Math.cos(p) + C.D2 * Math.cos(2 * p); };
+  const dh = u => { const p = 2 * TAU * (u - C.s / 2); return 2 * TAU * (C.D1 * Math.sin(p) - 2 * C.D2 * Math.sin(2 * p)); };
+
+  // Curva Hermite do pé idêntica à corrida validada
+  const swing = (() => {
+    const tau = [0, 0.14, 0.31, 0.5, 0.7, 0.855, 1];
+    const pts = [[-C.xB, hh(C.s)], [-88, 28], [-64, 20], [5, 38], [49, 53], [65, 74], [C.xF, hh(1)]];
+    const t = tau.map(a => C.s + (1 - C.s) * a);
+    const m = pts.map((_, i) => {
+      if (i === 0) return [-V, dh(C.s)];
+      if (i === pts.length - 1) return [-V, dh(1)];
+      const dt = t[i + 1] - t[i - 1];
+      return [(pts[i + 1][0] - pts[i - 1][0]) / dt, (pts[i + 1][1] - pts[i - 1][1]) / dt];
+    });
+    return { t, pts, m };
+  })();
+
+  function footSagittal(uX) {
+    const u = ((uX % 1) + 1) % 1;
+    if (u < C.s) return [C.xF - ((C.xF + C.xB) * u) / C.s, hh(u)];
+    const { t, pts, m } = swing;
+    let i = 0;
+    while (i < t.length - 2 && u > t[i + 1]) i++;
+    const dt = t[i + 1] - t[i];
+    const k = (u - t[i]) / dt, k2 = k * k, k3 = k2 * k;
+    const h00 = 2 * k3 - 3 * k2 + 1, h10 = k3 - 2 * k2 + k, h01 = -2 * k3 + 3 * k2, h11 = k3 - k2;
+    return [
+      h00 * pts[i][0] + h10 * dt * m[i][0] + h01 * pts[i + 1][0] + h11 * dt * m[i + 1][0],
+      h00 * pts[i][1] + h10 * dt * m[i][1] + h01 * pts[i + 1][1] + h11 * dt * m[i + 1][1]
+    ];
+  }
+
+  // Resolve expoente P_CAD para que integral de cadência em [0, T_START] feche EXATAMENTE u = 1.0000 (=== 0.0)!
+  const P_CAD = (() => {
+    const targetMean = DU_TOTAL / (T_START / CYCLE);
+    let lo = 0.2, hi = 3.0;
+    for (let it = 0; it < 44; it++) {
+      const mid = 0.5 * (lo + hi);
+      let acc = 0;
+      for (let i = 0; i < 1000; i++) acc += sm(0, 1, Math.pow((i + 0.5) / 1000, mid));
+      if (acc / 1000 > targetMean) lo = mid; else hi = mid;
+    }
+    return 0.5 * (lo + hi);
+  })();
+
+  const cadenceNorm = s => s <= 0 ? 0 : (s >= 1 ? 1 : sm(0, 1, Math.pow(s, P_CAD)));
+  const strideAmp   = s => s <= 0 ? 0 : (s >= 1 ? 1 : sm(0, 1, Math.pow(s, 1.05)));
+  const speedNorm   = s => cadenceNorm(s) * strideAmp(s); // Aceleração exponencial real: v = cadência × amplitude!
+
+  // Tabelas pré-integradas de fase u(t) e deslocamento de pista groundD(t)
+  const STEPS = 1200;
+  const U_TAB = [0];
+  const GD_TAB = [0];
+  for (let i = 0; i < STEPS; i++) {
+    const smid = (i + 0.5) / STEPS;
+    U_TAB.push(U_TAB[i] + (cadenceNorm(smid) / CYCLE) * (T_START / STEPS));
+    GD_TAB.push(GD_TAB[i] + speedNorm(smid) * V_SEC * (T_START / STEPS));
+  }
+  const uScale = DU_TOTAL / U_TAB[STEPS];
+  for (let i = 0; i <= STEPS; i++) U_TAB[i] = U_START + U_TAB[i] * uScale;
+
+  function phaseAt(t) {
+    if (t <= 0) return U_START;
+    if (t >= T_START) return ((t - T_START) / CYCLE) % 1;
+    const fidx = (t / T_START) * STEPS;
+    const i = Math.min(STEPS - 1, Math.floor(fidx));
+    return lerp(U_TAB[i], U_TAB[i + 1], fidx - i);
+  }
+
+  function getGroundD(t) {
+    if (t <= 0) return 0;
+    if (t >= T_START) return GD_TAB[STEPS] + (t - T_START) * V_SEC;
+    const fidx = (t / T_START) * STEPS;
+    const i = Math.min(STEPS - 1, Math.floor(fidx));
+    return lerp(GD_TAB[i], GD_TAB[i + 1], fidx - i);
+  }
+
+  function ik3dWorld(hip, foot, yaw, kneeOutSide) {
+    const dx = foot[0] - hip[0], dy = foot[1] - hip[1], dz = foot[2] - hip[2];
+    const d = Math.hypot(dx, dy, dz) || 1;
+    const dc = clamp(d, Math.abs(C.L1 - C.L2) + 0.5, C.L1 + C.L2 - 0.01);
+    const ux = dx / d, uy = dy / d, uz = dz / d;
+    const a = (C.L1 * C.L1 - C.L2 * C.L2 + dc * dc) / (2 * dc);
+    const hg = Math.sqrt(Math.max(C.L1 * C.L1 - a * a, 0));
+
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    let fx = sy + kneeOutSide * cy, fz = cy - kneeOutSide * sy;
+    const fn = Math.hypot(fx, fz) || 1; fx /= fn; fz /= fn;
+    const dot = fx * ux + fz * uz;
+    let px = fx - dot * ux, py = -dot * uy, pz = fz - dot * uz;
+    const pn = Math.hypot(px, py, pz);
+    if (pn < 1e-4) { px = 0; py = 1; pz = 0; } else { px /= pn; py /= pn; pz /= pn; }
+    return {
+      knee:  [hip[0] + ux * a + px * hg, hip[1] + uy * a + py * hg, hip[2] + uz * a + pz * hg],
+      ankle: [hip[0] + ux * dc,          hip[1] + uy * dc,          hip[2] + uz * dc]
+    };
+  }
+
+  function toe3dWorld(knee, ankle, yaw, side, mode, uX = 0, tiltDeg = 0) {
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const toeOut = side * 4.2 * Math.abs(cy);
+    if (mode === 'flat') {
+      return [ankle[0] + C.FOOT * sy + toeOut * cy, Math.max(0, ankle[1]), ankle[2] + C.FOOT * cy - toeOut * sy];
+    }
+    if (mode === 'tilt') {
+      const ang = tiltDeg * DEG, cf = Math.cos(ang), sf = Math.sin(ang);
+      return [ankle[0] + C.FOOT * cf * sy + toeOut * cy, Math.max(0, ankle[1] + C.FOOT * sf), ankle[2] + C.FOOT * cf * cy - toeOut * sy];
+    }
+    const dsx = ankle[0] - knee[0], dsy = ankle[1] - knee[1], dsz = ankle[2] - knee[2];
+    let sFwd = dsx * sy + dsz * cy, sUp = dsy;
+    const n = Math.hypot(sFwd, sUp) || 1; sFwd /= n; sUp /= n;
+    let ff = -sUp, fu = sFwd;
+    const u = ((uX % 1) + 1) % 1;
+    const kickW = u >= C.s ? 1 - sm(C.s + 0.16, C.s + 0.34, u) : 0;
+    if (kickW > 0) {
+      const rot = -28 * DEG * kickW, cs = Math.cos(rot), sn = Math.sin(rot);
+      const rff = ff * cs - fu * sn, rfu = ff * sn + fu * cs;
+      ff = rff; fu = rfu;
+    }
+    const w = u < C.s ? sm(0, 0.05, u) * (1 - sm(C.s - 0.09, C.s, u)) : 0;
+    ff = ff * (1 - w) + w; fu = fu * (1 - w);
+    const ml = Math.hypot(ff, fu) || 1; ff /= ml; fu /= ml;
+    if (ankle[1] + C.FOOT * fu < 0) {
+      fu = Math.max(0, -ankle[1] / C.FOOT);
+      ff = Math.sqrt(Math.max(0, 1 - fu * fu));
+    }
+    return [ankle[0] + C.FOOT * ff * sy + toeOut * cy, ankle[1] + C.FOOT * fu, ankle[2] + C.FOOT * ff * cy - toeOut * sy];
+  }
+
+  function proj(pt) {
+    const [x, y, z] = pt;
+    const yc = (y - C.Y_FOCUS) * CP + z * SP;
+    const zc = z * CP - (y - C.Y_FOCUS) * SP;
+    const depth = C.CAM_D + zc;
+    const sc = C.CAM_D / Math.max(depth, 80);
+    return [x * sc, -yc * sc, sc, depth];
+  }
+
+  // Partículas determinísticas de terra/poeira lançadas para trás nos 2 impulsos explosivos da arrancada!
+  const DUST_SPEC = (() => {
+    const out = [];
+    let seed = 4219;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const bursts = [
+      { t0: 0.19, span: 0.22, footX:  16, footZ: -26, count: 14, power: 1.0 }, // 1º impulso explosivo (pé direito)
+      { t0: 0.48, span: 0.20, footX: -16, footZ: -38, count: 16, power: 1.35 } // 2º impulso exponencial (pé esquerdo)
+    ];
+    for (const b of bursts) {
+      for (let i = 0; i < b.count; i++) {
+        out.push({
+          t0: b.t0 + rnd() * b.span,
+          life: 0.22 + rnd() * 0.24,
+          x0: b.footX + (rnd() - 0.5) * 14,
+          z0: b.footZ + (rnd() - 0.5) * 12,
+          vx: (rnd() - 0.5) * 58 * b.power,
+          vy: (65 + rnd() * 120) * b.power,
+          vz: (-125 - rnd() * 160) * b.power,
+          r: 1.7 + rnd() * 2.5,
+          col: rnd() > 0.38 ? '#b38862' : '#856040'
+        });
+      }
+    }
+    return out;
+  })();
+
+  function poseAt(t, yaw) {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const frontW = sm(0.08, -0.78, cy);
+    const backW  = sm(-0.08, 0.85, cy);
+
+    const L_SPRINT  = 47.0 - 17.0 * frontW;
+    const HD_SPRINT = 3.2 + 3.3 * backW - 2.7 * frontW;
+    const HA_SPRINT = 11.0 + 3.0 * backW - 5.0 * frontW;
+    const AC_SPRINT = -51.0 + 9.0 * frontW;
+
+    const s = clamp(t / T_START, 0, 1);
+    const u0 = phaseAt(t);
+    const u1 = (u0 + 0.5) % 1;
+    const spd = speedNorm(s);
+
+    const coil = Math.sin(Math.PI * clamp(s / 0.34, 0, 1));
+    const driveBoost = Math.sin(Math.PI * sm(0.18, 0.96, s));
+    const swayGain = sm(0.08, 0.38, s) * (1 + 0.45 * driveBoost);
+
+    const Hspr = hh(u0);
+    const H = lerp(H_IDLE, Hspr, sm(0, 0.58, s)) - 4.2 * coil;
+
+    const bw = Math.cos(TAU * (u0 - C.s / 2));
+    const es = Math.cos(TAU * (u0 - 0.9));
+    const hipLx = 8.5 * bw * swayGain;
+    const hipRoll = -9.5 * DEG * bw * swayGain;
+    const hipYaw = lerp(3.0 * DEG, -12.0 * DEG * es, sm(0.04, 0.52, s)) * (1 + 0.25 * driveBoost);
+
+    const legK = sm(0.06, 0.56, s);
+    const legsLocal = [
+      [1, u0],
+      [-1, u1]
+    ].map(([side, uX]) => {
+      const [fzS, dyS] = footSagittal(uX);
+      const fyS = Math.max(0, Hspr - dyS);
+      const sf = uX < C.s ? 0 : 6.5 * Math.sin(Math.PI * (uX - C.s) / (1 - C.s));
+      const fxS = side * (16.5 + sf) + 3.0 * bw;
+
+      if (s >= 0.999) return [[fxS, fyS, fzS], 'sprint', uX, 0];
+
+      const idleZ = side === 1 ? -5 : 6;
+      const coilZ = side === 1 ? -18 : -4;
+      const baseZ = lerp(idleZ, coilZ, coil);
+      const baseY = side === 1 ? 0 : 4.0 * sm(0.08, 0.22, s);
+      const baseX = side * 15;
+
+      const fx = lerp(baseX, fxS, legK);
+      const fy = lerp(baseY, fyS, sm(0.08, 0.48, s));
+      const fz = lerp(baseZ, fzS, legK);
+
+      if (legK < 0.22) {
+        return [[fx, fy, fz], 'tilt', uX, -16.0 * sm(0.04, 0.20, s)];
+      }
+      return [[fx, fy, fz], 'sprint', uX, 0];
+    });
+
+    const leanSpr = (L_SPRINT + 2.5 * Math.cos(2 * TAU * (u0 - C.s / 2))) * DEG;
+    const overLean = (3.5 - 1.5 * frontW) * DEG * Math.sin(Math.PI * sm(0.32, 1.0, s));
+    const lean = lerp(3.0 * DEG, leanSpr, sm(0, 0.48, s)) + overLean;
+
+    const torsoLat = -11.0 * es * swayGain;
+    const shRoll = 13.5 * DEG * es * swayGain;
+    const shYaw = lerp(3.0 * DEG, 22.0 * DEG * es, sm(0.05, 0.50, s)) * (1 + 0.30 * driveBoost);
+
+    const iw = Math.cos(2 * TAU * (u0 - 0.16));
+    const hsw = Math.cos(TAU * (u0 - 0.96));
+    const haSpr = leanSpr + (HA_SPRINT + 8.5 * iw) * DEG;
+    const hdSpr = HD_SPRINT + 3.8 * iw;
+    const headAng = lerp(2.0 * DEG, haSpr, sm(0.06, 0.65, s));
+    const headDrop = lerp(0, hdSpr, sm(0.12, 0.68, s));
+    const headLat = -12.5 * hsw * swayGain;
+    const headRoll = -18.0 * hsw * swayGain;
+
+    const armK = sm(0.03, 0.52, s);
+    const armSpecs = [
+      [1, u0],
+      [-1, u1]
+    ].map(([side, ph]) => {
+      const c = Math.cos(TAU * (ph - 0.9));
+      const aSpr = (AC_SPRINT - 67 * c) * DEG;
+      const flSpr = (79 - 2 * c) * DEG;
+      const efSpr = side * (14.0 + 7.5 * Math.abs(c));
+      const hxSpr = side * (5.0 + 7.0 * c);
+
+      const aIdle = (side === 1 ? -4 : 4) * DEG;
+      const launchAntic = (side === 1 ? -14 : 14) * DEG * coil * (1 - armK);
+      return [
+        lerp(aIdle, aSpr, armK) + launchAntic,
+        lerp(18 * DEG, flSpr, sm(0.02, 0.36, s)),
+        lerp(side * 5.5, efSpr, armK),
+        lerp(side * 1.5, hxSpr, armK)
+      ];
+    });
+
+    const l2w = (lx, ly, lz) => [lx * cy + lz * sy, ly, -lx * sy + lz * cy];
+
+    const hipC = l2w(hipLx, H, 0);
+    const legs = [0, 1].map(idx => {
+      const side = idx === 0 ? 1 : -1;
+      const [tgtL, mode, uX, btilt] = legsLocal[idx];
+      const hs = l2w(hipLx + side * C.HIP_W * Math.cos(hipRoll), H + side * C.HIP_W * Math.sin(hipRoll), side * C.HIP_W * Math.sin(hipYaw));
+      const r = ik3dWorld(hs, l2w(tgtL[0], tgtL[1], tgtL[2]), yaw, side * 0.2);
+      return { hip: hs, knee: r.knee, ankle: r.ankle, toe: toe3dWorld(r.knee, r.ankle, yaw, side, mode, uX, btilt) };
+    });
+
+    const neckL = [hipLx + torsoLat, H + Math.cos(lean) * C.TORSO, Math.sin(lean) * C.TORSO];
+    const shCL  = [hipLx + torsoLat * 0.92, H + Math.cos(lean) * C.TORSO * 0.92, Math.sin(lean) * C.TORSO * 0.92];
+    const neck = l2w(...neckL);
+    const head = l2w(neckL[0] + headLat, neckL[1] + Math.cos(headAng) * 20 - headDrop, neckL[2] + Math.sin(headAng) * 20);
+    const headRot = headRoll * cy + (22 + 7 * iw) * sm(0.15, 0.7, s) * sy;
+
+    const arms = [0, 1].map(idx => {
+      const side = idx === 0 ? 1 : -1;
+      const [a, fl, ef, hx] = armSpecs[idx];
+      const shL = [shCL[0] + side * C.SH_W * Math.cos(shRoll), shCL[1] + side * C.SH_W * Math.sin(shRoll), shCL[2] + side * C.SH_W * Math.sin(shYaw)];
+      const elL = [shL[0] + ef, shL[1] - Math.cos(a) * C.UA, shL[2] + Math.sin(a) * C.UA];
+      const haL = [elL[0] + hx, elL[1] - Math.cos(a + fl) * C.FA, elL[2] + Math.sin(a + fl) * C.FA];
+      return { sh: l2w(...shL), el: l2w(...elL), hand: l2w(...haL) };
+    });
+
+    const badge = t < 0.04
+      ? { text: 'Parado · Idle', cls: 'idle' }
+      : (t < 0.22
+          ? { text: 'Inclinação · Quebra de Inércia', cls: 'coil' }
+          : (t < 0.56
+              ? { text: 'Impulso Exponencial · Balanço Lateral', cls: 'drive' }
+              : (t < T_START
+                  ? { text: 'Entrada em Voo · Pré-Sprint', cls: 'drive' }
+                  : { text: 'Sprint Validado (100%)', cls: 'sprint' })));
+
+    return { hipC, neck, head, headRot, legs, arms, spd, leanDeg: lean / DEG, u0, s, badge };
+  }
+
+  const f1 = n => n.toFixed(1);
+  function depthStroke(depth, depth3D) {
+    if (!depth3D) return 'var(--ink)';
+    const pctFar = Math.round(clamp((depth - 385) / 115, 0, 1) * 100);
+    return `color-mix(in srgb, var(--ink-far) ${pctFar}%, var(--ink))`;
+  }
+
+  function trackSVG(t, yaw, showTrack) {
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const l2w = (lx, ly, lz) => [lx * cy + lz * sy, ly, -lx * sy + lz * cy];
+    const a = proj(l2w(0, 0, -240)), b = proj(l2w(0, 0, 240));
+    let o = `<line class="gr" x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}"/>`;
+    if (!showTrack) return o;
+    const gd = getGroundD(t);
+    const step = 75;
+    const off = ((gd % step) + step) % step;
+    for (let z = -225 - off; z <= 240; z += step) {
+      if (z < -230 || z > 230) continue;
+      const t1 = proj(l2w(-28, 0, z)), t2 = proj(l2w(28, 0, z));
+      const fade = 1 - Math.abs(z) / 245;
+      o += `<line class="gr" opacity="${(0.55 * fade).toFixed(2)}" x1="${f1(t1[0])}" y1="${f1(t1[1])}" x2="${f1(t2[0])}" y2="${f1(t2[1])}"/>`;
+    }
+    return o;
+  }
+
+  function dustSVG(t, yaw, showFrag) {
+    if (!showFrag) return '';
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const l2w = (lx, ly, lz) => [lx * cy + lz * sy, ly, -lx * sy + lz * cy];
+    const gdNow = getGroundD(t);
+    let o = '';
+    for (const d of DUST_SPEC) {
+      const age = t - d.t0;
+      if (age < 0 || age > d.life) continue;
+      const k = age / d.life;
+      const gdShift = gdNow - getGroundD(d.t0);
+      const lx = d.x0 + d.vx * age;
+      const ly = Math.max(1.5, d.vy * age - 390 * age * age);
+      const lz = d.z0 + d.vz * age - gdShift * 0.55;
+      const pr = proj(l2w(lx, ly, lz));
+      const op = (1 - k * k).toFixed(2);
+      o += `<circle cx="${f1(pr[0])}" cy="${f1(pr[1])}" r="${f1(d.r * pr[2] * (1 - 0.35 * k))}" fill="${d.col}" opacity="${op}"/>`;
+    }
+    return o;
+  }
+
+  function renderPoseSVG(p, view, depth3D, showHip) {
+    let o = '';
+    if (depth3D && view !== 'tronco') {
+      const shP = proj([p.hipC[0], 0, p.hipC[2]]);
+      const airScale = clamp(1 - (p.hipC[1] - 78) / 85, 0.72, 1.05);
+      o += `<ellipse class="sh" cx="${f1(shP[0])}" cy="${f1(shP[1])}" rx="${f1(34 * shP[2] * airScale)}" ry="${f1(8.5 * shP[2] * airScale)}" opacity="0.82"/>`;
+    }
+    const items = [];
+    const hipP = proj(p.hipC), neckP = proj(p.neck);
+
+    if (view !== 'pernas') {
+      const headP = proj(p.head);
+      items.push({ depth: headP[3], kind: 'head', data: [headP, p.headRot] });
+      items.push({
+        depth: (hipP[3] + neckP[3]) * 0.5,
+        kind: 'torso',
+        data: [hipP, neckP, proj(p.arms[0].sh), proj(p.arms[1].sh), proj(p.legs[0].hip), proj(p.legs[1].hip)]
+      });
+      for (const A of p.arms) {
+        const ps = proj(A.sh), pe = proj(A.el), ph = proj(A.hand);
+        items.push({ depth: (ps[3] + pe[3]) * 0.5, kind: 'seg', data: [ps, pe] });
+        items.push({ depth: (pe[3] + ph[3]) * 0.5, kind: 'seg', data: [pe, ph] });
+      }
+    }
+    if (view !== 'tronco') {
+      if (view === 'pernas') {
+        items.push({ depth: hipP[3], kind: 'pelvis', data: [proj(p.legs[0].hip), proj(p.legs[1].hip)] });
+      }
+      for (const L of p.legs) {
+        const ph = proj(L.hip), pk = proj(L.knee), pa = proj(L.ankle), pt = proj(L.toe);
+        items.push({ depth: (ph[3] + pk[3]) * 0.5, kind: 'seg', data: [ph, pk] });
+        items.push({ depth: (pk[3] + pa[3]) * 0.5, kind: 'shin', data: [pk, pa, pt] });
+      }
+    }
+    items.sort((a, b) => b.depth - a.depth);
+
+    for (const it of items) {
+      if (it.kind === 'head') {
+        const [[hx, hy, sc], rot] = it.data;
+        o += `<ellipse cx="${f1(hx)}" cy="${f1(hy)}" rx="${f1(C.HX * sc)}" ry="${f1(C.HY * sc)}" transform="rotate(${f1(rot)} ${f1(hx)} ${f1(hy)})" fill="var(--bg)" stroke="var(--ink)" stroke-width="${f1(Math.max(2.2, 3.2 * sc))}"/>`;
+      } else if (it.kind === 'torso') {
+        const [hp2, np2, s0, s1, h0, h1] = it.data;
+        const scT = (hp2[2] + np2[2]) * 0.5;
+        o += `<line x1="${f1(h0[0])}" y1="${f1(h0[1])}" x2="${f1(h1[0])}" y2="${f1(h1[1])}" stroke="var(--ink)" stroke-width="${f1(2.8 * hp2[2])}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(hp2[0])}" y1="${f1(hp2[1])}" x2="${f1(np2[0])}" y2="${f1(np2[1])}" stroke="var(--ink)" stroke-width="${f1(3.6 * scT)}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(s0[0])}" y1="${f1(s0[1])}" x2="${f1(s1[0])}" y2="${f1(s1[1])}" stroke="var(--ink)" stroke-width="${f1(3.0 * np2[2])}" stroke-linecap="round"/>`;
+      } else if (it.kind === 'pelvis') {
+        const [h0, h1] = it.data;
+        o += `<line x1="${f1(h0[0])}" y1="${f1(h0[1])}" x2="${f1(h1[0])}" y2="${f1(h1[1])}" stroke="var(--ink)" stroke-width="2.8" stroke-linecap="round"/>`;
+      } else if (it.kind === 'seg') {
+        const [a, b] = it.data;
+        o += `<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${depthStroke(it.depth, depth3D)}" stroke-width="${f1(Math.max(2.1, 3.3 * (a[2] + b[2]) * 0.5))}" stroke-linecap="round"/>`;
+      } else if (it.kind === 'shin') {
+        const [pk, pa, pt] = it.data;
+        o += `<path d="M${f1(pk[0])} ${f1(pk[1])}L${f1(pa[0])} ${f1(pa[1])}L${f1(pt[0])} ${f1(pt[1])}" fill="none" stroke="${depthStroke(it.depth, depth3D)}" stroke-width="${f1(Math.max(2.1, 3.3 * (pk[2] + pa[2]) * 0.5))}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+    }
+    if (showHip || view !== 'juntos') {
+      o += `<circle class="jn" cx="${f1(hipP[0])}" cy="${f1(hipP[1])}" r="${f1(4.2 * hipP[2])}"/>`;
+    }
+    return o;
+  }
+
+  function renderSpeedGraph(t, totalDur) {
+    const W = 146, H = 40, pad = 4;
+    let pts = [];
+    for (let i = 0; i <= 40; i++) {
+      const ti = (i / 40) * totalDur;
+      const vi = speedNorm(clamp(ti / T_START, 0, 1));
+      pts.push(`${f1(pad + (i / 40) * (W - 2 * pad))},${f1(H - pad - vi * (H - 2 * pad))}`);
+    }
+    const splitX = pad + (T_START / totalDur) * (W - 2 * pad);
+    const curX = pad + (t / totalDur) * (W - 2 * pad);
+    const curV = speedNorm(clamp(t / T_START, 0, 1));
+    const curY = H - pad - curV * (H - 2 * pad);
+    let o = `<line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="var(--rule)" stroke-width="1"/>`;
+    if (totalDur > T_START + 0.01) {
+      o += `<line x1="${f1(splitX)}" y1="${pad}" x2="${f1(splitX)}" y2="${H - pad}" stroke="var(--sprint)" stroke-width="1" stroke-dasharray="2 2" opacity="0.7"/>`;
+    }
+    o += `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--hi)" stroke-width="1.8" stroke-linecap="round"/>`;
+    o += `<circle cx="${f1(curX)}" cy="${f1(curY)}" r="3.4" fill="${curV >= 0.99 ? 'var(--sprint)' : 'var(--drive)'}" stroke="var(--bg)" stroke-width="1.2"/>`;
+    return o;
+  }
+
+  const COMPASS_8 = [
+    { key: 'W',  deg: 0,   label: 'W ↑' },
+    { key: 'WD', deg: 45,  label: 'WD ↗' },
+    { key: 'D',  deg: 90,  label: 'D →' },
+    { key: 'SD', deg: 135, label: 'SD ↘' },
+    { key: 'S',  deg: 180, label: 'S ↓' },
+    { key: 'SA', deg: 225, label: 'SA ↙' },
+    { key: 'A',  deg: 270, label: 'A ←' },
+    { key: 'WA', deg: 315, label: 'WA ↖' }
+  ];
+
+  const NOTES = {
+    arrancada: 'Clipe curto para o Gravi (0,76s · 46 frames @ 60fps): inicia no Idle exato (f0), acelera exponencialmente com inclinação acentuada e balanço lateral do tronco, e entrega no último frame a fase exata u = 0,0 da corrida validada.',
+    arrancada_sprint: 'Modo de validação de emenda (1,24s · 74 frames): executa a arrancada completa (f0–f45) e conecta diretamente em 1 ciclo completo da corrida validada (f46–f73) sem nenhum salto ou estalo.'
+  };
+
+  const $ = id => document.getElementById(id);
+  const ground = $('ground'), fig = $('fig'), dust = $('dust'), strip = $('strip'),
+        scrub = $('scrub'), fr = $('fr'), playBtn = $('play'), note = $('note'),
+        compassEl = $('compass'), depthBtn = $('depthBtn'), fragBtn = $('fragBtn'),
+        trackBtn = $('trackBtn'), hipBtn = $('hipBtn'), spdHud = $('spdHud'),
+        leanHud = $('leanHud'), phaseHud = $('phaseHud'), phaseBadge = $('phaseBadge'),
+        graphSvg = $('graphSvg'), graphPct = $('graphPct');
+
+  let mode = 'arrancada', view = 'juntos', speed = 1;
+  let depth3D = true, showFrag = true, showTrack = true, showHip = true;
+  let curDir = COMPASS_8[2]; // D → 90°
+  let T = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lastFrame = -1, lastKey = -1;
+
+  function buildCompass() {
+    compassEl.innerHTML = '';
+    for (const c of COMPASS_8) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.key = c.key;
+      b.textContent = `${c.label} · ${c.deg}°`;
+      b.classList.toggle('active', c.key === curDir.key);
+      b.addEventListener('click', () => {
+        curDir = c;
+        compassEl.querySelectorAll('button').forEach(x => x.classList.toggle('active', x.dataset.key === c.key));
+        buildStrip(); draw();
+      });
+      compassEl.appendChild(b);
+    }
+  }
+
+  function buildStrip() {
+    strip.innerHTML = '';
+    const cfg = MODE_CFG[mode];
+    const yaw = curDir.deg * DEG;
+    for (let k = 0; k < 8; k++) {
+      const tn = k / 7;
+      const t = tn * cfg.dur;
+      const frame = Math.min(cfg.frames - 1, Math.round(tn * (cfg.frames - 1)));
+      const p = poseAt(t, yaw);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'key ' + p.badge.cls;
+      b.innerHTML = `<svg viewBox="-145 -148 290 250" aria-hidden="true">${trackSVG(t, yaw, showTrack)}${renderPoseSVG(p, view, depth3D, showHip)}${dustSVG(t, yaw, showFrag)}</svg><span class="cap"><b>#${k + 1}</b> · f${frame} · v=${Math.round(p.spd * 100)}% · ${Math.round(p.leanDeg)}°</span>`;
+      b.addEventListener('click', () => { playing = false; syncPlay(); T = frame / cfg.frames; draw(); });
+      strip.appendChild(b);
+    }
+    lastKey = -1;
+  }
+
+  function syncModeUI() {
+    const cfg = MODE_CFG[mode];
+    scrub.max = String(cfg.frames - 1);
+    note.textContent = NOTES[mode];
+    lastFrame = -1; lastKey = -1;
+    buildStrip(); draw();
+  }
+
+  function draw() {
+    const cfg = MODE_CFG[mode];
+    const tn = ((T % 1) + 1) % 1;
+    const t = tn * cfg.dur;
+    const yaw = curDir.deg * DEG;
+    const p = poseAt(t, yaw);
+
+    ground.innerHTML = trackSVG(t, yaw, showTrack);
+    fig.innerHTML = renderPoseSVG(p, view, depth3D, showHip);
+    dust.innerHTML = dustSVG(t, yaw, showFrag);
+
+    const pct = Math.round(p.spd * 100);
+    spdHud.textContent = `Velocidade: ${pct}%`;
+    spdHud.className = 'pill' + (pct >= 99 ? ' max' : (pct >= 20 ? ' hot' : ''));
+    leanHud.textContent = `Inclinação: ${Math.round(p.leanDeg)}°`;
+    phaseHud.textContent = `Fase u: ${(p.u0 % 1).toFixed(2).replace('.', ',')}`;
+    phaseBadge.textContent = p.badge.text;
+    phaseBadge.className = 'badge ' + p.badge.cls;
+    graphPct.textContent = `${pct}%`;
+    graphSvg.innerHTML = renderSpeedGraph(t, cfg.dur);
+
+    const frame = Math.min(cfg.frames - 1, Math.floor(tn * cfg.frames + 1e-6));
+    if (frame !== lastFrame) {
+      lastFrame = frame;
+      scrub.value = frame;
+      fr.textContent = `Frame ${frame} / ${cfg.frames}`;
+      const k = Math.min(7, Math.round((frame / (cfg.frames - 1)) * 7));
+      if (k !== lastKey) {
+        if (strip.children[lastKey]) strip.children[lastKey].classList.remove('on');
+        if (strip.children[k]) strip.children[k].classList.add('on');
+        lastKey = k;
+      }
+    }
+  }
+
+  function syncPlay() { playBtn.textContent = playing ? 'Pausar' : 'Reproduzir'; }
+  function setPressed(group, attr, val) {
+    group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
+  }
+
+  $('modes').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    mode = b.dataset.mode; setPressed($('modes'), 'mode', mode);
+    T = 0; syncModeUI();
+  });
+  $('views').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    view = b.dataset.view; setPressed($('views'), 'view', view);
+    buildStrip(); draw();
+  });
+  $('speeds').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    speed = parseFloat(b.dataset.speed); setPressed($('speeds'), 'speed', b.dataset.speed);
+  });
+  depthBtn.addEventListener('click', () => { depth3D = !depth3D; depthBtn.setAttribute('aria-pressed', String(depth3D)); buildStrip(); draw(); });
+  fragBtn.addEventListener('click',  () => { showFrag = !showFrag; fragBtn.setAttribute('aria-pressed', String(showFrag)); buildStrip(); draw(); });
+  trackBtn.addEventListener('click', () => { showTrack = !showTrack; trackBtn.setAttribute('aria-pressed', String(showTrack)); buildStrip(); draw(); });
+  hipBtn.addEventListener('click',   () => { showHip = !showHip; hipBtn.setAttribute('aria-pressed', String(showHip)); buildStrip(); draw(); });
+  playBtn.addEventListener('click',  () => { playing = !playing; syncPlay(); });
+  scrub.addEventListener('input',    () => {
+    playing = false; syncPlay();
+    T = parseInt(scrub.value, 10) / MODE_CFG[mode].frames;
+    draw();
+  });
+
+  window.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    const fMax = MODE_CFG[mode].frames;
+    if (e.code === 'Space') { e.preventDefault(); playing = !playing; syncPlay(); }
+    if (e.code === 'ArrowRight') { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame + 1) % fMax) / fMax; draw(); }
+    if (e.code === 'ArrowLeft')  { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame - 1 + fMax) % fMax) / fMax; draw(); }
+  });
+
+  let last = 0;
+  function tick(ts) {
+    const dt = Math.min((ts - last) / 1000, 0.05); last = ts;
+    if (playing) {
+      T = (T + dt / (MODE_CFG[mode].dur / speed)) % 1;
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  buildCompass();
+  syncPlay();
+  syncModeUI();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

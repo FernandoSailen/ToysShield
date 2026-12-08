@@ -40,6 +40,7 @@ export type LocomotionState =
   | 'IDLE'
   | 'GUARD_STANCE'
   | 'WALK'
+  | 'SPRINT_LAUNCH'
   | 'SPRINT'
   | 'STOP_DECEL'
   | 'STOP_RECOVER'
@@ -79,6 +80,9 @@ export const LOCOMOTION_CONSTANTS = {
   CYCLE_DISTANCE_WORLD: ((55 + 57) / 0.3) * 0.36,
   /** Distância no mundo por ciclo de caminhada (passada mais curta -> no-slip!) */
   WALK_CYCLE_DISTANCE_WORLD: ((34 + 34) / 0.56) * 0.36,
+
+  /** Duração exata da Arrancada Exponencial (Parado -> Sprint 100%, 46 frames @ 60fps) */
+  T_LAUNCH_DURATION: 0.76,
 
   /** Marcos temporais exatos da frenagem/giro 3D (Missões 2 e 4) */
   T_SKID_START: 0.48,
@@ -168,6 +172,9 @@ export class Player {
 
   /** Relógio da parada suave (STOP_DECEL / STOP_RECOVER) */
   public stopTime: number = LOCOMOTION_CONSTANTS.T_STOP_START;
+
+  /** Relógio da arrancada exponencial (SPRINT_LAUNCH: 0 -> 0.76s -> SPRINT em u=0.0) */
+  public launchTime = 0;
 
   /** Relógio da frenagem com giro 3D (SKID_TURN / PIVOT_3D / ACCEL) */
   public transitionTime: number = LOCOMOTION_CONSTANTS.T_SKID_START;
@@ -284,6 +291,13 @@ export class Player {
       return;
     }
 
+    // 1.5. Arrancada Exponencial (Parado -> Sprint 100% em 0.76s, entregando u = 0.0 sem tranco!)
+    if (this.locomotionState === 'SPRINT_LAUNCH') {
+      this.guardActiveAmt = lerp(this.guardActiveAmt, 0, 1 - Math.exp(-14 * dt));
+      this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
+      return;
+    }
+
     // 2. Parada suave pós-sprint (STOP_DECEL -> STOP_RECOVER -> IDLE)
     if (
       this.locomotionState === 'STOP_DECEL' ||
@@ -304,6 +318,11 @@ export class Player {
 
         if (this.currentSpeed < 20) {
           this.yaw = targetYaw;
+          if (this.sprintMode) {
+            this.beginSprintLaunch(targetYaw);
+            this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
+            return;
+          }
         }
         this.locomotionState = this.sprintMode ? 'SPRINT' : 'WALK';
       } else if (mouseEngaged && this.locomotionState === 'STOP_RECOVER') {
@@ -320,12 +339,17 @@ export class Player {
     // 3. Base de Guarda Parado (mouse ativo sem WASD!)
     if (this.locomotionState === 'GUARD_STANCE') {
       if (hasInput) {
-        // Sai imediatamente da guarda para andar/correr ao apertar WASD
+        // Sai imediatamente da guarda para arrancada (se Shift ligado) ou caminhada!
         this.yaw = targetYaw;
         this.guardActiveAmt = 0;
         this.guardThrustAmt = 0;
         this.cycleU = 0;
-        this.locomotionState = this.sprintMode ? 'SPRINT' : 'WALK';
+        if (this.sprintMode) {
+          this.beginSprintLaunch(targetYaw);
+          this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
+          return;
+        }
+        this.locomotionState = 'WALK';
       } else {
         this.updateGuardStance(dt, guardInput);
         return;
@@ -344,7 +368,12 @@ export class Player {
       if (hasInput) {
         this.yaw = targetYaw;
         this.cycleU = 0;
-        this.locomotionState = this.sprintMode ? 'SPRINT' : 'WALK';
+        if (this.sprintMode) {
+          this.beginSprintLaunch(targetYaw);
+          this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
+          return;
+        }
+        this.locomotionState = 'WALK';
       } else if (mouseEngaged) {
         this.enterGuardStance(guardInput);
         this.updateGuardStance(dt, guardInput);
@@ -654,6 +683,84 @@ export class Player {
     world.clampPosition(this.position);
   }
 
+  private beginSprintLaunch(targetYaw: number): void {
+    this.locomotionState = 'SPRINT_LAUNCH';
+    this.launchTime = 0;
+    this.yaw = targetYaw;
+    this.gaitBlend = 1;
+    this.bankDeg = 0;
+    this.currentSpeed = 0;
+    this.cycleU = 0;
+  }
+
+  /**
+   * Atualiza a Arrancada Exponencial (Parado -> Sprint 100% em 0.76s).
+   * Ao concluir 0.76s, conecta exatamente em u = 0.0 na nossa corrida validada (SPRINT)!
+   */
+  private updateSprintLaunch(
+    dt: number,
+    hasInput: boolean,
+    targetYaw: number,
+    world: WorldMap,
+    moveSpeedMultiplier: number,
+  ): void {
+    const T_LAUNCH = LOCOMOTION_CONSTANTS.T_LAUNCH_DURATION;
+
+    // Se o jogador desligou Shift ou agachou no meio da arrancada, transita suave para WALK
+    if (!this.sprintMode) {
+      this.locomotionState = 'WALK';
+      this.gaitBlend = 0.35;
+      return;
+    }
+
+    // Se soltou WASD durante a arrancada: freia se já embalou ou volta suave ao Idle/Walk
+    if (!hasInput) {
+      if (this.currentSpeed >= LOCOMOTION_CONSTANTS.MAX_SPEED * 0.45) {
+        this.beginStopSequence();
+        this.updateStopSequence(dt, world);
+      } else {
+        this.locomotionState = 'WALK';
+        this.gaitBlend = 0.2;
+      }
+      return;
+    }
+
+    // Permite ajustar direção suavemente durante a arrancada (nunca trava o jogador num trilho!)
+    const angleDelta = shortestAngleDelta(this.yaw, targetYaw);
+    const absDelta = Math.abs(angleDelta);
+    if (absDelta > 0.004) {
+      this.turnDir = angleDelta >= 0 ? 1 : -1;
+      const step = Math.min(absDelta, LOCOMOTION_CONSTANTS.TURN_RATE_RAD_SEC * dt);
+      this.yaw = positiveMod(this.yaw + this.turnDir * step, TAU);
+    }
+
+    this.launchTime += dt;
+    const s = clamp(this.launchTime / T_LAUNCH, 0, 1);
+    const cad = s <= 0 ? 0 : s >= 1 ? 1 : smoothstep(0, 1, Math.pow(s, 0.8633));
+    const amp = s <= 0 ? 0 : s >= 1 ? 1 : smoothstep(0, 1, Math.pow(s, 1.05));
+    const speedNorm = cad * amp;
+
+    const crouchSpeedMult = lerp(1.0, 0.58, this.crouchAmount);
+    this.currentSpeed =
+      LOCOMOTION_CONSTANTS.MAX_SPEED * speedNorm * crouchSpeedMult * moveSpeedMultiplier;
+
+    const dirX = Math.sin(this.yaw);
+    const dirY = -Math.cos(this.yaw);
+    this.velocity.set(dirX * this.currentSpeed, dirY * this.currentSpeed);
+    this.position.x += this.velocity.x * dt;
+    this.position.y += this.velocity.y * dt;
+    world.clampPosition(this.position);
+
+    // Conexão matemática exata (u = 0.0, 100% velocidade) direto na nossa corrida validada!
+    if (this.launchTime >= T_LAUNCH) {
+      this.locomotionState = 'SPRINT';
+      this.gaitBlend = 1;
+      this.cycleU = 0;
+      this.currentSpeed =
+        LOCOMOTION_CONSTANTS.MAX_SPEED * crouchSpeedMult * moveSpeedMultiplier;
+    }
+  }
+
   public getCompassLabel(): string {
     const deg = Math.round(positiveMod(this.yaw / DEG, 360)) % 360;
     const idx = Math.round(deg / 45) % 8;
@@ -671,6 +778,8 @@ export class Player {
         return 'Saindo da Guarda';
       case 'WALK':
         return this.walkWeight < 0.7 ? 'Andando (Parando)' : 'Caminhando';
+      case 'SPRINT_LAUNCH':
+        return 'Arrancada explosiva';
       case 'SPRINT':
         return this.bankDeg > 2.5 ? 'Correndo · Curva 3D' : 'Correndo';
       case 'STOP_DECEL':
