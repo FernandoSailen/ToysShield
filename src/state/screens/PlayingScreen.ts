@@ -680,7 +680,7 @@ export class PlayingScreen implements ScreenState {
         this.worldInteractions.dropHandByExhaustion(droppedSide);
       }
 
-      // Pack 3/13 — Controle dedicado do Arco Curvo (arco 220°, 1–4 flechas até 30°, Poção e Espada!)
+      // Pack 3/13 — Controle dedicado do Arco Curvo (saque real na aljava, 230° reversível e 2 círculos!)
       const facingSign: 1 | -1 = Math.sin(this.player.yaw) >= 0 ? 1 : -1;
       const bowStep = this.bowController.update(
         dt,
@@ -688,6 +688,7 @@ export class PlayingScreen implements ScreenState {
         this.dualHands.rightHand,
         this.inventory.leftHandItem,
         this.inventory.rightHandItem,
+        this.inventory,
         {
           cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
           cursorRelPlayerScreenY: mouse.screenY - playerScreen.y,
@@ -702,8 +703,12 @@ export class PlayingScreen implements ScreenState {
         },
         this.stamina,
         facingSign,
+        this.settings.getSnapshot().bowDrawDirection,
       );
 
+      if (bowStep.pulledFromQuiver || bowStep.returnedToQuiver) {
+        this.eventBus.emit('player:pickup', {});
+      }
       if (bowStep.nockLockedCount > 0) {
         this.eventBus.emit('player:bowNock', { ammoCount: bowStep.nockLockedCount });
       }
@@ -1019,6 +1024,23 @@ export class PlayingScreen implements ScreenState {
     // Camada 1: chão verde suave + grama e flores ATRÁS dos duelistas
     this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitY);
 
+    // Camada 1.2: 2 círculos concêntricos no chão (APENAS quando o Arco Curvo está equipado!)
+    const hasBowEquipped =
+      this.dualHands.leftHand.equippedItem === 'BOW' ||
+      this.dualHands.rightHand.equippedItem === 'BOW';
+    if (hasBowEquipped) {
+      this.worldRenderer.renderBowRangeCircles(
+        ctx,
+        width,
+        height,
+        this.camera,
+        this.player.position.x,
+        this.player.position.y,
+        this.bowController.drawTension,
+        this.settings.getSnapshot().bowDrawDirection,
+      );
+    }
+
     // Camada 1.5: itens dropados fisicamente no chão (Object Pool)
     const nearest =
       this.overlayMode === 'CLOSED'
@@ -1056,6 +1078,10 @@ export class PlayingScreen implements ScreenState {
           delayedHealthRatio: this.playerDelayedHealth / effectivePlayerMaxHp,
           activeBuffColors: this.activeBuffColorsScratch,
           toxicSpasmActive: activeMods.isToxicSpasmActive,
+          quiverArrowCount: this.inventory.hasEquippedQuiver()
+            ? this.inventory.getQuiverArrowCount()
+            : undefined,
+          quiverMaxArrows: this.inventory.getQuiverMaxArrows(),
         },
       );
     };

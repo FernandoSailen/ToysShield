@@ -19,6 +19,7 @@
  */
 
 import type {
+  BowDrawDirection,
   CrouchKeyBinding,
   GameSettings,
 } from '../../core/settings/GameSettings.ts';
@@ -81,6 +82,14 @@ export function mountSettingsControls(
             <option value="BOTH" ${snap.crouchKey === 'BOTH' ? 'selected' : ''}>Espaço e C (Ambas)</option>
             <option value="Space" ${snap.crouchKey === 'Space' ? 'selected' : ''}>Somente Barra de Espaço</option>
             <option value="KeyC" ${snap.crouchKey === 'KeyC' ? 'selected' : ''}>Somente Tecla C</option>
+          </select>
+        </label>
+
+        <label class="toggle-row">
+          <span>Puxada da Corda do Arco (2 Círculos)</span>
+          <select id="select-bow-draw" class="settings-select">
+            <option value="OUTWARD" ${snap.bowDrawDirection === 'OUTWARD' ? 'selected' : ''}>Tracejado → Maior (Puxar p/ fora)</option>
+            <option value="INWARD" ${snap.bowDrawDirection === 'INWARD' ? 'selected' : ''}>Maior → Tracejado (Puxar p/ centro)</option>
           </select>
         </label>
       </div>
@@ -171,6 +180,13 @@ export function mountSettingsControls(
       .addEventListener('change', (e) => {
         const val = (e.target as HTMLSelectElement).value as CrouchKeyBinding;
         settings.setCrouchKey(val);
+      });
+
+    container
+      .querySelector<HTMLSelectElement>('#select-bow-draw')!
+      .addEventListener('change', (e) => {
+        const val = (e.target as HTMLSelectElement).value as BowDrawDirection;
+        settings.setBowDrawDirection(val);
       });
 
     const inputSfx = container.querySelector<HTMLInputElement>('#input-vol-sfx')!;

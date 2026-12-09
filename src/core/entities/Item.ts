@@ -17,6 +17,7 @@ export type ItemKind =
   | 'SWORD'
   | 'SHIELD'
   | 'BOW'
+  | 'QUIVER'
   | 'POTION'
   | 'BOTTLE_EMPTY'
   | 'BOTTLE_WATER'
@@ -47,6 +48,10 @@ export interface GameItem {
   potionCustomHex?: PotionPalette;
   /** Nível do líquido dentro da garrafa (0 = vazia, 1 = cheia — Etapa 6.6/6.7) */
   potionFill?: number;
+  /** Quantidade atual de flechas dentro da Aljava (QUIVER — Pack 3/13) */
+  arrowCount?: number;
+  /** Capacidade máxima de flechas da Aljava */
+  maxArrows?: number;
   /** Posição orgânica normalizada X dentro da bolsa (0.14 .. 0.86) */
   bagX: number;
   /** Posição orgânica normalizada Y dentro da bolsa (0.24 .. 0.80) */
@@ -317,6 +322,7 @@ export function createFusedPotion(formula: PotionFormula): GameItem {
 export function createStarterLoadout(): {
   leftHand: GameItem;
   rightHand: GameItem;
+  quiver: GameItem;
   bag: GameItem[];
 } {
   return {
@@ -335,6 +341,16 @@ export function createStarterLoadout(): {
       bagX: 0.64,
       bagY: 0.46,
       bagRotationDeg: -38,
+    },
+    quiver: {
+      id: 'item-quiver-starter',
+      kind: 'QUIVER',
+      name: 'Aljava de Couro',
+      arrowCount: 16,
+      maxArrows: 16,
+      bagX: 0.82,
+      bagY: 0.44,
+      bagRotationDeg: 10,
     },
     bag: [
       {

@@ -79,6 +79,29 @@ function renderItemSvg(item: GameItem): string {
     `;
   }
 
+  if (item.kind === 'QUIVER') {
+    const count = item.arrowCount ?? 0;
+    const max = item.maxArrows ?? 16;
+    const shownArrows = Math.min(4, Math.ceil((count / Math.max(1, max)) * 4));
+    let arrowsSvg = '';
+    for (let i = 0; i < shownArrows; i++) {
+      const ox = 42 + i * 7;
+      arrowsSvg += `
+        <line x1="${ox}" y1="28" x2="${ox - 5}" y2="9" stroke="#a46c44" stroke-width="3" stroke-linecap="round"/>
+        <polygon points="${ox - 9},14 ${ox - 5},5 ${ox - 1},14" fill="#fafafa" stroke="#141414" stroke-width="1.4"/>
+      `;
+    }
+    return `
+      <svg viewBox="0 0 100 118" class="inv-item-svg" aria-hidden="true">
+        ${arrowsSvg}
+        <path d="M36 32 C10 28 8 66 36 86" fill="none" stroke="#1b1713" stroke-width="8" stroke-linecap="round"/>
+        <path d="M36 32 C10 28 8 66 36 86" fill="none" stroke="#7d4f32" stroke-width="4.6" stroke-linecap="round"/>
+        <path d="M34 26 L78 26 L62 104 Q50 112 40 104 Z" fill="#7d4f32" stroke="#1b1713" stroke-width="3" stroke-linejoin="round"/>
+        <ellipse cx="56" cy="26" rx="22" ry="6" fill="#52321e" stroke="#1b1713" stroke-width="2.6"/>
+      </svg>
+    `;
+  }
+
   if (item.kind === 'BOTTLE_EMPTY' || item.kind === 'BOTTLE_WATER') {
     const hasWater = item.kind === 'BOTTLE_WATER';
     const bodyFill = hasWater ? '#4fc1ef' : 'rgba(225, 242, 248, 0.52)';
@@ -154,6 +177,8 @@ export class InventoryOverlay {
   private bagDropEl: HTMLDivElement | null = null;
   private leftSlotEl: HTMLDivElement | null = null;
   private rightSlotEl: HTMLDivElement | null = null;
+  private quiverSlotEl: HTMLDivElement | null = null;
+  private quiverCountEl: HTMLDivElement | null = null;
   private quickSlotEls: HTMLDivElement[] = [];
   private craftResultBtn: HTMLButtonElement | null = null;
   private dragGhostEl: HTMLDivElement | null = null;
@@ -276,6 +301,13 @@ export class InventoryOverlay {
                 <div class="inv-quick-slot" data-drop="QUICK_3" data-slot-index="3"></div>
               </div>
             </div>
+
+            <!-- ALJAVA NAS COSTAS (À DIREITA DO CRAFT — FIEL À ARTE 02_inventário_bolsa_emãos!) -->
+            <div class="inv-quiver-dock" aria-label="Aljava nas Costas">
+              <div class="inv-craft-header">ALJAVA</div>
+              <div class="inv-quiver-slot" id="slot-quiver" data-drop="QUIVER"></div>
+              <div class="inv-quiver-count" id="inv-quiver-count">16 / 16</div>
+            </div>
           </div>
         </section>
 
@@ -294,6 +326,8 @@ export class InventoryOverlay {
     this.bagDropEl = backdrop.querySelector<HTMLDivElement>('#inv-bag-drop');
     this.leftSlotEl = backdrop.querySelector<HTMLDivElement>('#slot-left-hand');
     this.rightSlotEl = backdrop.querySelector<HTMLDivElement>('#slot-right-hand');
+    this.quiverSlotEl = backdrop.querySelector<HTMLDivElement>('#slot-quiver');
+    this.quiverCountEl = backdrop.querySelector<HTMLDivElement>('#inv-quiver-count');
     this.quickSlotEls = Array.from(
       backdrop.querySelectorAll<HTMLDivElement>('.inv-quick-slot'),
     );
@@ -359,9 +393,17 @@ export class InventoryOverlay {
   private renderItems(): void {
     if (!this.leftSlotEl || !this.rightSlotEl || !this.bagDropEl) return;
 
-    // 1. Mão Esquerda e Mão Direita
+    // 1. Mão Esquerda, Mão Direita e Aljava nas Costas
     this.renderSingleSlot(this.leftSlotEl, this.inventory.leftHandItem, 'Vazia');
     this.renderSingleSlot(this.rightSlotEl, this.inventory.rightHandItem, 'Vazia');
+    if (this.quiverSlotEl) {
+      this.renderSingleSlot(this.quiverSlotEl, this.inventory.quiverItem, 'Sem Aljava');
+    }
+    if (this.quiverCountEl) {
+      this.quiverCountEl.textContent = this.inventory.hasEquippedQuiver()
+        ? `${this.inventory.getQuiverArrowCount()} / ${this.inventory.getQuiverMaxArrows()} flechas`
+        : 'Desequipada';
+    }
 
     // 2. Grade 2×2 de Craft + Preview de Resultado (Água + Flor/Erva -> Poção!)
     for (let i = 0; i < this.quickSlotEls.length; i++) {
@@ -495,6 +537,8 @@ export class InventoryOverlay {
         this.inventory.equipToHand(item.id, 'LEFT');
       } else if (this.isPointerInside(this.rightSlotEl)) {
         this.inventory.equipToHand(item.id, 'RIGHT');
+      } else if (this.isPointerInside(this.quiverSlotEl)) {
+        this.inventory.moveToQuiverSlot(item.id);
       } else {
         let droppedInQuick = false;
         for (let i = 0; i < this.quickSlotEls.length; i++) {
@@ -537,6 +581,7 @@ export class InventoryOverlay {
   private clearDropHighlights(): void {
     this.leftSlotEl?.classList.remove('drop-hover');
     this.rightSlotEl?.classList.remove('drop-hover');
+    this.quiverSlotEl?.classList.remove('drop-hover');
     this.bagDropEl?.classList.remove('drop-hover');
     for (const s of this.quickSlotEls) s.classList.remove('drop-hover');
   }
@@ -549,6 +594,8 @@ export class InventoryOverlay {
       this.leftSlotEl?.classList.add('drop-hover');
     } else if (this.isPointerInside(this.rightSlotEl)) {
       this.rightSlotEl?.classList.add('drop-hover');
+    } else if (this.isPointerInside(this.quiverSlotEl) && this.draggingItem.kind === 'QUIVER') {
+      this.quiverSlotEl?.classList.add('drop-hover');
     } else {
       for (const s of this.quickSlotEls) {
         if (this.isPointerInside(s)) {

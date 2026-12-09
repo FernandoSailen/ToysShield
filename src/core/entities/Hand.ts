@@ -37,6 +37,7 @@ const HAND_STRATEGY_MAP: Record<EquippedItemKind, HandBehaviorStrategy> = {
   SWORD: SwordHandStrategy,
   SHIELD: ShieldHandStrategy,
   BOW: UtilityHandStrategy,
+  QUIVER: UtilityHandStrategy,
   EMPTY: UnarmedHandStrategy,
   POTION: PotionHandStrategy,
   BOTTLE_EMPTY: UtilityHandStrategy,
@@ -56,6 +57,7 @@ export type EquippedItemKind =
   | 'SWORD'
   | 'SHIELD'
   | 'BOW'
+  | 'QUIVER'
   | 'POTION'
   | 'BOTTLE_EMPTY'
   | 'BOTTLE_WATER'

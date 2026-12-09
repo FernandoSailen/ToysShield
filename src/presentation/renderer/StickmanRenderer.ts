@@ -60,6 +60,10 @@ export interface StickmanVisualStyle {
   activeBuffColors?: PotionColor[];
   /** True durante o espasmo tóxico da sobrecarga (muda cor da barra de vida para roxo-veneno!) */
   toxicSpasmActive?: boolean;
+  /** Quantidade atual de flechas na Aljava equipada nas costas (undefined = sem aljava!) */
+  quiverArrowCount?: number;
+  /** Capacidade máxima da Aljava equipada nas costas */
+  quiverMaxArrows?: number;
 }
 
 const DEFAULT_STYLE: StickmanVisualStyle = {
@@ -172,6 +176,26 @@ export class StickmanRenderer {
     // 4. Rastro metálico da lâmina
     this.drawHandTrail(ctx, hands.leftHand);
     this.drawHandTrail(ctx, hands.rightHand);
+
+    // 4.5. Aljava de couro presa nas costas (sem adicionar ombro no stickman! — Pack 3/13)
+    if (style.quiverArrowCount !== undefined) {
+      const facingSign = Math.sin(player.yaw) >= 0 ? 1 : -1;
+      const crouchDrop = player.crouchAmount * 36;
+      const runTilt =
+        player.locomotionState === 'SPRINT' || player.locomotionState === 'SPRINT_LAUNCH'
+          ? facingSign * 0.42
+          : player.locomotionState === 'WALK'
+            ? facingSign * 0.16
+            : facingSign * 0.08;
+      this.drawBackQuiver(
+        ctx,
+        -facingSign * 14,
+        -122 + crouchDrop,
+        runTilt - facingSign * 0.34,
+        style.quiverArrowCount,
+        style.quiverMaxArrows ?? 16,
+      );
+    }
 
     // 5. Corpo articulado + itens equipados + fragmentos ordenados em Z real
     ctx.lineCap = 'round';
@@ -773,6 +797,70 @@ export class StickmanRenderer {
       }
       ctx.restore();
     }
+
+    ctx.restore();
+  }
+
+  /**
+   * Desenha a Aljava de couro nas costas do personagem (SEM adicionar ombro!),
+   * exibindo visualmente a quantidade real de flechas saindo pela boca da aljava!
+   */
+  private drawBackQuiver(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    angle: number,
+    arrowCount: number,
+    maxArrows: number,
+  ): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Flechas visíveis saindo pela boca superior da aljava (proporcional à contagem real!)
+    const visibleArrows =
+      arrowCount <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((arrowCount / Math.max(1, maxArrows)) * 4)));
+    for (let i = 0; i < visibleArrows; i++) {
+      const ox = (i - (visibleArrows - 1) * 0.5) * 4.5;
+      ctx.strokeStyle = '#a46c44';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(ox, -16);
+      ctx.lineTo(ox * 1.35, -34);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fafafa';
+      ctx.strokeStyle = '#141414';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(ox * 1.35, -37);
+      ctx.lineTo(ox * 1.35 - 3.5, -28);
+      ctx.lineTo(ox * 1.35 + 3.5, -28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Corpo cônico de couro da aljava
+    ctx.beginPath();
+    ctx.moveTo(-10, -18);
+    ctx.lineTo(10, -18);
+    ctx.lineTo(6, 22);
+    ctx.quadraticCurveTo(0, 26, -6, 22);
+    ctx.closePath();
+    ctx.fillStyle = '#7d4f32';
+    ctx.fill();
+    ctx.strokeStyle = '#1b1713';
+    ctx.lineWidth = 2.4;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Boca superior escura da aljava
+    ctx.beginPath();
+    ctx.ellipse(0, -18, 10, 3.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#4e2f1b';
+    ctx.fill();
+    ctx.stroke();
 
     ctx.restore();
   }

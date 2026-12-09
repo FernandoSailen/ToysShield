@@ -18,7 +18,12 @@
  * ============================================================================
  */
 
+import {
+  BOW_INNER_CIRCLE_RADIUS,
+  BOW_OUTER_CIRCLE_RADIUS,
+} from '../../core/combat/BowController.ts';
 import type { ActiveProjectile } from '../../core/combat/ProjectileSystem.ts';
+import type { BowDrawDirection } from '../../core/settings/GameSettings.ts';
 import { getPotionPalette, POTION_HEX } from '../../core/entities/Item.ts';
 import { clamp } from '../../core/math/MathUtils.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
@@ -278,6 +283,28 @@ export class WorldRenderer {
         ctx.strokeStyle = '#1b1713';
         ctx.lineWidth = 1.6;
         ctx.stroke();
+      } else if (drop.item.kind === 'QUIVER') {
+        ctx.beginPath();
+        ctx.moveTo(-6, -11);
+        ctx.lineTo(6, -11);
+        ctx.lineTo(4, 11);
+        ctx.lineTo(-4, 11);
+        ctx.closePath();
+        ctx.fillStyle = '#7d4f32';
+        ctx.fill();
+        ctx.strokeStyle = '#1b1713';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        if ((drop.item.arrowCount ?? 0) > 0) {
+          ctx.strokeStyle = '#fafafa';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(-2, -11);
+          ctx.lineTo(-4, -17);
+          ctx.moveTo(2, -11);
+          ctx.lineTo(4, -17);
+          ctx.stroke();
+        }
       } else if (drop.item.kind === 'BOTTLE_EMPTY' || drop.item.kind === 'BOTTLE_WATER') {
         const hasWater = drop.item.kind === 'BOTTLE_WATER';
         ctx.beginPath();
@@ -390,6 +417,70 @@ export class WorldRenderer {
         ctx.fillText(label, x, boxY + 10);
       }
     }
+
+    ctx.restore();
+  }
+
+  /**
+   * Pack 3/13 — Desenha os 2 círculos concêntricos no chão ao redor do arqueiro
+   * (Círculo Interno Tracejado + Círculo Grande Contínuo — Imagem 2!),
+   * exibidos APENAS quando o jogador está com o Arco Curvo equipado!
+   */
+  public renderBowRangeCircles(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    camera: Camera2D,
+    worldX: number,
+    worldY: number,
+    drawTension: number,
+    drawDirection: BowDrawDirection,
+  ): void {
+    const sx = worldX - camera.position.x + width * 0.5;
+    const sy = worldY - camera.position.y + height * 0.5;
+    // Perspectiva 2.5D suave (elipse levemente achatada no chão, igual à Imagem 2!)
+    const ySquash = 0.72;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+
+    // 1. Círculo Grande Contínuo (não tracejado)
+    ctx.beginPath();
+    ctx.ellipse(
+      0,
+      0,
+      BOW_OUTER_CIRCLE_RADIUS,
+      BOW_OUTER_CIRCLE_RADIUS * ySquash,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.strokeStyle =
+      drawDirection === 'OUTWARD' && drawTension > 0.75
+        ? 'rgba(230, 245, 210, 0.58)'
+        : 'rgba(34, 48, 30, 0.48)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // 2. Círculo Interno Tracejado
+    ctx.beginPath();
+    ctx.setLineDash([9, 7]);
+    ctx.ellipse(
+      0,
+      0,
+      BOW_INNER_CIRCLE_RADIUS,
+      BOW_INNER_CIRCLE_RADIUS * ySquash,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.strokeStyle =
+      drawDirection === 'INWARD' && drawTension > 0.75
+        ? 'rgba(230, 245, 210, 0.62)'
+        : 'rgba(34, 48, 30, 0.56)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.setLineDash([]);
 
     ctx.restore();
   }

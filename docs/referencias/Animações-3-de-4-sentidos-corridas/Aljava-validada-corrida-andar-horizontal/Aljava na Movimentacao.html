@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aljava Cônica Vazia — Andando e Correndo (Alça Única no Pescoço)</title>
+<style>
+  :root {
+    --bg: #f7f6f2; --ink: #18181b; --ink-far: #788090; --mut: #5a5f6c;
+    --line: #dfddd6; --surf: #ffffff; --rule: #b8b4aa; --hi: #2563eb;
+    --sh: rgba(0, 0, 0, .15); --walk: #059669; --run: #ea580c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111216; --ink: #f0f0f2; --ink-far: #7d8597; --mut: #9da2b0;
+      --line: #23252e; --surf: #181a20; --rule: #353844; --hi: #70a5ff;
+      --sh: rgba(0, 0, 0, .48); --walk: #5fe09f; --run: #fb923c;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 18px 48px; }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+  .sub { margin: 0 0 14px; color: var(--mut); font-size: 13px; }
+
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--surf); }
+  .seg button { appearance: none; border: 0; background: none; color: var(--mut); padding: 6px 12px;
+    font: inherit; font-size: 12.5px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+
+  .toggle { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--mut);
+    border-radius: 7px; padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .toggle[aria-pressed="true"] { border-color: var(--hi); color: var(--ink); font-weight: 500; }
+
+  .stage-wrap { position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--surf); overflow: hidden; }
+  svg.stage { display: block; width: 100%; height: 360px; }
+
+  .hud-left { position: absolute; top: 12px; left: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+    padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); background: var(--bg); }
+  .badge { position: absolute; top: 12px; right: 14px; font-size: 11.5px; font-weight: 600;
+    padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); background: var(--bg); }
+  .badge.walk { border-color: var(--walk); color: var(--walk); }
+  .badge.run  { border-color: var(--run);  color: var(--run); }
+
+  .gr { fill: none; stroke: var(--rule); stroke-width: 1.25; }
+  .sh { fill: var(--sh); }
+  .jn { fill: var(--bg); stroke: var(--hi); stroke-width: 2.3; }
+
+  .note { margin: 10px 0 0; font-size: 12.5px; color: var(--mut); min-height: 20px; }
+
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
+  .play { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--ink);
+    border-radius: 7px; padding: 7px 14px; font: inherit; font-weight: 500; cursor: pointer; min-width: 102px; }
+  .scrub { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 10px; }
+  .scrub input { flex: 1; accent-color: var(--hi); }
+  .num { font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--mut); min-width: 120px; }
+
+  h2 { margin: 24px 0 6px; font-size: 13px; font-weight: 600; color: var(--mut); text-transform: uppercase; letter-spacing: .04em; }
+  .strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  @media (max-width: 660px) { .strip { grid-template-columns: repeat(2, 1fr); } }
+  .key { appearance: none; border: 1px solid var(--line); border-radius: 8px; background: var(--surf);
+    padding: 4px; cursor: pointer; text-align: left; }
+  .key svg { display: block; width: 100%; height: 104px; }
+  .key .cap { display: block; padding: 2px 4px 1px; font-size: 11px; color: var(--mut); font-variant-numeric: tabular-nums; }
+  .key.on { border-color: var(--hi); box-shadow: 0 0 0 1px var(--hi); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Aljava Cônica Vazia — Andando &amp; Correndo</h1>
+  <p class="sub">Mesmos ciclos validados de <b>Caminhada</b> e <b>Corrida</b>, agora com a aljava cônica de couro (sem flechas) presa por uma <b>alça única correndo pelo pescoço</b> e balançando no ritmo de cada passada.</p>
+
+  <div class="bar">
+    <div class="group">
+      <div class="seg" id="modes" role="group" aria-label="Movimentação">
+        <button type="button" data-mode="walk" aria-pressed="true">Andando (Caminhada)</button>
+        <button type="button" data-mode="run"  aria-pressed="false">Correndo (Sprint)</button>
+        <button type="button" data-mode="both" aria-pressed="false">Lado a Lado</button>
+      </div>
+      <div class="seg" id="views" role="group" aria-label="Camada do corpo">
+        <button type="button" data-view="juntos" aria-pressed="true">Juntos</button>
+        <button type="button" data-view="tronco" aria-pressed="false">Só tronco + aljava</button>
+        <button type="button" data-view="pernas" aria-pressed="false">Só pernas</button>
+      </div>
+    </div>
+    <div class="group">
+      <button type="button" class="toggle" id="depthBtn" aria-pressed="true">Profundidade</button>
+      <button type="button" class="toggle" id="hipBtn" aria-pressed="true">Quadril</button>
+      <div class="seg" id="speeds" role="group" aria-label="Velocidade">
+        <button type="button" data-speed="0.25" aria-pressed="false">0,25×</button>
+        <button type="button" data-speed="0.5"  aria-pressed="false">0,5×</button>
+        <button type="button" data-speed="1"    aria-pressed="true">1×</button>
+        <button type="button" data-speed="1.5"  aria-pressed="false">1,5×</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage-wrap">
+    <svg class="stage" id="stage" viewBox="-195 -208 390 236" aria-label="Boneco andando e correndo com aljava cônica vazia">
+      <g id="ground"></g>
+      <g id="fig"></g>
+    </svg>
+    <div class="hud-left">
+      <span class="pill" id="swingHud">Balanço Aljava: 0°</span>
+      <span class="pill" id="gapHud">Afastamento Costas: 7 px</span>
+    </div>
+    <span class="badge walk" id="phaseBadge">Andando · Aljava Vazia</span>
+  </div>
+
+  <p class="note" id="note"></p>
+
+  <div class="row">
+    <button type="button" class="play" id="play">Pausar</button>
+    <label class="scrub">
+      <span class="num" id="fr">Frame 0 / 60</span>
+      <input type="range" id="scrub" min="0" max="59" step="1" value="0" aria-label="Frame do ciclo">
+    </label>
+  </div>
+
+  <section>
+    <h2>10 desenhos-chave do ciclo</h2>
+    <p class="sub" style="margin-bottom:10px">Use ← / → para inspecionar quadro a quadro e Espaço para pausar. Alterne entre <b>Andando</b>, <b>Correndo</b> e <b>Lado a Lado</b> para comparar a amplitude do balanço da aljava.</p>
+    <div class="strip" id="strip"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+  const FRAMES = 60, KEY = 6;
+
+  const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+  function makeHermite(s, pts, tau, dhFn, vx) {
+    const t = tau.map(a => s + (1 - s) * a);
+    const m = pts.map((_, i) => {
+      if (i === 0) return [vx, dhFn(s)];
+      if (i === pts.length - 1) return [vx, dhFn(1)];
+      const dt = t[i + 1] - t[i - 1];
+      return [(pts[i + 1][0] - pts[i - 1][0]) / dt, (pts[i + 1][1] - pts[i - 1][1]) / dt];
+    });
+    return { t, pts, m };
+  }
+
+  function evalFoot(uX, s, xF, xB, hhFn, swing) {
+    const u = ((uX % 1) + 1) % 1;
+    if (u < s) return [xF - ((xF + xB) * u) / s, hhFn(u)];
+    const { t, pts, m } = swing;
+    let i = 0; while (i < t.length - 2 && u > t[i + 1]) i++;
+    const dt = t[i + 1] - t[i], k = (u - t[i]) / dt, k2 = k * k, k3 = k2 * k;
+    const h00 = 2 * k3 - 3 * k2 + 1, h10 = k3 - 2 * k2 + k, h01 = -2 * k3 + 3 * k2, h11 = k3 - k2;
+    return [
+      h00 * pts[i][0] + h10 * dt * m[i][0] + h01 * pts[i + 1][0] + h11 * dt * m[i + 1][0],
+      h00 * pts[i][1] + h10 * dt * m[i][1] + h01 * pts[i + 1][1] + h11 * dt * m[i + 1][1]
+    ];
+  }
+
+  function ik2d(hip, foot, L1, L2) {
+    const dx = foot[0] - hip[0], dy = foot[1] - hip[1], d = Math.hypot(dx, dy) || 1;
+    const dc = Math.min(Math.max(d, Math.abs(L1 - L2) + 0.5), L1 + L2 - 0.01);
+    const ux = dx / d, uy = dy / d;
+    const a = (L1 * L1 - L2 * L2 + dc * dc) / (2 * dc);
+    const hg = Math.sqrt(Math.max(L1 * L1 - a * a, 0));
+    return {
+      knee:  [hip[0] + ux * a + uy * hg, hip[1] + uy * a - ux * hg],
+      ankle: [hip[0] + ux * dc,          hip[1] + uy * dc]
+    };
+  }
+
+  // --- 1. CAMINHADA VALIDADA (exatamente igual a Caminhada-validada-horizontal) ---
+  const CW = { L1: 50, L2: 48, FOOT: 13, s: 0.4, xF: 34, xB: 40, H0: 84, D: 5, TORSO: 62, HX: 22, HY: 19, UA: 36, FA: 30, CYCLE: 0.60 };
+  const VW = (CW.xF + CW.xB) / CW.s;
+  const hhW = u => CW.H0 - CW.D * Math.cos(2 * TAU * (u - CW.s / 2));
+  const dhW = u => CW.D * 2 * TAU * Math.sin(2 * TAU * (u - CW.s / 2));
+  const swW = makeHermite(CW.s, [[-CW.xB, hhW(CW.s)], [-68, 54], [-40, 48], [-12, 54], [18, 70], [CW.xF, hhW(1)]],
+                          [0, 0.17, 0.38, 0.60, 0.80, 1], dhW, -VW);
+
+  // --- 2. CORRIDA VALIDADA (exatamente igual a Corrida-Validada-horizontal / SprintCycle) ---
+  const CR = { L1: 53, L2: 51, FOOT: 14, s: 0.30, xF: 55, xB: 57, H0: 78.5, D1: 11.0, D2: 2.5, TORSO: 64, HX: 22, HY: 19, UA: 40, FA: 32, CYCLE: 0.48 };
+  const VR = (CR.xF + CR.xB) / CR.s;
+  const hhR = u => { const p = 2 * TAU * (u - CR.s / 2); return CR.H0 - CR.D1 * Math.cos(p) + CR.D2 * Math.cos(2 * p); };
+  const dhR = u => { const p = 2 * TAU * (u - CR.s / 2); return 2 * TAU * (CR.D1 * Math.sin(p) - 2 * CR.D2 * Math.sin(2 * p)); };
+  const swR = makeHermite(CR.s, [[-CR.xB, hhR(CR.s)], [-88, 28], [-64, 20], [5, 38], [49, 53], [65, 74], [CR.xF, hhR(1)]],
+                          [0, 0.14, 0.31, 0.5, 0.7, 0.855, 1], dhR, -VR);
+
+  function computePose(u, gait) {
+    const isWalk = gait === 'walk';
+    const C = isWalk ? CW : CR;
+    const hh = isWalk ? hhW : hhR;
+    const sw = isWalk ? swW : swR;
+
+    const H = hh(u);
+    const hip = [0, -H];
+    const legs = [u, (u + 0.5) % 1].map((uX, idx) => {
+      const f = evalFoot(uX, C.s, C.xF, C.xB, hh, sw);
+      const r = ik2d(hip, [hip[0] + f[0], hip[1] + f[1]], C.L1, C.L2);
+      let sx = r.ankle[0] - r.knee[0], sy = r.ankle[1] - r.knee[1];
+      const n = Math.hypot(sx, sy) || 1; sx /= n; sy /= n;
+      let fx = sy, fy = -sx;
+      if (isWalk) {
+        const w = uX < C.s ? sm(0, 0.06, uX) * (1 - sm(C.s - 0.14, C.s, uX)) : 0;
+        fx = sy * (1 - w) + w; fy = -sx * (1 - w);
+        const m = Math.hypot(fx, fy) || 1; fx /= m; fy /= m;
+      } else {
+        const kickW = uX >= C.s ? 1 - sm(C.s + 0.16, C.s + 0.34, uX) : 0;
+        if (kickW > 0) {
+          const rot = 28 * DEG * kickW, cs = Math.cos(rot), sn = Math.sin(rot);
+          const rfx = fx * cs - fy * sn, rfy = fx * sn + fy * cs;
+          fx = rfx; fy = rfy;
+        }
+        const w = uX < C.s ? sm(0, 0.05, uX) * (1 - sm(C.s - 0.09, C.s, uX)) : 0;
+        fx = fx * (1 - w) + w; fy = fy * (1 - w);
+        const m = Math.hypot(fx, fy) || 1; fx /= m; fy /= m;
+        if (r.ankle[1] + C.FOOT * fy > 0) {
+          fy = Math.min(0, -r.ankle[1] / C.FOOT);
+          const rem = Math.sqrt(Math.max(0, 1 - fy * fy));
+          fx = fx >= 0 ? rem : -rem;
+        }
+      }
+      return { far: idx === 1, knee: r.knee, ankle: r.ankle, toe: [r.ankle[0] + C.FOOT * fx, r.ankle[1] + C.FOOT * fy] };
+    });
+
+    const lean = isWalk
+      ? (22 + 2 * Math.cos(2 * TAU * (u - C.s / 2))) * DEG
+      : (47 + 2.5 * Math.cos(2 * TAU * (u - C.s / 2))) * DEG;
+    const dx = Math.sin(lean), dy = -Math.cos(lean);
+    const neck = [hip[0] + dx * C.TORSO, hip[1] + dy * C.TORSO];
+    const sh = [hip[0] + dx * C.TORSO * 0.92, hip[1] + dy * C.TORSO * 0.92];
+
+    let head, headTilt = 0;
+    if (isWalk) {
+      const hd = lean - 6 * DEG;
+      head = [neck[0] + Math.sin(hd) * 20, neck[1] - Math.cos(hd) * 20];
+    } else {
+      const iw = Math.cos(2 * TAU * (u - 0.16));
+      const hd = lean + (11 + 8.5 * iw) * DEG;
+      head = [neck[0] + Math.sin(hd) * 21, neck[1] - Math.cos(hd) * 21 + 3.2 * iw];
+      headTilt = 22 + 7 * iw;
+    }
+
+    const arms = [u, (u + 0.5) % 1].map((ph, idx) => {
+      let a, fl;
+      if (isWalk) {
+        a = (-12 + 40 * Math.cos(TAU * ph)) * DEG;
+        fl = (65 + 14 * Math.cos(TAU * ph)) * DEG;
+      } else {
+        const c = Math.cos(TAU * (ph - 0.90));
+        a = (-51 - 67 * c) * DEG;
+        fl = (79 - 2 * c) * DEG;
+      }
+      const el = [sh[0] + Math.sin(a) * C.UA, sh[1] + Math.cos(a) * C.UA];
+      return { far: idx === 1, el, hand: [el[0] + Math.sin(a + fl) * C.FA, el[1] + Math.cos(a + fl) * C.FA] };
+    });
+
+    // --- FÍSICA SECUNDÁRIA DA ALJAVA CÔNICA VAZIA (com atraso de fase atrás da passada!) ---
+    let qSwingDeg, qLift, qGap;
+    if (isWalk) {
+      const lag = u - C.s / 2 - 0.11;
+      qSwingDeg = 7.8 * Math.sin(2 * TAU * lag) + 3.0 * Math.cos(TAU * (u - 0.18));
+      qLift = 2.6 * Math.cos(2 * TAU * lag);
+      qGap = 7.0 + 1.8 * (0.5 + 0.5 * Math.cos(2 * TAU * lag));
+    } else {
+      const lag = u - C.s / 2 - 0.13;
+      qSwingDeg = -9.5 + 17.5 * Math.sin(2 * TAU * lag) + 4.5 * Math.cos(TAU * (u - 0.16));
+      qLift = 5.4 * Math.cos(2 * TAU * lag);
+      qGap = 8.8 + 4.8 * (0.5 + 0.5 * Math.cos(2 * TAU * lag));
+    }
+
+    // Vetor normal para trás das costas
+    const backNx = -Math.cos(lean), backNy = -Math.sin(lean);
+    const pivX = sh[0] + backNx * qGap - dx * 6.0;
+    const pivY = sh[1] + backNy * qGap - dy * 6.0 - qLift;
+
+    const qAng = lean + (12 + qSwingDeg) * DEG;
+    const axX = -Math.sin(qAng), axY = Math.cos(qAng);    // eixo descendo da boca → ponta do cone
+    const prX = -Math.cos(qAng), prY = -Math.sin(qAng);   // perpendicular saindo para trás
+
+    // Geometria exata do cone de couro do inventário (boca larga oval vazia → ponta cônica arredondada!)
+    const mouthW = 21.0, coneLen = 47.0;
+    const topF = [pivX - axX * 11.0, pivY - axY * 11.0];
+    const topB = [topF[0] + prX * mouthW, topF[1] + prY * mouthW];
+    const topMid = [(topF[0] + topB[0]) * 0.5, (topF[1] + topB[1]) * 0.5];
+    const botF = [topF[0] + axX * (coneLen - 4), topF[1] + axY * (coneLen - 4)];
+    const botTip = [topF[0] + axX * coneLen + prX * 4.2, topF[1] + axY * coneLen + prY * 4.2];
+    const botB = [topF[0] + axX * (coneLen - 6) + prX * 8.2, topF[1] + axY * (coneLen - 6) + prY * 8.2];
+    const midBack = [(topB[0] + botB[0]) * 0.5, (topB[1] + botB[1]) * 0.5];
+
+    // Alça única de couro: sai da borda superior frontal, passa pela frente do pescoço e retorna à ponta inferior do cone!
+    const strapTop   = [topF[0] + axX * 4.8, topF[1] + axY * 4.8];
+    const strapNeck  = [neck[0] + Math.cos(lean) * 7.2 - dx * 2.2, neck[1] + Math.sin(lean) * 7.2 - dy * 2.2];
+    const strapChest = [hip[0] + dx * C.TORSO * 0.55 + Math.cos(lean) * 5.2, hip[1] + dy * C.TORSO * 0.55 + Math.sin(lean) * 5.2];
+    const strapBot   = [botF[0] - axX * 3.5, botF[1] - axY * 3.5];
+
+    const mouthAngDeg = Math.atan2(topB[1] - topF[1], topB[0] - topF[0]) / DEG;
+
+    return {
+      C, H, hip, legs, neck, sh, head, headTilt, arms,
+      qSwingDeg, qGap,
+      quiver: { topF, topB, topMid, mouthW, mouthAngDeg, botF, botTip, botB, midBack, strapTop, strapNeck, strapChest, strapBot }
+    };
+  }
+
+  const f1 = n => n.toFixed(1);
+  const P = (...pts) => 'M' + pts.map(q => `${f1(q[0])} ${f1(q[1])}`).join('L');
+
+  function renderQuiverBodySVG(q) {
+    // Corpo cônico de couro com borda arredondada na ponta + sombreamento + boca oval escura vazia (SEM flechas!)
+    const coneD = `M${f1(q.topF[0])} ${f1(q.topF[1])} L${f1(q.topB[0])} ${f1(q.topB[1])} L${f1(q.botB[0])} ${f1(q.botB[1])} Q${f1(q.botTip[0])} ${f1(q.botTip[1])} ${f1(q.botF[0])} ${f1(q.botF[1])} Z`;
+    const shadeD = `M${f1(q.topMid[0])} ${f1(q.topMid[1])} L${f1(q.topB[0])} ${f1(q.topB[1])} L${f1(q.botB[0])} ${f1(q.botB[1])} L${f1(q.botTip[0])} ${f1(q.botTip[1])} Z`;
+    let o = '';
+    o += `<path d="${coneD}" fill="#7f543c" stroke="#2a1a11" stroke-width="1.8" stroke-linejoin="round"/>`;
+    o += `<path d="${shadeD}" fill="#613d29" opacity="0.55"/>`;
+    // Boca oval aberta vazia no topo!
+    o += `<ellipse cx="${f1(q.topMid[0])}" cy="${f1(q.topMid[1])}" rx="${f1(q.mouthW * 0.5)}" ry="3.2" transform="rotate(${f1(q.mouthAngDeg)} ${f1(q.topMid[0])} ${f1(q.topMid[1])})" fill="#3b2315" stroke="#2a1a11" stroke-width="1.5"/>`;
+    // Reflexo sutil na borda da boca
+    o += `<line x1="${f1(q.topF[0])}" y1="${f1(q.topF[1])}" x2="${f1(q.topB[0])}" y2="${f1(q.topB[1])}" stroke="#a87659" stroke-width="0.9" opacity="0.45"/>`;
+    return o;
+  }
+
+  function renderQuiverStrapSVG(q) {
+    // Alça única de couro correndo pelo pescoço até a parte inferior do cone!
+    const d = `M${f1(q.strapTop[0])} ${f1(q.strapTop[1])} Q${f1(q.strapNeck[0] + 5)} ${f1(q.strapNeck[1] - 3)} ${f1(q.strapNeck[0])} ${f1(q.strapNeck[1])} Q${f1(q.strapChest[0])} ${f1(q.strapChest[1])} ${f1(q.strapBot[0])} ${f1(q.strapBot[1])}`;
+    let o = '';
+    o += `<path d="${d}" fill="none" stroke="#2a1a11" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+    o += `<path d="${d}" fill="none" stroke="#926045" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+    return o;
+  }
+
+  function renderFigureSVG(p, view, depth3D, showHip, offsetX = 0) {
+    const farCol = depth3D ? 'var(--ink-far)' : 'var(--ink)';
+    let o = `<g transform="translate(${offsetX} 0)">`;
+
+    if (depth3D && view !== 'tronco') {
+      const shW = Math.max(22, 42 - (p.H - 76) * 0.8);
+      o += `<ellipse class="sh" cx="0" cy="1.5" rx="${f1(shW)}" ry="5.5" opacity="0.82"/>`;
+    }
+
+    // Membros distantes
+    if (view !== 'tronco') {
+      for (const L of p.legs) if (L.far) {
+        o += `<path d="${P(p.hip, L.knee, L.ankle, L.toe)}" fill="none" stroke="${farCol}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+    }
+    if (view !== 'pernas') {
+      for (const A of p.arms) if (A.far) {
+        o += `<path d="${P(p.sh, A.el, A.hand)}" fill="none" stroke="${farCol}" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+      // Aljava cônica vazia apoiada atrás das costas!
+      o += renderQuiverBodySVG(p.quiver);
+
+      // Tronco e cabeça
+      o += `<path d="${P(p.hip, p.neck)}" fill="none" stroke="var(--ink)" stroke-width="3.6" stroke-linecap="round"/>`;
+      o += `<ellipse cx="${f1(p.head[0])}" cy="${f1(p.head[1])}" rx="${p.C.HX}" ry="${p.C.HY}" transform="rotate(${f1(p.headTilt)} ${f1(p.head[0])} ${f1(p.head[1])})" fill="var(--bg)" stroke="var(--ink)" stroke-width="3.2"/>`;
+
+      // Alça única correndo pela frente do pescoço até a ponta inferior da aljava!
+      o += renderQuiverStrapSVG(p.quiver);
+    }
+
+    // Membros próximos
+    if (view !== 'tronco') {
+      for (const L of p.legs) if (!L.far) {
+        o += `<path d="${P(p.hip, L.knee, L.ankle, L.toe)}" fill="none" stroke="var(--ink)" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+    }
+    if (view !== 'pernas') {
+      for (const A of p.arms) if (!A.far) {
+        o += `<path d="${P(p.sh, A.el, A.hand)}" fill="none" stroke="var(--ink)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+    }
+
+    if (showHip || view !== 'juntos') {
+      o += `<circle class="jn" cx="${f1(p.hip[0])}" cy="${f1(p.hip[1])}" r="4.4"/>`;
+    }
+    o += `</g>`;
+    return o;
+  }
+
+  function groundTicksSVG(tOffset, vSpeed, xMin, xMax) {
+    const off = (((-tOffset * vSpeed) % 50) + 50) % 50;
+    let d = '';
+    for (let x = xMin + off - 50; x <= xMax; x += 50) {
+      if (x >= xMin && x <= xMax) d += `M${f1(x)} 5 L${f1(x)} 13 `;
+    }
+    return `<line class="gr" x1="${xMin}" y1="0" x2="${xMax}" y2="0"/><path class="gr" d="${d}" opacity="0.55"/>`;
+  }
+
+  const NOTES = {
+    walk: 'Caminhada validada + Aljava cônica vazia: balanço pendular suave (±8° com atraso de 0,11 ciclo) e leve oscilação nas costas acompanhando cada passo.',
+    run: 'Corrida validada (sprint) + Aljava cônica vazia: no tronco inclinado a 47°, a aljava quica e chacoalha vigorosamente (±17,5° de pêndulo e até 13,6 px de afastamento) no ritmo das passadas e voos!',
+    both: 'Comparação lado a lado: esquerda = Andando (ciclo 0,60s, balanço suave), direita = Correndo (ciclo 0,48s, quique explosivo sincronizado com o sprint).'
+  };
+
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), ground = $('ground'), fig = $('fig'), strip = $('strip'),
+        scrub = $('scrub'), fr = $('fr'), playBtn = $('play'), note = $('note'),
+        depthBtn = $('depthBtn'), hipBtn = $('hipBtn'),
+        swingHud = $('swingHud'), gapHud = $('gapHud'), phaseBadge = $('phaseBadge');
+
+  let mode = 'walk', view = 'juntos', speed = 1, depth3D = true, showHip = true;
+  let T = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lastFrame = -1, lastKey = -1;
+
+  function buildStrip() {
+    strip.innerHTML = '';
+    const gait = mode === 'run' ? 'run' : 'walk';
+    for (let k = 0; k < FRAMES / KEY; k++) {
+      const frame = k * KEY;
+      const p = computePose(frame / FRAMES, gait);
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'key';
+      b.innerHTML = `<svg viewBox="-110 -202 220 218" aria-hidden="true"><line class="gr" x1="-108" y1="0" x2="108" y2="0"/>${renderFigureSVG(p, view, depth3D, showHip)}</svg><span class="cap"><b>#${k + 1}</b> · f${frame} · ${p.qSwingDeg >= 0 ? '+' : ''}${Math.round(p.qSwingDeg)}°</span>`;
+      b.addEventListener('click', () => { playing = false; syncPlay(); T = frame / FRAMES; draw(); });
+      strip.appendChild(b);
+    }
+    lastKey = -1;
+  }
+
+  function syncModeUI() {
+    stage.setAttribute('viewBox', mode === 'both' ? '-270 -208 540 236' : '-195 -208 390 236');
+    note.textContent = NOTES[mode];
+    buildStrip(); draw();
+  }
+
+  function draw() {
+    const u = ((T % 1) + 1) % 1;
+    if (mode === 'both') {
+      const pW = computePose(u, 'walk');
+      const pR = computePose(((T * (CW.CYCLE / CR.CYCLE)) % 1 + 1) % 1, 'run');
+      ground.innerHTML = groundTicksSVG(T, VW, -260, -10) + groundTicksSVG(T * (CW.CYCLE / CR.CYCLE), VR, 10, 260);
+      fig.innerHTML = renderFigureSVG(pW, view, depth3D, showHip, -130) + renderFigureSVG(pR, view, depth3D, showHip, 130);
+      swingHud.textContent = `Andar: ${Math.round(pW.qSwingDeg)}° · Correr: ${Math.round(pR.qSwingDeg)}°`;
+      gapHud.textContent = `Afastamento: ${pW.qGap.toFixed(0)} / ${pR.qGap.toFixed(0)} px`;
+      phaseBadge.textContent = 'Comparação · Andando × Correndo';
+      phaseBadge.className = 'badge run';
+    } else {
+      const p = computePose(u, mode);
+      ground.innerHTML = groundTicksSVG(T, mode === 'walk' ? VW : VR, -200, 200);
+      fig.innerHTML = renderFigureSVG(p, view, depth3D, showHip, 0);
+      swingHud.textContent = `Balanço Aljava: ${p.qSwingDeg >= 0 ? '+' : ''}${Math.round(p.qSwingDeg)}°`;
+      gapHud.textContent = `Afastamento Costas: ${p.qGap.toFixed(1)} px`;
+      phaseBadge.textContent = mode === 'walk' ? 'Andando · Aljava Vazia' : 'Correndo · Aljava Vazia';
+      phaseBadge.className = 'badge ' + mode;
+    }
+
+    const frame = Math.min(FRAMES - 1, Math.floor(u * FRAMES + 1e-6));
+    if (frame !== lastFrame) {
+      lastFrame = frame;
+      scrub.value = frame;
+      fr.textContent = `Frame ${frame} / ${FRAMES}`;
+      const k = Math.floor(frame / KEY);
+      if (k !== lastKey) {
+        if (strip.children[lastKey]) strip.children[lastKey].classList.remove('on');
+        if (strip.children[k]) strip.children[k].classList.add('on');
+        lastKey = k;
+      }
+    }
+  }
+
+  function syncPlay() { playBtn.textContent = playing ? 'Pausar' : 'Reproduzir'; }
+  function setPressed(group, attr, val) {
+    group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
+  }
+
+  $('modes').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    mode = b.dataset.mode; setPressed($('modes'), 'mode', mode);
+    syncModeUI();
+  });
+  $('views').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    view = b.dataset.view; setPressed($('views'), 'view', view);
+    buildStrip(); draw();
+  });
+  $('speeds').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    speed = parseFloat(b.dataset.speed); setPressed($('speeds'), 'speed', b.dataset.speed);
+  });
+  depthBtn.addEventListener('click', () => { depth3D = !depth3D; depthBtn.setAttribute('aria-pressed', String(depth3D)); buildStrip(); draw(); });
+  hipBtn.addEventListener('click',   () => { showHip = !showHip; hipBtn.setAttribute('aria-pressed', String(showHip)); buildStrip(); draw(); });
+  playBtn.addEventListener('click',  () => { playing = !playing; syncPlay(); });
+  scrub.addEventListener('input',    () => { playing = false; syncPlay(); T = parseInt(scrub.value, 10) / FRAMES; draw(); });
+
+  window.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.code === 'Space') { e.preventDefault(); playing = !playing; syncPlay(); }
+    if (e.code === 'ArrowRight') { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame + 1) % FRAMES) / FRAMES; draw(); }
+    if (e.code === 'ArrowLeft')  { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame - 1 + FRAMES) % FRAMES) / FRAMES; draw(); }
+  });
+
+  let last = 0;
+  function tick(ts) {
+    const dt = Math.min((ts - last) / 1000, 0.05); last = ts;
+    if (playing) {
+      const cyc = mode === 'run' ? CR.CYCLE : CW.CYCLE;
+      T += dt / (cyc / speed);
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  syncPlay();
+  syncModeUI();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

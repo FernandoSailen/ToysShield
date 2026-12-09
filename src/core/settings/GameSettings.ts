@@ -37,6 +37,7 @@ export interface VisualEffectsSettings {
  * - 'KeyC': somente tecla C.
  */
 export type CrouchKeyBinding = 'BOTH' | 'Space' | 'KeyC';
+export type BowDrawDirection = 'OUTWARD' | 'INWARD';
 
 /**
  * Estrutura pura (serializável em JSON) com todas as preferências do jogo.
@@ -52,6 +53,8 @@ export interface GameSettingsData {
   musicVolume: number;
   /** Tecla configurável para Agachar (Espaço, C ou Ambas) */
   crouchKey: CrouchKeyBinding;
+  /** Sentido da puxada do arco: OUTWARD (tracejado -> maior) ou INWARD (maior -> tracejado) */
+  bowDrawDirection: BowDrawDirection;
   /** Chaves individuais dos efeitos visuais e pós-processamento */
   visuals: VisualEffectsSettings;
 }
@@ -78,6 +81,7 @@ export function createDefaultSettings(): GameSettingsData {
     sfxVolume: 0.8,
     musicVolume: 0.6,
     crouchKey: 'BOTH',
+    bowDrawDirection: 'OUTWARD',
     visuals: {
       grassMotion: true,
       screenShake: true,
@@ -140,6 +144,10 @@ export class GameSettings {
         raw?.crouchKey === 'Space' || raw?.crouchKey === 'KeyC' || raw?.crouchKey === 'BOTH'
           ? raw.crouchKey
           : defaults.crouchKey,
+      bowDrawDirection:
+        raw?.bowDrawDirection === 'OUTWARD' || raw?.bowDrawDirection === 'INWARD'
+          ? raw.bowDrawDirection
+          : defaults.bowDrawDirection,
       visuals: {
         grassMotion:
           typeof rawVisuals?.grassMotion === 'boolean'
@@ -197,6 +205,11 @@ export class GameSettings {
 
   public setCrouchKey(binding: CrouchKeyBinding): void {
     this.data.crouchKey = binding;
+    this.notify();
+  }
+
+  public setBowDrawDirection(direction: BowDrawDirection): void {
+    this.data.bowDrawDirection = direction;
     this.notify();
   }
 

@@ -46,12 +46,15 @@ export type InventoryListener = () => void;
 type ItemLocation =
   | { area: 'LEFT_HAND' }
   | { area: 'RIGHT_HAND' }
+  | { area: 'QUIVER_SLOT' }
   | { area: 'BAG'; index: number }
   | { area: 'QUICK_SLOT'; index: number };
 
 export class InventorySystem {
   public leftHandItem: GameItem | null;
   public rightHandItem: GameItem | null;
+  /** Slot dedicado nas costas para a Aljava de couro (gerencia flechas reais — Pack 3/13!) */
+  public quiverItem: GameItem | null;
   public readonly bagItems: GameItem[];
   /** 4 slots quadrados extras do canto inferior direito da arte refinada */
   public readonly quickSlots: Array<GameItem | null> = [null, null, null, null];
@@ -62,7 +65,43 @@ export class InventorySystem {
     const starter = createStarterLoadout();
     this.leftHandItem = starter.leftHand;
     this.rightHandItem = starter.rightHand;
+    this.quiverItem = starter.quiver;
     this.bagItems = starter.bag;
+  }
+
+  public hasEquippedQuiver(): boolean {
+    return this.quiverItem !== null && this.quiverItem.kind === 'QUIVER';
+  }
+
+  public getQuiverArrowCount(): number {
+    if (!this.quiverItem || this.quiverItem.kind !== 'QUIVER') return 0;
+    return this.quiverItem.arrowCount ?? 0;
+  }
+
+  public getQuiverMaxArrows(): number {
+    if (!this.quiverItem || this.quiverItem.kind !== 'QUIVER') return 16;
+    return this.quiverItem.maxArrows ?? 16;
+  }
+
+  /** Puxa 1 flecha real da aljava equipada nas costas (retorna false se vazia ou sem aljava!) */
+  public takeArrowFromQuiver(): boolean {
+    if (!this.quiverItem || this.quiverItem.kind !== 'QUIVER') return false;
+    const count = this.quiverItem.arrowCount ?? 0;
+    if (count <= 0) return false;
+    this.quiverItem.arrowCount = count - 1;
+    this.notify();
+    return true;
+  }
+
+  /** Devolve 1 flecha para a aljava (ao cancelar antes de travar no arco!) */
+  public returnArrowToQuiver(): boolean {
+    if (!this.quiverItem || this.quiverItem.kind !== 'QUIVER') return false;
+    const max = this.quiverItem.maxArrows ?? 16;
+    const count = this.quiverItem.arrowCount ?? 0;
+    if (count >= max) return false;
+    this.quiverItem.arrowCount = count + 1;
+    this.notify();
+    return true;
   }
 
   public getHandItem(side: HandSide): GameItem | null {
@@ -366,10 +405,54 @@ export class InventorySystem {
   }
 
   /**
-   * Recolhe um item do chão: prioriza uma mão vazia (coerente com escudo/espada),
+   * Equipa uma Aljava no slot das costas (ou troca com a aljava anterior).
+   */
+  public moveToQuiverSlot(itemId: string): boolean {
+    const source = this.findItemLocation(itemId);
+    if (!source) return false;
+    if (source.area === 'QUIVER_SLOT') return true;
+
+    const candidate =
+      source.area === 'LEFT_HAND'
+        ? this.leftHandItem
+        : source.area === 'RIGHT_HAND'
+          ? this.rightHandItem
+          : source.area === 'QUICK_SLOT'
+            ? this.quickSlots[source.index]
+            : this.bagItems[source.index];
+    if (!candidate || candidate.kind !== 'QUIVER') return false;
+
+    const movingItem = this.removeAt(source);
+    if (!movingItem) return false;
+    const displaced = this.quiverItem;
+    this.quiverItem = movingItem;
+
+    if (displaced) {
+      if (source.area === 'LEFT_HAND') {
+        this.leftHandItem = displaced;
+      } else if (source.area === 'RIGHT_HAND') {
+        this.rightHandItem = displaced;
+      } else if (source.area === 'QUICK_SLOT') {
+        this.quickSlots[source.index] = displaced;
+      } else {
+        this.placeInsideBag(displaced, movingItem.bagX, movingItem.bagY);
+      }
+    }
+
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Recolhe um item do chão: prioriza Aljava nas costas ou uma mão vazia,
    * senão guarda com posição orgânica dentro da bolsa.
    */
   public pickupItem(item: GameItem): 'LEFT_HAND' | 'RIGHT_HAND' | 'BAG' {
+    if (item.kind === 'QUIVER' && !this.quiverItem) {
+      this.quiverItem = item;
+      this.notify();
+      return 'BAG';
+    }
     if (item.kind === 'SHIELD' && !this.leftHandItem) {
       this.leftHandItem = item;
       this.notify();
@@ -409,6 +492,7 @@ export class InventorySystem {
   private findItemLocation(itemId: string): ItemLocation | null {
     if (this.leftHandItem?.id === itemId) return { area: 'LEFT_HAND' };
     if (this.rightHandItem?.id === itemId) return { area: 'RIGHT_HAND' };
+    if (this.quiverItem?.id === itemId) return { area: 'QUIVER_SLOT' };
 
     for (let i = 0; i < this.bagItems.length; i++) {
       if (this.bagItems[i].id === itemId) {
@@ -435,6 +519,11 @@ export class InventorySystem {
       case 'RIGHT_HAND': {
         const it = this.rightHandItem;
         this.rightHandItem = null;
+        return it;
+      }
+      case 'QUIVER_SLOT': {
+        const it = this.quiverItem;
+        this.quiverItem = null;
         return it;
       }
       case 'BAG': {
