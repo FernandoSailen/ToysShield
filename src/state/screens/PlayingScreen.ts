@@ -609,7 +609,120 @@ export class PlayingScreen implements ScreenState {
       isPlayingActive && this.input.isCrouchDown(this.settings.getSnapshot().crouchKey);
     this.drinkGlugCooldown = Math.max(0, this.drinkGlugCooldown - dt);
 
-    if (isPlayingActive) {
+    const hasBowEquipped =
+      this.dualHands.leftHand.equippedItem === 'BOW' ||
+      this.dualHands.rightHand.equippedItem === 'BOW';
+
+    if (isPlayingActive && hasBowEquipped) {
+      // Pack 3/13 — Controle EXCLUSIVO do Arco Curvo (ZERO dupla ação com DualHandController!)
+      const facingSign: 1 | -1 = Math.sin(this.player.yaw) >= 0 ? 1 : -1;
+      const bowStep = this.bowController.update(
+        dt,
+        this.dualHands.leftHand,
+        this.dualHands.rightHand,
+        this.inventory.leftHandItem,
+        this.inventory.rightHandItem,
+        this.inventory,
+        {
+          cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
+          cursorRelPlayerScreenY: mouse.screenY - playerScreen.y,
+          mouseDeltaScreenX: mouse.deltaX,
+          mouseDeltaScreenY: mouse.deltaY,
+          leftDown: mouse.leftDown,
+          rightDown: mouse.rightDown,
+          leftJustPressed: mouse.leftJustPressed,
+          rightJustPressed: mouse.rightJustPressed,
+          leftJustReleased: mouse.leftJustReleased,
+          rightJustReleased: mouse.rightJustReleased,
+        },
+        this.stamina,
+        facingSign,
+        this.settings.getSnapshot().bowDrawDirection,
+      );
+      this.stamina.update(dt, isRunningFast || bowStep.isDrawing);
+
+      if (bowStep.pulledFromQuiver || bowStep.returnedToQuiver) {
+        this.eventBus.emit('player:pickup', {});
+      }
+      if (bowStep.nockLockedCount > 0) {
+        this.eventBus.emit('player:bowNock', { ammoCount: bowStep.nockLockedCount });
+      }
+      if (bowStep.firedShot) {
+        const shot = bowStep.firedShot;
+        const originX = this.player.position.x + shot.originOffsetX;
+        const originY = this.player.position.y + shot.originOffsetY;
+
+        if (shot.kind === 'ARROW') {
+          this.projectiles.spawnArrowVolley(
+            'local-player',
+            originX,
+            originY,
+            shot.aimAngle,
+            shot.tension,
+            shot.count,
+            shot.spreadTotalRad,
+            buffMods.damageMultiplier,
+          );
+        } else if (shot.kind === 'POTION') {
+          if (shot.consumedSupportSide) {
+            this.inventory.dropFromHand(shot.consumedSupportSide);
+          }
+          this.projectiles.spawnPotionShot(
+            'local-player',
+            originX,
+            originY,
+            shot.aimAngle,
+            shot.tension,
+            shot.potionColor ?? 'green',
+            shot.potionPalette,
+          );
+        } else if (shot.kind === 'SWORD' && shot.consumedSupportSide) {
+          const launchedSword = this.inventory.dropFromHand(shot.consumedSupportSide);
+          if (launchedSword) {
+            this.projectiles.spawnSwordShot(
+              'local-player',
+              originX,
+              originY,
+              shot.aimAngle,
+              shot.tension,
+              launchedSword,
+              buffMods.damageMultiplier,
+            );
+          }
+        }
+        this.eventBus.emit('player:bowTwang', {
+          tension: shot.tension,
+          isHeavy: shot.kind === 'SWORD',
+        });
+      }
+    } else if (isPlayingActive) {
+      // Limpa qualquer estado residual do arco caso o jogador acabou de desequipá-lo
+      if (this.bowController.phase !== 'EMPTY') {
+        this.bowController.update(
+          dt,
+          this.dualHands.leftHand,
+          this.dualHands.rightHand,
+          this.inventory.leftHandItem,
+          this.inventory.rightHandItem,
+          this.inventory,
+          {
+            cursorRelPlayerScreenX: 0,
+            cursorRelPlayerScreenY: 0,
+            mouseDeltaScreenX: 0,
+            mouseDeltaScreenY: 0,
+            leftDown: false,
+            rightDown: false,
+            leftJustPressed: false,
+            rightJustPressed: false,
+            leftJustReleased: false,
+            rightJustReleased: false,
+          },
+          this.stamina,
+          1,
+          this.settings.getSnapshot().bowDrawDirection,
+        );
+      }
+
       const handStep = this.dualHands.update(
         dt,
         {
@@ -670,7 +783,6 @@ export class PlayingScreen implements ScreenState {
         this.stamina.exhausted &&
         this.stamina.gripOverload > 0.03
       ) {
-        // Cresce de tremor sutil (0.16) até vibração intensa (0.64) no 5º segundo antes de cair!
         const fatigueTrauma = 0.16 + this.stamina.gripOverload * 0.48;
         this.screenShake.applySustainedFloor(fatigueTrauma);
       }
@@ -678,87 +790,6 @@ export class PlayingScreen implements ScreenState {
       // Etapa 6.1: após >= 5s exigindo sem stamina, a mão cede e solta a arma/escudo!
       for (const droppedSide of handStep.exhaustionDroppedSides) {
         this.worldInteractions.dropHandByExhaustion(droppedSide);
-      }
-
-      // Pack 3/13 — Controle dedicado do Arco Curvo (saque real na aljava, 230° reversível e 2 círculos!)
-      const facingSign: 1 | -1 = Math.sin(this.player.yaw) >= 0 ? 1 : -1;
-      const bowStep = this.bowController.update(
-        dt,
-        this.dualHands.leftHand,
-        this.dualHands.rightHand,
-        this.inventory.leftHandItem,
-        this.inventory.rightHandItem,
-        this.inventory,
-        {
-          cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
-          cursorRelPlayerScreenY: mouse.screenY - playerScreen.y,
-          mouseDeltaScreenX: mouse.deltaX,
-          mouseDeltaScreenY: mouse.deltaY,
-          leftDown: mouse.leftDown,
-          rightDown: mouse.rightDown,
-          leftJustPressed: mouse.leftJustPressed,
-          rightJustPressed: mouse.rightJustPressed,
-          leftJustReleased: mouse.leftJustReleased,
-          rightJustReleased: mouse.rightJustReleased,
-        },
-        this.stamina,
-        facingSign,
-        this.settings.getSnapshot().bowDrawDirection,
-      );
-
-      if (bowStep.pulledFromQuiver || bowStep.returnedToQuiver) {
-        this.eventBus.emit('player:pickup', {});
-      }
-      if (bowStep.nockLockedCount > 0) {
-        this.eventBus.emit('player:bowNock', { ammoCount: bowStep.nockLockedCount });
-      }
-      if (bowStep.firedShot) {
-        const shot = bowStep.firedShot;
-        const originX = this.player.position.x + shot.originOffsetX;
-        const originY = this.player.position.y + shot.originOffsetY;
-
-        if (shot.kind === 'ARROW') {
-          this.projectiles.spawnArrowVolley(
-            'local-player',
-            originX,
-            originY,
-            shot.aimAngle,
-            shot.tension,
-            shot.count,
-            shot.spreadTotalRad,
-            buffMods.damageMultiplier,
-          );
-        } else if (shot.kind === 'POTION') {
-          if (shot.consumedSupportSide) {
-            this.inventory.dropFromHand(shot.consumedSupportSide);
-          }
-          this.projectiles.spawnPotionShot(
-            'local-player',
-            originX,
-            originY,
-            shot.aimAngle,
-            shot.tension,
-            shot.potionColor ?? 'green',
-            shot.potionPalette,
-          );
-        } else if (shot.kind === 'SWORD' && shot.consumedSupportSide) {
-          const launchedSword = this.inventory.dropFromHand(shot.consumedSupportSide);
-          if (launchedSword) {
-            this.projectiles.spawnSwordShot(
-              'local-player',
-              originX,
-              originY,
-              shot.aimAngle,
-              shot.tension,
-              launchedSword,
-              buffMods.damageMultiplier,
-            );
-          }
-        }
-        this.eventBus.emit('player:bowTwang', {
-          tension: shot.tension,
-          isHeavy: shot.kind === 'SWORD',
-        });
       }
     } else {
       this.dualHands.releaseHands();

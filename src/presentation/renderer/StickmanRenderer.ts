@@ -103,7 +103,7 @@ export class StickmanRenderer {
     hands: DualHandPoseOverride,
     style: StickmanVisualStyle = DEFAULT_STYLE,
   ): void {
-    const pose = this.resolvePose(player, hands);
+    const pose = this.resolvePose(player, hands, style);
     const screenPos = camera.worldToScreenInto(
       player.position.x,
       player.position.y,
@@ -177,27 +177,7 @@ export class StickmanRenderer {
     this.drawHandTrail(ctx, hands.leftHand);
     this.drawHandTrail(ctx, hands.rightHand);
 
-    // 4.5. Aljava de couro presa nas costas (sem adicionar ombro no stickman! — Pack 3/13)
-    if (style.quiverArrowCount !== undefined) {
-      const facingSign = Math.sin(player.yaw) >= 0 ? 1 : -1;
-      const crouchDrop = player.crouchAmount * 36;
-      const runTilt =
-        player.locomotionState === 'SPRINT' || player.locomotionState === 'SPRINT_LAUNCH'
-          ? facingSign * 0.42
-          : player.locomotionState === 'WALK'
-            ? facingSign * 0.16
-            : facingSign * 0.08;
-      this.drawBackQuiver(
-        ctx,
-        -facingSign * 14,
-        -122 + crouchDrop,
-        runTilt - facingSign * 0.34,
-        style.quiverArrowCount,
-        style.quiverMaxArrows ?? 16,
-      );
-    }
-
-    // 5. Corpo articulado + itens equipados + fragmentos ordenados em Z real
+    // 5. Corpo articulado + Aljava 3D real + itens equipados ordenados em Z real
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -293,6 +273,114 @@ export class StickmanRenderer {
         ctx.fillStyle = mainHeadColor;
         ctx.fill();
         ctx.restore();
+      } else if (item.kind === 'quiverCone') {
+        // Silhueta tangente dinâmica 3D fiel às animações validadas do Gravin!
+        const dx = item.botTip[0] - item.topC[0];
+        const dy = item.botTip[1] - item.topC[1];
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        let leftP = item.rim[0];
+        let rightP = item.rim[0];
+        let minS = Infinity;
+        let maxS = -Infinity;
+        for (let r = 0; r < item.rim.length; r++) {
+          const q = item.rim[r];
+          const sc = (q[0] - item.topC[0]) * nx + (q[1] - item.topC[1]) * ny;
+          if (sc < minS) {
+            minS = sc;
+            leftP = q;
+          }
+          if (sc > maxS) {
+            maxS = sc;
+            rightP = q;
+          }
+        }
+        const bw = 2.8 * item.botScale;
+        const bLx = item.botTip[0] - nx * bw;
+        const bLy = item.botTip[1] - ny * bw;
+        const bRx = item.botTip[0] + nx * bw;
+        const bRy = item.botTip[1] + ny * bw;
+        const tipEndX = item.botTip[0] + (dx / len) * 2.4 * item.botScale;
+        const tipEndY = item.botTip[1] + (dy / len) * 2.4 * item.botScale;
+
+        // 1. Corpo cônico de couro + sombra lateral
+        ctx.beginPath();
+        ctx.moveTo(leftP[0], leftP[1]);
+        ctx.lineTo(rightP[0], rightP[1]);
+        ctx.lineTo(bRx, bRy);
+        ctx.quadraticCurveTo(tipEndX, tipEndY, bLx, bLy);
+        ctx.closePath();
+        ctx.fillStyle = '#7f543c';
+        ctx.fill();
+        ctx.strokeStyle = '#2a1a11';
+        ctx.lineWidth = Math.max(1.4, 1.8 * item.topScale);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(item.topC[0], item.topC[1]);
+        ctx.lineTo(rightP[0], rightP[1]);
+        ctx.lineTo(bRx, bRy);
+        ctx.lineTo(tipEndX, tipEndY);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(94, 58, 39, 0.5)';
+        ctx.fill();
+
+        // 2. Boca oval escura 3D (16 vértices)
+        ctx.beginPath();
+        ctx.moveTo(item.rim[0][0], item.rim[0][1]);
+        for (let r = 1; r < item.rim.length; r++) {
+          ctx.lineTo(item.rim[r][0], item.rim[r][1]);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#3b2315';
+        ctx.fill();
+        ctx.strokeStyle = '#2a1a11';
+        ctx.lineWidth = Math.max(1.2, 1.5 * item.topScale);
+        ctx.stroke();
+
+        // 3. Flechas reais saindo pela boca da aljava 3D (proporcional à contagem!)
+        for (let a = 0; a < item.arrows.length; a++) {
+          const ar = item.arrows[a];
+          ctx.strokeStyle = '#a46c44';
+          ctx.lineWidth = Math.max(1.6, 2.5 * ar.scale);
+          ctx.beginPath();
+          ctx.moveTo(ar.base[0], ar.base[1]);
+          ctx.lineTo(ar.tip[0], ar.tip[1]);
+          ctx.stroke();
+
+          const adx = ar.tip[0] - ar.base[0];
+          const ady = ar.tip[1] - ar.base[1];
+          const aLen = Math.hypot(adx, ady) || 1;
+          const ux = adx / aLen;
+          const uy = ady / aLen;
+          const px = -uy;
+          const py = ux;
+          const fW = 3.2 * ar.scale;
+          const fL = 6.0 * ar.scale;
+          ctx.fillStyle = '#fafafa';
+          ctx.strokeStyle = '#141414';
+          ctx.lineWidth = Math.max(1.0, 1.3 * ar.scale);
+          ctx.beginPath();
+          ctx.moveTo(ar.tip[0] + ux * 2 * ar.scale, ar.tip[1] + uy * 2 * ar.scale);
+          ctx.lineTo(ar.tip[0] - ux * fL - px * fW, ar.tip[1] - uy * fL - py * fW);
+          ctx.lineTo(ar.tip[0] - ux * fL + px * fW, ar.tip[1] - uy * fL + py * fW);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      } else if (item.kind === 'quiverStrap') {
+        // Alça única de couro 3D contornando pescoço e peito (contorno escuro + miolo marrom)
+        ctx.beginPath();
+        ctx.moveTo(item.p1[0], item.p1[1]);
+        ctx.lineTo(item.p2[0], item.p2[1]);
+        ctx.strokeStyle = '#2a1a11';
+        ctx.lineWidth = item.lineWidth + 1.6;
+        ctx.stroke();
+
+        ctx.strokeStyle = '#7f543c';
+        ctx.lineWidth = item.lineWidth;
+        ctx.stroke();
       } else if (item.kind === 'frag') {
         ctx.save();
         ctx.translate(item.x, item.y);
@@ -802,70 +890,6 @@ export class StickmanRenderer {
   }
 
   /**
-   * Desenha a Aljava de couro nas costas do personagem (SEM adicionar ombro!),
-   * exibindo visualmente a quantidade real de flechas saindo pela boca da aljava!
-   */
-  private drawBackQuiver(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    angle: number,
-    arrowCount: number,
-    maxArrows: number,
-  ): void {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle);
-
-    // Flechas visíveis saindo pela boca superior da aljava (proporcional à contagem real!)
-    const visibleArrows =
-      arrowCount <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((arrowCount / Math.max(1, maxArrows)) * 4)));
-    for (let i = 0; i < visibleArrows; i++) {
-      const ox = (i - (visibleArrows - 1) * 0.5) * 4.5;
-      ctx.strokeStyle = '#a46c44';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(ox, -16);
-      ctx.lineTo(ox * 1.35, -34);
-      ctx.stroke();
-
-      ctx.fillStyle = '#fafafa';
-      ctx.strokeStyle = '#141414';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(ox * 1.35, -37);
-      ctx.lineTo(ox * 1.35 - 3.5, -28);
-      ctx.lineTo(ox * 1.35 + 3.5, -28);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Corpo cônico de couro da aljava
-    ctx.beginPath();
-    ctx.moveTo(-10, -18);
-    ctx.lineTo(10, -18);
-    ctx.lineTo(6, 22);
-    ctx.quadraticCurveTo(0, 26, -6, 22);
-    ctx.closePath();
-    ctx.fillStyle = '#7d4f32';
-    ctx.fill();
-    ctx.strokeStyle = '#1b1713';
-    ctx.lineWidth = 2.4;
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-
-    // Boca superior escura da aljava
-    ctx.beginPath();
-    ctx.ellipse(0, -18, 10, 3.5, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#4e2f1b';
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.restore();
-  }
-
-  /**
    * Desenha uma flecha artesanal (haste de madeira, ponta cinza metálica e penas brancas
    * com contorno preto — fiel ao esboço enviado pelo jogador!).
    */
@@ -919,7 +943,16 @@ export class StickmanRenderer {
   private resolvePose(
     player: Player,
     handsOverride: DualHandPoseOverride,
+    style: StickmanVisualStyle,
   ): RenderableStickmanPose {
+    const isRunning =
+      player.locomotionState === 'SPRINT' ||
+      player.locomotionState === 'SPRINT_LAUNCH' ||
+      player.locomotionState === 'ACCEL' ||
+      player.locomotionState === 'SKID_TURN' ||
+      player.locomotionState === 'PIVOT_3D';
+    const isWalking = player.locomotionState === 'WALK';
+
     const poseHands: DualHandPoseOverride = {
       ...handsOverride,
       crouchAmount: player.crouchAmount,
@@ -927,6 +960,22 @@ export class StickmanRenderer {
       hitRecoilDirX: player.hitRecoilDirX,
       hitRecoilDirY: player.hitRecoilDirY,
       blockRecoil: player.blockRecoil,
+      quiver:
+        style.quiverArrowCount !== undefined
+          ? {
+              arrowCount: style.quiverArrowCount,
+              maxArrows: style.quiverMaxArrows ?? 16,
+              yaw:
+                player.locomotionState === 'GUARD_STANCE'
+                  ? player.guardAimYaw
+                  : player.yaw,
+              cycleU: player.cycleU,
+              mode: isRunning ? 'RUN' : isWalking ? 'WALK' : 'IDLE',
+              bankDeg: player.bankDeg,
+              turnDir: player.turnDir,
+              breathTime: player.idleTime,
+            }
+          : undefined,
     };
 
     switch (player.locomotionState) {

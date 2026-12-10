@@ -105,6 +105,17 @@ export interface DustPuff {
   opacity: number;
 }
 
+export interface QuiverPoseSpec {
+  arrowCount: number;
+  maxArrows: number;
+  yaw: number;
+  cycleU: number;
+  mode: 'IDLE' | 'WALK' | 'RUN';
+  bankDeg: number;
+  turnDir: 1 | -1;
+  breathTime: number;
+}
+
 export interface DualHandPoseOverride {
   leftHand: Hand;
   rightHand: Hand;
@@ -117,6 +128,8 @@ export interface DualHandPoseOverride {
   hitRecoilDirY?: number;
   /** Refinamento de Combate: absorção corporal ao bloquear no escudo (0..1) */
   blockRecoil?: number;
+  /** Pack 3/13: Aljava Cônica 3D real do Gravin (zero ombro extra, Z-sorted em 360°!) */
+  quiver?: QuiverPoseSpec;
 }
 
 export type StickmanDrawItem =
@@ -169,6 +182,21 @@ export type StickmanDrawItem =
       scale: number;
       motionMode: HandMotionMode;
       comboReadyGlow: number;
+    }
+  | {
+      kind: 'quiverCone';
+      rim: Vec2[];
+      topC: Vec2;
+      botTip: Vec2;
+      topScale: number;
+      botScale: number;
+      arrows: Array<{ base: Vec2; tip: Vec2; scale: number }>;
+    }
+  | {
+      kind: 'quiverStrap';
+      p1: Vec2;
+      p2: Vec2;
+      lineWidth: number;
     };
 
 export interface RenderableStickmanPose {
@@ -572,6 +600,246 @@ function applyCombatRecoilToSkeleton3D(
   }
 }
 
+/**
+ * Pack 3/13 — Aljava Cônica 3D fiel às animações validadas do Gravin (horizontal e circular 360°):
+ * - Construída no espaço 3D real do tronco (hipC -> neck) SEM adicionar ombro no stickman;
+ * - Física secundária de pêndulo com atraso de fase (lag), quique vertical, afastamento
+ *   das costas (qGap) e abertura centrífuga nas curvas;
+ * - Aro circular 3D (16 vértices) + ponta cônica + flechas reais saindo da boca +
+ *   alça única de couro segmentada em 3D pelo pescoço/peito, tudo ordenado por Z real!
+ */
+function pushQuiver3DItems(
+  zItems: Array<{ depth: number; item: StickmanDrawItem }>,
+  hipC: Vec3,
+  neck: Vec3,
+  quiver: QuiverPoseSpec,
+): void {
+  const yaw = quiver.yaw;
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const u0 = quiver.cycleU;
+  const isWalk = quiver.mode === 'WALK';
+  const isRun = quiver.mode === 'RUN';
+
+  // Vetor da coluna no espaço local do corpo (desfaz rotação yaw para ler inclinação real `lean`)
+  const spWx = neck[0] - hipC[0];
+  const spWy = neck[1] - hipC[1];
+  const spWz = neck[2] - hipC[2];
+  const spLen = Math.hypot(spWx, spWy, spWz) || C.TORSO;
+  const spFwd = (spWx * sy + spWz * cy) / spLen;
+  const spUp = spWy / spLen;
+  const lean = Math.atan2(spFwd, Math.max(0.15, spUp));
+
+  // Física secundária fiel ao Gravin (Aljava na Movimentacao + Ciclo de Corrida 360°)
+  let qSwingDeg = 0;
+  let qLift = 0;
+  let qGap = 7.2;
+  let qLatSwing = 0;
+  let pivLatOff = 0;
+
+  if (isRun) {
+    const lag = u0 - C.s * 0.5 - 0.13;
+    qSwingDeg = -9.5 + 17.5 * Math.sin(2 * TAU * lag) + 4.5 * Math.cos(TAU * (u0 - 0.16));
+    qLift = 5.4 * Math.cos(2 * TAU * lag);
+    qGap = 9.0 + 4.6 * (0.5 + 0.5 * Math.cos(2 * TAU * lag));
+    const cent = quiver.bankDeg > 0.2 ? clamp(quiver.bankDeg / 11.0, 0, 1.2) * quiver.turnDir : 0;
+    qLatSwing = (12.0 * Math.cos(TAU * (u0 - 0.18)) - 8.0 * cent) * DEG;
+    pivLatOff = 4.2 * Math.cos(TAU * (u0 - 0.2)) - 3.5 * cent;
+  } else if (isWalk) {
+    const lag = u0 - 0.2 - 0.11;
+    qSwingDeg = 7.8 * Math.sin(2 * TAU * lag) + 3.0 * Math.cos(TAU * (u0 - 0.18));
+    qLift = 2.6 * Math.cos(2 * TAU * lag);
+    qGap = 7.5 + 1.8 * (0.5 + 0.5 * Math.cos(2 * TAU * lag));
+    const cent = quiver.bankDeg > 0.2 ? clamp(quiver.bankDeg / 5.5, 0, 1.2) * quiver.turnDir : 0;
+    qLatSwing = (6.0 * Math.cos(TAU * (u0 - 0.18)) - 3.8 * cent) * DEG;
+    pivLatOff = 2.4 * Math.cos(TAU * (u0 - 0.2)) - 1.8 * cent;
+  } else {
+    // Idle / Guarda: respiração sutil natural na aljava
+    const breath = Math.sin(quiver.breathTime * 2.1);
+    qSwingDeg = 1.6 * breath;
+    qLift = 0.8 * breath;
+    qGap = 7.2 + 0.5 * breath;
+    qLatSwing = 1.2 * Math.cos(quiver.breathTime * 1.3) * DEG;
+  }
+
+  // Converte pontos locais do tronco para mundo 3D ancorados em hipC/neck reais
+  const toWorld = (base: Vec3, lx: number, ly: number, lz: number): Vec3 => [
+    base[0] + lx * cy + lz * sy,
+    base[1] + ly,
+    base[2] - lx * sy + lz * cy,
+  ];
+
+  const spY = Math.cos(lean);
+  const spZ = Math.sin(lean);
+  const bnY = Math.sin(lean);
+  const bnZ = -Math.cos(lean);
+
+  // Ponto superior das costas (92% da coluna, exatamente como no Gravin!)
+  const shCWorld: Vec3 = [
+    lerp(hipC[0], neck[0], 0.92),
+    lerp(hipC[1], neck[1], 0.92),
+    lerp(hipC[2], neck[2], 0.92),
+  ];
+
+  const pivW = toWorld(
+    shCWorld,
+    pivLatOff,
+    bnY * qGap - spY * 5.0 + qLift,
+    bnZ * qGap - spZ * 5.0,
+  );
+
+  const qPitch = lean + (12.0 + qSwingDeg) * DEG;
+  const axLen =
+    Math.hypot(
+      Math.sin(qLatSwing),
+      -Math.cos(qPitch) * Math.cos(qLatSwing),
+      -Math.sin(qPitch) * Math.cos(qLatSwing),
+    ) || 1;
+  const axL: Vec3 = [
+    Math.sin(qLatSwing) / axLen,
+    (-Math.cos(qPitch) * Math.cos(qLatSwing)) / axLen,
+    (-Math.sin(qPitch) * Math.cos(qLatSwing)) / axLen,
+  ];
+  const ref: Vec3 = Math.abs(axL[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0];
+  // Cross products para montar a base ortonormal (uRimL, vRimL) da boca circular 3D
+  const uRaw: Vec3 = [
+    axL[1] * ref[2] - axL[2] * ref[1],
+    axL[2] * ref[0] - axL[0] * ref[2],
+    axL[0] * ref[1] - axL[1] * ref[0],
+  ];
+  const uLen = Math.hypot(uRaw[0], uRaw[1], uRaw[2]) || 1;
+  const uRimL: Vec3 = [uRaw[0] / uLen, uRaw[1] / uLen, uRaw[2] / uLen];
+  const vRaw: Vec3 = [
+    axL[1] * uRimL[2] - axL[2] * uRimL[1],
+    axL[2] * uRimL[0] - axL[0] * uRimL[2],
+    axL[0] * uRimL[1] - axL[1] * uRimL[0],
+  ];
+  const vLen = Math.hypot(vRaw[0], vRaw[1], vRaw[2]) || 1;
+  const vRimL: Vec3 = [vRaw[0] / vLen, vRaw[1] / vLen, vRaw[2] / vLen];
+  const backDirL: Vec3 = [0, Math.sin(qPitch), -Math.cos(qPitch)];
+
+  const mouthR = 10.5;
+  const coneLen = 47.0;
+
+  const addLocalToPiv = (lx: number, ly: number, lz: number): Vec3 =>
+    toWorld(pivW, lx, ly, lz);
+
+  const topOff: Vec3 = [
+    axL[0] * -10.0 + backDirL[0] * (mouthR * 0.85),
+    axL[1] * -10.0 + backDirL[1] * (mouthR * 0.85),
+    axL[2] * -10.0 + backDirL[2] * (mouthR * 0.85),
+  ];
+  const botOff: Vec3 = [
+    topOff[0] + axL[0] * coneLen - backDirL[0] * (mouthR * 0.48),
+    topOff[1] + axL[1] * coneLen - backDirL[1] * (mouthR * 0.48),
+    topOff[2] + axL[2] * coneLen - backDirL[2] * (mouthR * 0.48),
+  ];
+
+  const topCP = proj(addLocalToPiv(topOff[0], topOff[1], topOff[2]));
+  const botP = proj(addLocalToPiv(botOff[0], botOff[1], botOff[2]));
+
+  // Aro circular 3D (16 vértices projetados pela câmera 26°)
+  const rim: Vec2[] = [];
+  for (let i = 0; i < 16; i++) {
+    const ang = (i / 16) * TAU;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const ptW = addLocalToPiv(
+      topOff[0] + (uRimL[0] * ca + vRimL[0] * sa) * mouthR,
+      topOff[1] + (uRimL[1] * ca + vRimL[1] * sa) * mouthR,
+      topOff[2] + (uRimL[2] * ca + vRimL[2] * sa) * mouthR,
+    );
+    const pr = proj(ptW);
+    rim.push([pr[0], pr[1]]);
+  }
+
+  // Flechas reais saindo pela boca da aljava 3D (0 se vazia; 1..4 proporcional ao estoque!)
+  const visibleArrows =
+    quiver.arrowCount <= 0
+      ? 0
+      : Math.min(
+          4,
+          Math.max(1, Math.ceil((quiver.arrowCount / Math.max(1, quiver.maxArrows)) * 4)),
+        );
+  const arrows: Array<{ base: Vec2; tip: Vec2; scale: number }> = [];
+  for (let a = 0; a < visibleArrows; a++) {
+    const spread = (a - (visibleArrows - 1) * 0.5) * 3.6;
+    const ang = (a / Math.max(1, visibleArrows)) * TAU + 0.4;
+    const bPt = addLocalToPiv(
+      topOff[0] + uRimL[0] * spread + vRimL[0] * Math.sin(ang) * 2.5,
+      topOff[1] + uRimL[1] * spread + vRimL[1] * Math.sin(ang) * 2.5,
+      topOff[2] + uRimL[2] * spread + vRimL[2] * Math.sin(ang) * 2.5,
+    );
+    const tPt = addLocalToPiv(
+      topOff[0] - axL[0] * 17.5 + uRimL[0] * (spread * 1.45),
+      topOff[1] - axL[1] * 17.5 + uRimL[1] * (spread * 1.45),
+      topOff[2] - axL[2] * 17.5 + uRimL[2] * (spread * 1.45),
+    );
+    const bp = proj(bPt);
+    const tp = proj(tPt);
+    arrows.push({ base: [bp[0], bp[1]], tip: [tp[0], tp[1]], scale: tp[2] });
+  }
+
+  zItems.push({
+    depth: (topCP[3] + botP[3]) * 0.5,
+    item: {
+      kind: 'quiverCone',
+      rim,
+      topC: [topCP[0], topCP[1]],
+      botTip: [botP[0], botP[1]],
+      topScale: topCP[2],
+      botScale: botP[2],
+      arrows,
+    },
+  });
+
+  // Alça única de couro em 3D: sai da borda frontal superior -> contorna pescoço pela frente -> peito -> ponta inferior
+  const strapPts: ProjPt[] = [
+    proj(
+      addLocalToPiv(
+        topOff[0] + axL[0] * 5.0 - backDirL[0] * (mouthR * 0.85),
+        topOff[1] + axL[1] * 5.0 - backDirL[1] * (mouthR * 0.85),
+        topOff[2] + axL[2] * 5.0 - backDirL[2] * (mouthR * 0.85),
+      ),
+    ),
+    proj(toWorld(neck, 7.2, 2.2, 3.2)),
+    proj(toWorld(neck, 1.0, -4.0, 9.2)),
+    proj(
+      toWorld(
+        [
+          lerp(hipC[0], neck[0], 0.54),
+          lerp(hipC[1], neck[1], 0.54),
+          lerp(hipC[2], neck[2], 0.54),
+        ],
+        -3.8,
+        0,
+        8.5,
+      ),
+    ),
+    proj(
+      addLocalToPiv(
+        botOff[0] - axL[0] * 5.0,
+        botOff[1] - axL[1] * 5.0,
+        botOff[2] - axL[2] * 5.0,
+      ),
+    ),
+  ];
+
+  for (let i = 0; i < strapPts.length - 1; i++) {
+    const a = strapPts[i];
+    const b = strapPts[i + 1];
+    zItems.push({
+      depth: (a[3] + b[3]) * 0.5 - 1.5,
+      item: {
+        kind: 'quiverStrap',
+        p1: [a[0], a[1]],
+        p2: [b[0], b[1]],
+        lineWidth: Math.max(2.0, 3.3 * ((a[2] + b[2]) * 0.5)),
+      },
+    });
+  }
+}
+
 function projectSkeletonToPose(
   sk: Skeleton3D,
   shadowBaseRx: number,
@@ -897,6 +1165,11 @@ function projectSkeletonToPose(
         opacity: frag.opacity,
       },
     });
+  }
+
+  // Aljava Cônica 3D real do Gravin (Z-sorted junto com tronco, cabeça e braços!)
+  if (handsOverride?.quiver) {
+    pushQuiver3DItems(zItems, sk.hipC, sk.neck, handsOverride.quiver);
   }
 
   // Painter's algorithm: maior depth (mais distante da câmera) desenha primeiro
@@ -2581,6 +2854,10 @@ export function computeCombatGuardPose(
         },
       },
     );
+  }
+
+  if (handsOverride?.quiver) {
+    pushQuiver3DItems(zItems, hipC, neck, handsOverride.quiver);
   }
 
   zItems.sort((a, b) => b.depth - a.depth);
