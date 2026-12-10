@@ -20,11 +20,19 @@
 
 import type {
   BowDrawDirection,
+  CameraRotationMode,
   CrouchKeyBinding,
   GameSettings,
 } from '../../core/settings/GameSettings.ts';
 import type { MenuBackgroundRenderer } from '../../presentation/renderer/MenuBackgroundRenderer.ts';
 import type { ScreenContext, ScreenId, ScreenState } from '../ScreenState.ts';
+
+function formatSmoothnessLabel(val: number): string {
+  if (val <= 0.3) return `${Math.round(val * 100)}% (Inércia longa)`;
+  if (val <= 0.65) return `${Math.round(val * 100)}% (Suave)`;
+  if (val <= 0.88) return `${Math.round(val * 100)}% (Rápida)`;
+  return `${Math.round(val * 100)}% (Seca/Linear)`;
+}
 
 /**
  * Monta os controles interativos de Configurações dentro de qualquer container.
@@ -92,6 +100,45 @@ export function mountSettingsControls(
             <option value="INWARD" ${snap.bowDrawDirection === 'INWARD' ? 'selected' : ''}>Maior → Tracejado (Puxar p/ centro)</option>
           </select>
         </label>
+
+        <label class="toggle-row">
+          <span>Rotação de Câmera 2.5D (IHC)</span>
+          <select id="select-camera-rot" class="settings-select">
+            <option value="SCROLL" ${snap.cameraRotationMode === 'SCROLL' ? 'selected' : ''}>Scroll do Mouse (8 sentidos)</option>
+            <option value="SHIELD_AUTO" ${snap.cameraRotationMode === 'SHIELD_AUTO' ? 'selected' : ''}>Predominância do Escudo (+ Scroll)</option>
+            <option value="OFF" ${snap.cameraRotationMode === 'OFF' ? 'selected' : ''}>Desativada (IHC · Câmera Fixa)</option>
+          </select>
+        </label>
+
+        <label class="slider-row">
+          <span class="slider-header">
+            <span>Passo da Rotação (Sensibilidade do Scroll)</span>
+            <span id="val-cam-step">${Math.round(snap.cameraRotationStepDeg)}°</span>
+          </span>
+          <input
+            type="range"
+            id="input-cam-step"
+            min="15"
+            max="90"
+            step="5"
+            value="${Math.round(snap.cameraRotationStepDeg)}"
+          />
+        </label>
+
+        <label class="slider-row">
+          <span class="slider-header">
+            <span>Resposta da Rotação (Inércia Pesada ← → Seca/Linear)</span>
+            <span id="val-cam-smooth">${formatSmoothnessLabel(snap.cameraRotationSmoothness)}</span>
+          </span>
+          <input
+            type="range"
+            id="input-cam-smooth"
+            min="0.15"
+            max="1.00"
+            step="0.05"
+            value="${snap.cameraRotationSmoothness.toFixed(2)}"
+          />
+        </label>
       </div>
 
       <div class="settings-group">
@@ -152,6 +199,11 @@ export function mountSettingsControls(
         </label>
 
         <label class="toggle-row">
+          <span>Vinheta de conforto ao girar câmera (anti-tontura)</span>
+          <input type="checkbox" id="toggle-comfort-vignette" ${snap.visuals.cameraComfortVignette ? 'checked' : ''} />
+        </label>
+
+        <label class="toggle-row">
           <span>UI do sistema (informações nos cantos e status das mãos)</span>
           <input type="checkbox" id="toggle-system-ui" ${snap.visuals.systemUi ? 'checked' : ''} />
         </label>
@@ -188,6 +240,29 @@ export function mountSettingsControls(
         const val = (e.target as HTMLSelectElement).value as BowDrawDirection;
         settings.setBowDrawDirection(val);
       });
+
+    container
+      .querySelector<HTMLSelectElement>('#select-camera-rot')!
+      .addEventListener('change', (e) => {
+        const val = (e.target as HTMLSelectElement).value as CameraRotationMode;
+        settings.setCameraRotationMode(val);
+      });
+
+    const inputCamStep = container.querySelector<HTMLInputElement>('#input-cam-step')!;
+    const valCamStep = container.querySelector<HTMLSpanElement>('#val-cam-step')!;
+    inputCamStep.addEventListener('input', () => {
+      const deg = Number.parseInt(inputCamStep.value, 10);
+      settings.setCameraRotationStepDeg(deg);
+      valCamStep.textContent = `${deg}°`;
+    });
+
+    const inputCamSmooth = container.querySelector<HTMLInputElement>('#input-cam-smooth')!;
+    const valCamSmooth = container.querySelector<HTMLSpanElement>('#val-cam-smooth')!;
+    inputCamSmooth.addEventListener('input', () => {
+      const val = Number.parseFloat(inputCamSmooth.value);
+      settings.setCameraRotationSmoothness(val);
+      valCamSmooth.textContent = formatSmoothnessLabel(val);
+    });
 
     const inputSfx = container.querySelector<HTMLInputElement>('#input-vol-sfx')!;
     const valSfx = container.querySelector<HTMLSpanElement>('#val-vol-sfx')!;
@@ -227,6 +302,15 @@ export function mountSettingsControls(
       .querySelector<HTMLInputElement>('#toggle-sparks')!
       .addEventListener('change', (e) => {
         settings.setVisualEffect('clashSparks', (e.target as HTMLInputElement).checked);
+      });
+
+    container
+      .querySelector<HTMLInputElement>('#toggle-comfort-vignette')!
+      .addEventListener('change', (e) => {
+        settings.setVisualEffect(
+          'cameraComfortVignette',
+          (e.target as HTMLInputElement).checked,
+        );
       });
 
     container

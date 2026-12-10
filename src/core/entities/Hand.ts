@@ -380,6 +380,35 @@ export class Hand {
   }
 
   /**
+   * Rotaciona todos os vetores 2D da mão (posição, alvo, velocidade, deflexão e ângulo do item)
+   * por um ângulo `(cosA, sinA, angleDelta)` — usado em Pack 4/13 para converter entre
+   * screen-space e world-space em zero alocação!
+   */
+  public rotateSpace(cosA: number, sinA: number, angleDelta: number): void {
+    const cx = this.currentX;
+    const cy = this.currentY;
+    this.currentX = cx * cosA - cy * sinA;
+    this.currentY = cx * sinA + cy * cosA;
+
+    const tx = this.targetX;
+    const ty = this.targetY;
+    this.targetX = tx * cosA - ty * sinA;
+    this.targetY = tx * sinA + ty * cosA;
+
+    const vx = this.vx;
+    const vy = this.vy;
+    this.vx = vx * cosA - vy * sinA;
+    this.vy = vx * sinA + vy * cosA;
+
+    const dvx = this.deflectVx;
+    const dvy = this.deflectVy;
+    this.deflectVx = dvx * cosA - dvy * sinA;
+    this.deflectVy = dvx * sinA + dvy * cosA;
+
+    this.itemAngle += angleDelta;
+  }
+
+  /**
    * Atualiza suavemente a esticada automática da mão vazia em direção a um drop
    * no chão (Etapa 6.2). Se targetBlend === 0, relaxa suavemente de volta à
    * animação natural do corpo.

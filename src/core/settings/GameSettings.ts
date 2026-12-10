@@ -26,6 +26,8 @@ export interface VisualEffectsSettings {
   windVisuals: boolean;
   /** Faíscas de fogo geradas quando espadas se chocam em alta velocidade */
   clashSparks: boolean;
+  /** Vinheta periférica suave durante a rotação da câmera (protocolo anti-tontura) */
+  cameraComfortVignette: boolean;
   /** Exibe ou oculta os painéis de telemetria/atalhos (UI do sistema) no jogo */
   systemUi: boolean;
 }
@@ -38,6 +40,7 @@ export interface VisualEffectsSettings {
  */
 export type CrouchKeyBinding = 'BOTH' | 'Space' | 'KeyC';
 export type BowDrawDirection = 'OUTWARD' | 'INWARD';
+export type CameraRotationMode = 'SCROLL' | 'SHIELD_AUTO' | 'OFF';
 
 /**
  * Estrutura pura (serializável em JSON) com todas as preferências do jogo.
@@ -55,6 +58,12 @@ export interface GameSettingsData {
   crouchKey: CrouchKeyBinding;
   /** Sentido da puxada do arco: OUTWARD (tracejado -> maior) ou INWARD (maior -> tracejado) */
   bowDrawDirection: BowDrawDirection;
+  /** Rotação de câmera 2.5D (Pack 4/13 + IHC acessibilidade): SCROLL, SHIELD_AUTO ou OFF */
+  cameraRotationMode: CameraRotationMode;
+  /** Passo angular em graus por clique do scroll (15° a 90°, padrão 45°) */
+  cameraRotationStepDeg: number;
+  /** Resposta/suavidade da rotação (0.15 = inércia pesada e lenta, 1.00 = resposta seca/linear) */
+  cameraRotationSmoothness: number;
   /** Chaves individuais dos efeitos visuais e pós-processamento */
   visuals: VisualEffectsSettings;
 }
@@ -82,11 +91,15 @@ export function createDefaultSettings(): GameSettingsData {
     musicVolume: 0.6,
     crouchKey: 'BOTH',
     bowDrawDirection: 'OUTWARD',
+    cameraRotationMode: 'SCROLL',
+    cameraRotationStepDeg: 45,
+    cameraRotationSmoothness: 0.55,
     visuals: {
       grassMotion: true,
       screenShake: true,
       windVisuals: true,
       clashSparks: true,
+      cameraComfortVignette: true,
       systemUi: true,
     },
   };
@@ -148,6 +161,26 @@ export class GameSettings {
         raw?.bowDrawDirection === 'OUTWARD' || raw?.bowDrawDirection === 'INWARD'
           ? raw.bowDrawDirection
           : defaults.bowDrawDirection,
+      cameraRotationMode:
+        raw?.cameraRotationMode === 'SCROLL' ||
+        raw?.cameraRotationMode === 'SHIELD_AUTO' ||
+        raw?.cameraRotationMode === 'OFF'
+          ? raw.cameraRotationMode
+          : defaults.cameraRotationMode,
+      cameraRotationStepDeg: clamp(
+        typeof raw?.cameraRotationStepDeg === 'number'
+          ? raw.cameraRotationStepDeg
+          : defaults.cameraRotationStepDeg,
+        15,
+        90,
+      ),
+      cameraRotationSmoothness: clamp(
+        typeof raw?.cameraRotationSmoothness === 'number'
+          ? raw.cameraRotationSmoothness
+          : defaults.cameraRotationSmoothness,
+        0.15,
+        1.0,
+      ),
       visuals: {
         grassMotion:
           typeof rawVisuals?.grassMotion === 'boolean'
@@ -165,6 +198,10 @@ export class GameSettings {
           typeof rawVisuals?.clashSparks === 'boolean'
             ? rawVisuals.clashSparks
             : defaults.visuals.clashSparks,
+        cameraComfortVignette:
+          typeof rawVisuals?.cameraComfortVignette === 'boolean'
+            ? rawVisuals.cameraComfortVignette
+            : defaults.visuals.cameraComfortVignette,
         systemUi:
           typeof rawVisuals?.systemUi === 'boolean'
             ? rawVisuals.systemUi
@@ -210,6 +247,21 @@ export class GameSettings {
 
   public setBowDrawDirection(direction: BowDrawDirection): void {
     this.data.bowDrawDirection = direction;
+    this.notify();
+  }
+
+  public setCameraRotationMode(mode: CameraRotationMode): void {
+    this.data.cameraRotationMode = mode;
+    this.notify();
+  }
+
+  public setCameraRotationStepDeg(deg: number): void {
+    this.data.cameraRotationStepDeg = clamp(Math.round(deg), 15, 90);
+    this.notify();
+  }
+
+  public setCameraRotationSmoothness(value: number): void {
+    this.data.cameraRotationSmoothness = clamp(value, 0.15, 1.0);
     this.notify();
   }
 

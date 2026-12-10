@@ -475,7 +475,11 @@ export class SparkSystem {
     }
 
     ctx.save();
-    ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
+    ctx.translate(width * 0.5, height * 0.5);
+    if (camera.yaw !== 0) {
+      ctx.rotate(-camera.yaw);
+    }
+    ctx.translate(-camera.position.x, -camera.position.y);
     ctx.lineCap = 'round';
 
     // 1. Marcas secas de impacto (ZERO createRadialGradient -> muito mais leve!)

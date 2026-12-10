@@ -32,6 +32,7 @@ import {
   LOCOMOTION_CONSTANTS,
   type Player,
 } from '../../core/entities/Player.ts';
+import { TAU, positiveMod } from '../../core/math/MathUtils.ts';
 import { Vector2 } from '../../core/math/Vector2.ts';
 import {
   computeCombatGuardPose,
@@ -103,7 +104,31 @@ export class StickmanRenderer {
     hands: DualHandPoseOverride,
     style: StickmanVisualStyle = DEFAULT_STYLE,
   ): void {
-    const pose = this.resolvePose(player, hands, style);
+    // NPCs calculam as mãos em world-space: quando a câmera orbital gira, rotaciona
+    // temporariamente as coordenadas visuais por -camera.yaw (zero alocação!) e restaura ao sair.
+    const rotateWorldHands = Boolean(style.isOpponent) && camera.yaw !== 0;
+    const lh = hands.leftHand;
+    const rh = hands.rightHand;
+    const savedLx = lh.currentX;
+    const savedLy = lh.currentY;
+    const savedLa = lh.itemAngle;
+    const savedRx = rh.currentX;
+    const savedRy = rh.currentY;
+    const savedRa = rh.itemAngle;
+
+    if (rotateWorldHands) {
+      const c = camera.getCosYaw();
+      const s = camera.getSinYaw();
+      lh.currentX = savedLx * c + savedLy * s;
+      lh.currentY = -savedLx * s + savedLy * c;
+      lh.itemAngle = savedLa - camera.yaw;
+      rh.currentX = savedRx * c + savedRy * s;
+      rh.currentY = -savedRx * s + savedRy * c;
+      rh.itemAngle = savedRa - camera.yaw;
+    }
+
+    try {
+      const pose = this.resolvePose(player, hands, style, camera);
     const screenPos = camera.worldToScreenInto(
       player.position.x,
       player.position.y,
@@ -444,6 +469,16 @@ export class StickmanRenderer {
     }
 
     ctx.restore();
+    } finally {
+      if (rotateWorldHands) {
+        lh.currentX = savedLx;
+        lh.currentY = savedLy;
+        lh.itemAngle = savedLa;
+        rh.currentX = savedRx;
+        rh.currentY = savedRy;
+        rh.itemAngle = savedRa;
+      }
+    }
   }
 
   private drawHandTrail(ctx: CanvasRenderingContext2D, hand: Hand): void {
@@ -944,6 +979,7 @@ export class StickmanRenderer {
     player: Player,
     handsOverride: DualHandPoseOverride,
     style: StickmanVisualStyle,
+    camera: Camera2D,
   ): RenderableStickmanPose {
     const isRunning =
       player.locomotionState === 'SPRINT' ||
@@ -953,12 +989,30 @@ export class StickmanRenderer {
       player.locomotionState === 'PIVOT_3D';
     const isWalking = player.locomotionState === 'WALK';
 
+    // Rotação orbital 2.5D (Pack 4/13): o boneco e a Aljava 3D giram em relação à câmera
+    // mantendo 100% das animações 360° validadas (zero inclinação 2D!)
+    const camYaw = camera.yaw;
+    const visualYaw = camYaw === 0 ? player.yaw : positiveMod(player.yaw - camYaw, TAU);
+    const visualGuardYaw =
+      camYaw === 0 ? player.guardAimYaw : positiveMod(player.guardAimYaw - camYaw, TAU);
+    const visualSkidYaw =
+      camYaw === 0 ? player.skidOriginYaw : positiveMod(player.skidOriginYaw - camYaw, TAU);
+
+    let recoilDirX = player.hitRecoilDirX;
+    let recoilDirY = player.hitRecoilDirY;
+    if (camYaw !== 0 && (recoilDirX !== 0 || recoilDirY !== 0)) {
+      const c = camera.getCosYaw();
+      const s = camera.getSinYaw();
+      recoilDirX = player.hitRecoilDirX * c + player.hitRecoilDirY * s;
+      recoilDirY = -player.hitRecoilDirX * s + player.hitRecoilDirY * c;
+    }
+
     const poseHands: DualHandPoseOverride = {
       ...handsOverride,
       crouchAmount: player.crouchAmount,
       hitRecoil: player.hitRecoil,
-      hitRecoilDirX: player.hitRecoilDirX,
-      hitRecoilDirY: player.hitRecoilDirY,
+      hitRecoilDirX: recoilDirX,
+      hitRecoilDirY: recoilDirY,
       blockRecoil: player.blockRecoil,
       quiver:
         style.quiverArrowCount !== undefined
@@ -967,8 +1021,8 @@ export class StickmanRenderer {
               maxArrows: style.quiverMaxArrows ?? 16,
               yaw:
                 player.locomotionState === 'GUARD_STANCE'
-                  ? player.guardAimYaw
-                  : player.yaw,
+                  ? visualGuardYaw
+                  : visualYaw,
               cycleU: player.cycleU,
               mode: isRunning ? 'RUN' : isWalking ? 'WALK' : 'IDLE',
               bankDeg: player.bankDeg,
@@ -983,14 +1037,14 @@ export class StickmanRenderer {
         return computeStopAndIdlePose(
           'IDLE',
           player.stopTime,
-          player.yaw,
+          visualYaw,
           player.idleTime,
           poseHands,
         );
       case 'GUARD_STANCE':
         return computeCombatGuardPose(
           {
-            aimYaw: player.guardAimYaw,
+            aimYaw: visualGuardYaw,
             aimElev: player.guardAimElev,
             shieldOn: player.guardShieldOn,
             swordOn: player.guardSwordOn,
@@ -1004,7 +1058,7 @@ export class StickmanRenderer {
       case 'WALK':
         return computeWalk360Pose(
           player.cycleU,
-          player.yaw,
+          visualYaw,
           player.bankDeg,
           player.turnDir,
           player.walkWeight,
@@ -1014,7 +1068,7 @@ export class StickmanRenderer {
         return computeStopAndIdlePose(
           'STOP_DECEL',
           player.stopTime,
-          player.yaw,
+          visualYaw,
           player.idleTime,
           poseHands,
         );
@@ -1022,20 +1076,20 @@ export class StickmanRenderer {
         return computeStopAndIdlePose(
           'STOP_RECOVER',
           player.stopTime,
-          player.yaw,
+          visualYaw,
           player.idleTime,
           poseHands,
         );
       case 'SPRINT_LAUNCH':
         return computeSprintLaunch360Pose(
           player.launchTime,
-          player.yaw,
+          visualYaw,
           poseHands,
         );
       case 'SPRINT':
         return computeSprint360Pose(
           player.cycleU,
-          player.yaw,
+          visualYaw,
           player.bankDeg,
           player.turnDir,
           poseHands,
@@ -1045,7 +1099,7 @@ export class StickmanRenderer {
       case 'ACCEL':
         return computeSkid360Pose(
           player.transitionTime,
-          player.skidOriginYaw,
+          visualSkidYaw,
           poseHands,
         );
     }

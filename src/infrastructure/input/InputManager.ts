@@ -54,12 +54,17 @@ export class InputManager {
   private dropJustPressedFlag = false;
   /** Gatilho de borda de subida para pegar item dropado no chão (tecla F) */
   private pickupJustPressedFlag = false;
+  /** Passos acumulados da rodinha do mouse (Scroll -> girar câmera 2.5D em 8 sentidos!) */
+  private accumulatedWheelSteps = 0;
+  /** Clique do botão do meio do mouse (resetar câmera para o Norte 0°) */
+  private middleClickFlag = false;
 
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private readonly onKeyUp: (e: KeyboardEvent) => void;
   private readonly onMouseMove: (e: MouseEvent) => void;
   private readonly onMouseDown: (e: MouseEvent) => void;
   private readonly onMouseUp: (e: MouseEvent) => void;
+  private readonly onWheel: (e: WheelEvent) => void;
   private readonly onWindowBlur: () => void;
 
   constructor() {
@@ -109,8 +114,11 @@ export class InputManager {
       if (event.button === 0) {
         if (!this.leftMouseDown) this.leftJustPressedFlag = true;
         this.leftMouseDown = true;
-      }
-      if (event.button === 2) {
+      } else if (event.button === 1) {
+        // Botão do meio do mouse reseta a câmera 2.5D para o Norte (0°)
+        event.preventDefault();
+        this.middleClickFlag = true;
+      } else if (event.button === 2) {
         if (!this.rightMouseDown) this.rightJustPressedFlag = true;
         this.rightMouseDown = true;
       }
@@ -127,6 +135,19 @@ export class InputManager {
       }
     };
 
+    this.onWheel = (event: WheelEvent) => {
+      // Não acumula rotação de câmera quando o jogador está rolando menus/configurações
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest('.ui-panel, .inventory-root')
+      ) {
+        return;
+      }
+      if (Math.abs(event.deltaY) > 0) {
+        this.accumulatedWheelSteps += Math.sign(event.deltaY);
+      }
+    };
+
     this.onWindowBlur = () => {
       this.clearAll();
     };
@@ -136,6 +157,7 @@ export class InputManager {
     window.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('blur', this.onWindowBlur);
   }
 
@@ -179,6 +201,20 @@ export class InputManager {
   public consumePickupTrigger(): boolean {
     const triggered = this.pickupJustPressedFlag;
     this.pickupJustPressedFlag = false;
+    return triggered;
+  }
+
+  /** Consome passos acumulados da rodinha do mouse (positivo = scroll p/ baixo, negativo = p/ cima) */
+  public consumeWheelSteps(): number {
+    const steps = this.accumulatedWheelSteps;
+    this.accumulatedWheelSteps = 0;
+    return steps;
+  }
+
+  /** Consome o clique do botão do meio do mouse (resetar câmera para o Norte 0°) */
+  public consumeMiddleClick(): boolean {
+    const triggered = this.middleClickFlag;
+    this.middleClickFlag = false;
     return triggered;
   }
 
@@ -239,6 +275,8 @@ export class InputManager {
     this.inventoryToggleFlag = false;
     this.dropJustPressedFlag = false;
     this.pickupJustPressedFlag = false;
+    this.accumulatedWheelSteps = 0;
+    this.middleClickFlag = false;
   }
 
   public dispose(): void {
@@ -247,6 +285,7 @@ export class InputManager {
     window.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('blur', this.onWindowBlur);
   }
 }

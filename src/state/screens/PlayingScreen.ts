@@ -123,6 +123,16 @@ export class PlayingScreen implements ScreenState {
   private drinkGlugCooldown = 0;
   private speedWindCooldown = 0;
   private skidDustCooldown = 0;
+  /** Temporizador e trava de disparo único para SHIELD_AUTO (gira 1× até o mouse mudar de ponto!) */
+  private shieldAutoHoldTimer = 0;
+  private shieldAutoLastSign = 0;
+  private shieldAutoLocked = false;
+  private shieldAutoLockMouseX = 0;
+  private shieldAutoLockMouseY = 0;
+  /** Canvas offscreen pré-renderizado 1× para Vinheta Periférica de Conforto (anti-tontura, 0 alocação/frame!) */
+  private comfortVignetteCanvas: HTMLCanvasElement | null = null;
+  /** Scratch de tela para ordenação 2.5D do oponente (zero alocação em render!) */
+  private readonly oppScreenScratch = new Vector2(0, 0);
 
   // Camada presentation/ (Renderização, Pós-Processamento, Áudio e UI)
   private readonly camera: Camera2D;
@@ -208,6 +218,7 @@ export class PlayingScreen implements ScreenState {
     });
     this.playerCombatantScratch = {
       id: 'local-player',
+      handsInScreenSpace: true,
       position: this.player.position,
       velocity: this.player.velocity,
       crouchAmount: 0,
@@ -305,6 +316,10 @@ export class PlayingScreen implements ScreenState {
     this.opponent.delayedHealth = this.opponent.maxHealth;
 
     this.camera.snapTo(this.player.position);
+    this.camera.snapYawToZero();
+    this.shieldAutoHoldTimer = 0;
+    this.shieldAutoLastSign = 0;
+    this.shieldAutoLocked = false;
 
     this.unsubscribeInventory = this.inventory.subscribe(() => {
       this.dualHands.syncInventory(
@@ -326,6 +341,8 @@ export class PlayingScreen implements ScreenState {
     this.input.consumeInventoryToggle();
     this.input.consumeDropTrigger();
     this.input.consumePickupTrigger();
+    this.input.consumeWheelSteps();
+    this.input.consumeMiddleClick();
 
     this.appLifecycle.setSaveDataProvider(() => ({
       playerPosition: {
@@ -505,9 +522,102 @@ export class PlayingScreen implements ScreenState {
     }
 
     const isPlayingActive = this.overlayMode === 'CLOSED';
+    const settingsSnap = this.settings.getSnapshot();
+
+    // Pack 4/13 — Controle da Câmera Orbital 2.5D (SCROLL / SHIELD_AUTO / OFF IHC)
+    const wheelSteps = this.input.consumeWheelSteps();
+    const middleClick = this.input.consumeMiddleClick();
+    if (settingsSnap.cameraRotationMode === 'OFF') {
+      // Acessibilidade IHC: trava suavemente no Norte (0°), zero rotação de tela!
+      this.camera.resetYaw();
+      this.shieldAutoHoldTimer = 0;
+      this.shieldAutoLastSign = 0;
+      this.shieldAutoLocked = false;
+    } else if (isPlayingActive) {
+      if (wheelSteps !== 0) {
+        // Passo angular configurável nas Configurações (15° a 90°, padrão 45°)
+        this.camera.rotateTargetBy(wheelSteps * settingsSnap.cameraRotationStepDeg * DEG);
+        this.shieldAutoHoldTimer = 0;
+      }
+      if (middleClick) {
+        this.camera.resetYaw();
+        this.shieldAutoHoldTimer = 0;
+      }
+
+      if (settingsSnap.cameraRotationMode === 'SHIELD_AUTO') {
+        // Predominância do Escudo (CORRIGIDO): dispara APENAS UMA VEZ enquanto o mouse
+        // estiver parado naquele ponto — só libera nova rotação quando o jogador solta o
+        // escudo ou move o mouse claramente (> 38px) para outro ponto!
+        const lh = this.dualHands.leftHand;
+        const rh = this.dualHands.rightHand;
+        const activeShield =
+          lh.equippedItem === 'SHIELD' && lh.isActive
+            ? lh
+            : rh.equippedItem === 'SHIELD' && rh.isActive
+              ? rh
+              : null;
+
+        if (!activeShield) {
+          this.shieldAutoHoldTimer = 0;
+          this.shieldAutoLastSign = 0;
+          this.shieldAutoLocked = false;
+        } else {
+          const curMouseX = this.input.mouseScreenPos.x;
+          const curMouseY = this.input.mouseScreenPos.y;
+
+          if (this.shieldAutoLocked) {
+            // Permanece travado enquanto o mouse continuar parado na mesma região!
+            const movedDist = Math.hypot(
+              curMouseX - this.shieldAutoLockMouseX,
+              curMouseY - this.shieldAutoLockMouseY,
+            );
+            const sinA = Math.sin(activeShield.itemAngle);
+            if (movedDist > 38 || Math.abs(sinA) < 0.55) {
+              this.shieldAutoLocked = false;
+              this.shieldAutoHoldTimer = 0;
+              this.shieldAutoLastSign = 0;
+            }
+          } else {
+            const sinA = Math.sin(activeShield.itemAngle);
+            if (Math.abs(sinA) > 0.72) {
+              const verticalSign = sinA < 0 ? -1 : 1;
+              if (verticalSign === this.shieldAutoLastSign) {
+                this.shieldAutoHoldTimer += dt;
+                if (this.shieldAutoHoldTimer >= 0.45) {
+                  this.camera.rotateTargetBy(verticalSign * 90 * DEG);
+                  // Trava imediatamente até o mouse se mover para outro ponto ou soltar!
+                  this.shieldAutoLocked = true;
+                  this.shieldAutoLockMouseX = curMouseX;
+                  this.shieldAutoLockMouseY = curMouseY;
+                  this.shieldAutoHoldTimer = 0;
+                }
+              } else {
+                this.shieldAutoLastSign = verticalSign;
+                this.shieldAutoHoldTimer = 0;
+              }
+            } else {
+              this.shieldAutoHoldTimer = 0;
+              this.shieldAutoLastSign = 0;
+            }
+          }
+        }
+      } else {
+        this.shieldAutoLocked = false;
+      }
+    }
+
     const intent = isPlayingActive
       ? this.input.getMovementIntent()
       : this.zeroIntentScratch.set(0, 0);
+
+    // Converte intenção WASD da Tela -> Mundo conforme rotação atual da câmera orbital
+    if (this.camera.yaw !== 0 && (intent.x !== 0 || intent.y !== 0)) {
+      const c = this.camera.getCosYaw();
+      const s = this.camera.getSinYaw();
+      const ix = intent.x;
+      const iy = intent.y;
+      intent.set(ix * c - iy * s, ix * s + iy * c);
+    }
 
     // Leve perturbação de passo se o oponente encostou por trás/por baixo!
     this.playerStumbleTimer = Math.max(0, this.playerStumbleTimer - dt);
@@ -616,7 +726,11 @@ export class PlayingScreen implements ScreenState {
 
     if (isPlayingActive && bowActiveOrUnloading) {
       // Pack 3/13 — Controle EXCLUSIVO do Arco Curvo (ZERO dupla ação com DualHandController!)
-      const facingSign: 1 | -1 = Math.sin(this.player.yaw) >= 0 ? 1 : -1;
+      const visualPlayerYaw =
+        this.camera.yaw === 0
+          ? this.player.yaw
+          : positiveMod(this.player.yaw - this.camera.yaw, TAU);
+      const facingSign: 1 | -1 = Math.sin(visualPlayerYaw) >= 0 ? 1 : -1;
       const bowStep = this.bowController.update(
         dt,
         this.dualHands.leftHand,
@@ -650,15 +764,26 @@ export class PlayingScreen implements ScreenState {
       }
       if (bowStep.firedShot) {
         const shot = bowStep.firedShot;
-        const originX = this.player.position.x + shot.originOffsetX;
-        const originY = this.player.position.y + shot.originOffsetY;
+        const cCam = this.camera.getCosYaw();
+        const sCam = this.camera.getSinYaw();
+        const worldOffX =
+          this.camera.yaw === 0
+            ? shot.originOffsetX
+            : shot.originOffsetX * cCam - shot.originOffsetY * sCam;
+        const worldOffY =
+          this.camera.yaw === 0
+            ? shot.originOffsetY
+            : shot.originOffsetX * sCam + shot.originOffsetY * cCam;
+        const worldAimAngle = shot.aimAngle + this.camera.yaw;
+        const originX = this.player.position.x + worldOffX;
+        const originY = this.player.position.y + worldOffY;
 
         if (shot.kind === 'ARROW') {
           this.projectiles.spawnArrowVolley(
             'local-player',
             originX,
             originY,
-            shot.aimAngle,
+            worldAimAngle,
             shot.tension,
             shot.count,
             shot.spreadTotalRad,
@@ -672,7 +797,7 @@ export class PlayingScreen implements ScreenState {
             'local-player',
             originX,
             originY,
-            shot.aimAngle,
+            worldAimAngle,
             shot.tension,
             shot.potionColor ?? 'green',
             shot.potionPalette,
@@ -684,7 +809,7 @@ export class PlayingScreen implements ScreenState {
               'local-player',
               originX,
               originY,
-              shot.aimAngle,
+              worldAimAngle,
               shot.tension,
               launchedSword,
               buffMods.damageMultiplier,
@@ -769,8 +894,17 @@ export class PlayingScreen implements ScreenState {
 
       // Etapa 6.3: impulso atlético à frente ao socar (ainda mais explosivo no COMBO_PUNCH!)
       if (handStep.punchBodyLungeX !== 0 || handStep.punchBodyLungeY !== 0) {
-        this.punchLungeVx += handStep.punchBodyLungeX;
-        this.punchLungeVy += handStep.punchBodyLungeY;
+        if (this.camera.yaw === 0) {
+          this.punchLungeVx += handStep.punchBodyLungeX;
+          this.punchLungeVy += handStep.punchBodyLungeY;
+        } else {
+          const cCam = this.camera.getCosYaw();
+          const sCam = this.camera.getSinYaw();
+          this.punchLungeVx +=
+            handStep.punchBodyLungeX * cCam - handStep.punchBodyLungeY * sCam;
+          this.punchLungeVy +=
+            handStep.punchBodyLungeX * sCam + handStep.punchBodyLungeY * cCam;
+        }
       }
       if (handStep.triggeredComboPunch) {
         this.eventBus.emit('player:punchSnap', { isCombo: true });
@@ -848,7 +982,7 @@ export class PlayingScreen implements ScreenState {
     const relXProto = (mouse.screenX - playerScreen.x) / scale;
     const relYProto = (mouse.screenY - playerScreen.y) / scale + 112;
     const zEst = -relYProto / Math.max(0.35, CAM_PITCH_SIN);
-    const aimYaw = positiveMod(Math.atan2(relXProto, zEst), TAU);
+    const aimYaw = positiveMod(Math.atan2(relXProto, zEst) + this.camera.yaw, TAU);
     const aimElev = clamp(-relYProto / 150, -0.45, 0.55);
 
     const rh = this.dualHands.rightHand;
@@ -980,6 +1114,7 @@ export class PlayingScreen implements ScreenState {
       dt,
       playerCombatant,
       opponentCombatant,
+      this.camera.yaw,
     );
 
     // Pack 3/13 — Atualiza projéteis do Arco Curvo (flechas, poções e espadas lançadas!)
@@ -1019,7 +1154,14 @@ export class PlayingScreen implements ScreenState {
 
     this.sparkSystem.update(dt);
     this.screenShake.update(dt);
-    this.camera.follow(this.player.position, dt, viewportW, viewportH, this.world);
+    this.camera.follow(
+      this.player.position,
+      dt,
+      viewportW,
+      viewportH,
+      this.world,
+      settingsSnap.cameraRotationSmoothness,
+    );
 
     // Garante carregamento preguiçoso (lazy) dos chunks visíveis + vizinhos imediatos
     this.world.ensureChunksInRect(
@@ -1078,14 +1220,28 @@ export class PlayingScreen implements ScreenState {
     const { ctx, canvas } = context;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    const splitY = Math.max(this.player.position.y, this.opponent.body.position.y) + 3;
+    const playerScr = this.camera.worldToScreenInto(
+      this.player.position.x,
+      this.player.position.y,
+      width,
+      height,
+      this.playerScreenScratch,
+    );
+    const oppScr = this.camera.worldToScreenInto(
+      this.opponent.body.position.x,
+      this.opponent.body.position.y,
+      width,
+      height,
+      this.oppScreenScratch,
+    );
+    const splitScreenY = Math.max(playerScr.y, oppScr.y) + 3;
 
     ctx.save();
     // Aplica Screen Shake (vibração de tela desativável nas Configurações!)
     ctx.translate(this.screenShake.offsetX, this.screenShake.offsetY);
 
     // Camada 1: chão verde suave + grama e flores ATRÁS dos duelistas
-    this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitY);
+    this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitScreenY);
 
     // Camada 1.2: 2 círculos concêntricos no chão (APENAS quando o Arco Curvo está equipado!)
     const hasBowEquipped =
@@ -1167,7 +1323,7 @@ export class PlayingScreen implements ScreenState {
       );
     };
 
-    if (this.player.position.y <= this.opponent.body.position.y) {
+    if (playerScr.y <= oppScr.y) {
       drawPlayer();
       drawOpponent();
     } else {
@@ -1183,7 +1339,7 @@ export class PlayingScreen implements ScreenState {
       this.camera,
       this.world,
       this.windField,
-      splitY,
+      splitScreenY,
     );
 
     // Camada 3.5: projéteis ativos do Arco Curvo (flechas voando/fincadas, poções e espadas!)
@@ -1197,6 +1353,77 @@ export class PlayingScreen implements ScreenState {
 
     // Camada 4: faíscas de fogo e clarões de choque de espada (por cima de tudo!)
     this.sparkSystem.render(ctx, width, height, this.camera);
+
+    ctx.restore();
+
+    // Camada 5 (Protocolos Anti-Tontura em espaço fixo de tela — fora do Screen Shake!):
+    // 5A. Vinheta Periférica de Conforto (reduz fluxo óptico periférico / vection durante o giro;
+    //     ZERO draw calls quando a câmera está parada!)
+    const rotIntensity = this.camera.getRotationIntensity();
+    if (rotIntensity > 0.01 && this.settings.getSnapshot().visuals.cameraComfortVignette) {
+      ctx.save();
+      ctx.globalAlpha = rotIntensity * 0.78;
+      ctx.drawImage(this.getComfortVignetteCanvas(), 0, 0, width, height);
+      ctx.restore();
+    }
+
+    // 5B. Mini Bússola Norte fixa (âncora espacial de referência quando a câmera sai de 0°)
+    if (this.camera.yaw !== 0 || rotIntensity > 0.02) {
+      this.drawCameraCompass(ctx, width - 38, 72);
+    }
+  }
+
+  private getComfortVignetteCanvas(): HTMLCanvasElement {
+    if (this.comfortVignetteCanvas) {
+      return this.comfortVignetteCanvas;
+    }
+    const off = document.createElement('canvas');
+    off.width = 256;
+    off.height = 256;
+    const g = off.getContext('2d');
+    if (g) {
+      const grad = g.createRadialGradient(128, 128, 58, 128, 128, 148);
+      grad.addColorStop(0, 'rgba(14, 22, 14, 0)');
+      grad.addColorStop(0.55, 'rgba(14, 22, 14, 0.06)');
+      grad.addColorStop(0.84, 'rgba(14, 22, 14, 0.30)');
+      grad.addColorStop(1, 'rgba(14, 22, 14, 0.62)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 256, 256);
+    }
+    this.comfortVignetteCanvas = off;
+    return off;
+  }
+
+  private drawCameraCompass(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Anel discreto de referência espacial
+    ctx.fillStyle = 'rgba(24, 30, 22, 0.56)';
+    ctx.strokeStyle = 'rgba(232, 224, 202, 0.52)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+
+    // Agulha apontando sempre para o Norte real (0° do mundo)
+    ctx.rotate(-this.camera.yaw);
+    ctx.fillStyle = '#d9483b';
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(4.2, -1);
+    ctx.lineTo(-4.2, -1);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(232, 224, 202, 0.72)';
+    ctx.beginPath();
+    ctx.moveTo(0, 11);
+    ctx.lineTo(3.4, 1);
+    ctx.lineTo(-3.4, 1);
+    ctx.closePath();
+    ctx.fill();
 
     ctx.restore();
   }
@@ -1226,8 +1453,10 @@ export class PlayingScreen implements ScreenState {
       const regionIdx = this.world.getRegionAt(this.player.position.x, this.player.position.y);
       const chunkX = this.world.worldToChunkX(this.player.position.x);
       const chunkY = this.world.worldToChunkY(this.player.position.y);
+      const camDeg = Math.round(positiveMod(this.camera.yaw / DEG, 360)) % 360;
+      const camTag = camDeg !== 0 ? ` · Câm ${camDeg}°` : '';
       this.hudStatusPill.textContent =
-        `Região ${regionIdx} (${chunkX},${chunkY}) · ${modeTag} · ${this.player.getCompassLabel()} · ${speedPct}%${lakeHint}`;
+        `Região ${regionIdx} (${chunkX},${chunkY}) · ${modeTag} · ${this.player.getCompassLabel()} · ${speedPct}%${camTag}${lakeHint}`;
     }
 
     if (this.staminaFillEl) {

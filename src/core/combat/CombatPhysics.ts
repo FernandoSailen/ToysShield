@@ -67,6 +67,11 @@ export interface CombatantActor {
   incomingDamageMultiplier?: number;
   /** True quando a trajetória da espada NÃO pode ser interrompida em choques (Poção Vermelha) */
   unstoppableTrajectory?: boolean;
+  /**
+   * True quando `leftHand/rightHand` do ator estão em screen-space (caso do Player com câmera orbital).
+   * NPCs calculam mãos direto em world-space (`false`/undefined).
+   */
+  handsInScreenSpace?: boolean;
   /** Callback de reação visual/física ao tomar golpe no corpo */
   onDamaged?: (damage: number, knockX: number, knockY: number) => void;
   /** Callback de reação corporal ao bloquear golpe no escudo (recuo + absorção nos joelhos!) */
@@ -385,6 +390,40 @@ export class CombatPhysics {
    * retorna a lista de CombatEvents ocorridos neste frame.
    */
   public stepDuel(
+    dt: number,
+    actorA: CombatantActor,
+    actorB: CombatantActor,
+    cameraYaw = 0,
+  ): CombatEvent[] {
+    const rotateA = cameraYaw !== 0 && Boolean(actorA.handsInScreenSpace);
+    const rotateB = cameraYaw !== 0 && Boolean(actorB.handsInScreenSpace);
+    const cosCam = rotateA || rotateB ? Math.cos(cameraYaw) : 1;
+    const sinCam = rotateA || rotateB ? Math.sin(cameraYaw) : 0;
+
+    if (rotateA) {
+      actorA.leftHand.rotateSpace(cosCam, sinCam, cameraYaw);
+      actorA.rightHand.rotateSpace(cosCam, sinCam, cameraYaw);
+    }
+    if (rotateB) {
+      actorB.leftHand.rotateSpace(cosCam, sinCam, cameraYaw);
+      actorB.rightHand.rotateSpace(cosCam, sinCam, cameraYaw);
+    }
+
+    try {
+      return this.stepDuelWorldSpace(dt, actorA, actorB);
+    } finally {
+      if (rotateA) {
+        actorA.leftHand.rotateSpace(cosCam, -sinCam, -cameraYaw);
+        actorA.rightHand.rotateSpace(cosCam, -sinCam, -cameraYaw);
+      }
+      if (rotateB) {
+        actorB.leftHand.rotateSpace(cosCam, -sinCam, -cameraYaw);
+        actorB.rightHand.rotateSpace(cosCam, -sinCam, -cameraYaw);
+      }
+    }
+  }
+
+  private stepDuelWorldSpace(
     dt: number,
     actorA: CombatantActor,
     actorB: CombatantActor,

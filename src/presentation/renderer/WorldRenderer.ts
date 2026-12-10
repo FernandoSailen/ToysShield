@@ -26,6 +26,7 @@ import type { ActiveProjectile } from '../../core/combat/ProjectileSystem.ts';
 import type { BowDrawDirection } from '../../core/settings/GameSettings.ts';
 import { getPotionPalette, POTION_HEX } from '../../core/entities/Item.ts';
 import { clamp } from '../../core/math/MathUtils.ts';
+import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import type { DroppedItem } from '../../core/world/DroppedItem.ts';
 import type { WindField, WindGust } from '../../core/world/WindField.ts';
@@ -40,6 +41,8 @@ import type { Camera2D } from './Camera2D.ts';
 export class WorldRenderer {
   private readonly settings: GameSettings;
   private elapsedTime = 0;
+  /** Vetor reutilizado para projeção 2.5D de vegetação/itens/projéteis (zero alocação!) */
+  private readonly projScratch = new Vector2(0, 0);
 
   constructor(settings: GameSettings) {
     this.settings = settings;
@@ -50,8 +53,10 @@ export class WorldRenderer {
   }
 
   /**
-   * Camada 1 (ATRAS DO BONECO):
-   * Desenha o chão do campo, bordas e toda a grama/flores com base y <= splitY.
+   * Camada 1 (ATRÁS DO BONECO):
+   * Desenha o chão do campo, bordas, lagos (rotacionados com a câmera orbital)
+   * e toda a grama/flores/pinheiros com base projetada `screenY <= splitScreenY`
+   * sempre em pé na tela (perspectiva 2.5D!).
    */
   public renderBackLayer(
     ctx: CanvasRenderingContext2D,
@@ -59,25 +64,31 @@ export class WorldRenderer {
     height: number,
     camera: Camera2D,
     world: WorldMap,
-    splitY: number,
+    splitScreenY: number,
   ): void {
     const { visuals } = this.settings.getSnapshot();
+    const rotated = camera.yaw !== 0;
 
     // 1. Área externa além do recorte dos 27 chunks (verde floresta profundo)
     ctx.fillStyle = '#4c6d48';
     ctx.fillRect(0, 0, width, height);
 
+    const cullPad = 95;
+    const halfW = rotated ? Math.hypot(width, height) * 0.5 : width * 0.5;
+    const halfH = rotated ? halfW : height * 0.5;
+    const minVisX = camera.position.x - halfW - cullPad;
+    const maxVisX = camera.position.x + halfW + cullPad;
+    const minVisY = camera.position.y - halfH - cullPad;
+    const maxFullVisY = camera.position.y + halfH + cullPad;
+
+    // 2. Superfície dos chunks + lagos (no plano do chão rotacionado por -camera.yaw)
     ctx.save();
-    ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
+    ctx.translate(width * 0.5, height * 0.5);
+    if (rotated) {
+      ctx.rotate(-camera.yaw);
+    }
+    ctx.translate(-camera.position.x, -camera.position.y);
 
-    const cullPad = 90;
-    const minVisX = camera.position.x - width * 0.5 - cullPad;
-    const maxVisX = camera.position.x + width * 0.5 + cullPad;
-    const minVisY = camera.position.y - height * 0.5 - cullPad;
-    const maxFullVisY = camera.position.y + height * 0.5 + cullPad;
-    const maxVisY = Math.min(maxFullVisY, splitY);
-
-    // 2. Superfície principal dos chunks visíveis (1 a 4 chunks no máximo — custo O(1)!)
     ctx.fillStyle = '#739a6d';
     ctx.strokeStyle = 'rgba(42, 66, 39, 0.55)';
     ctx.lineWidth = 4;
@@ -111,34 +122,90 @@ export class WorldRenderer {
     this.drawLakes(ctx, world, minVisX, minVisY, maxVisX, maxFullVisY);
 
     // 3. Grama, flores e pinheiros atrás da linha dos pés dos personagens (2.5D Y-sorted!)
-    if (minVisY <= maxVisY) {
-      ctx.lineCap = 'round';
-      world.forEachGrassInRect(minVisX, minVisY, maxVisX, maxVisY, (blade) => {
-        if (blade.y <= splitY) {
-          this.drawGrassBlade(ctx, blade, visuals.grassMotion);
-        }
-      });
+    if (!rotated) {
+      // Caminho rápido 0°: desenha direto em world-space sem projeção por sprite!
+      const splitWorldY = splitScreenY - height * 0.5 + camera.position.y;
+      const maxVisY = Math.min(maxFullVisY, splitWorldY);
+      if (minVisY <= maxVisY) {
+        ctx.lineCap = 'round';
+        world.forEachGrassInRect(minVisX, minVisY, maxVisX, maxVisY, (blade) => {
+          if (blade.y <= splitWorldY) {
+            this.drawGrassBladeAt(
+              ctx,
+              blade,
+              blade.x,
+              blade.y,
+              visuals.grassMotion ? blade.bendX : 0,
+              visuals.grassMotion ? blade.bendY : 0,
+            );
+          }
+        });
 
-      world.forEachFlowerInRect(minVisX, minVisY, maxVisX, maxVisY, (flower) => {
-        if (flower.y <= splitY) {
-          this.drawFlower(ctx, flower, visuals.grassMotion);
-        }
-      });
+        world.forEachFlowerInRect(minVisX, minVisY, maxVisX, maxVisY, (flower) => {
+          if (flower.y <= splitWorldY) {
+            this.drawFlowerAt(
+              ctx,
+              flower,
+              flower.x,
+              flower.y,
+              visuals.grassMotion ? flower.bendX : 0,
+              visuals.grassMotion ? flower.bendY : 0,
+            );
+          }
+        });
 
-      world.forEachPineInRect(minVisX - 60, minVisY - 120, maxVisX + 60, maxVisY + 30, (tree) => {
-        if (tree.y <= splitY) {
-          this.drawPineTree(ctx, tree, visuals.grassMotion);
-        }
-      });
+        world.forEachPineInRect(minVisX - 60, minVisY - 120, maxVisX + 60, maxVisY + 30, (tree) => {
+          if (tree.y <= splitWorldY) {
+            this.drawPineTreeAt(ctx, tree, tree.x, tree.y, visuals.grassMotion);
+          }
+        });
+      }
+      ctx.restore();
+      return;
     }
+
+    ctx.restore();
+
+    // Caminho 2.5D rotacionado: projeta cada base no plano da tela e desenha EM PÉ (billboard)!
+    const c = camera.getCosYaw();
+    const s = camera.getSinYaw();
+    const p = this.projScratch;
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    world.forEachGrassInRect(minVisX, minVisY, maxVisX, maxFullVisY, (blade) => {
+      camera.worldToScreenInto(blade.x, blade.y, width, height, p);
+      if (p.y <= splitScreenY && p.x >= -36 && p.x <= width + 36 && p.y >= -36) {
+        const bx = visuals.grassMotion ? blade.bendX * c + blade.bendY * s : 0;
+        const by = visuals.grassMotion ? -blade.bendX * s + blade.bendY * c : 0;
+        this.drawGrassBladeAt(ctx, blade, p.x, p.y, bx, by);
+      }
+    });
+
+    world.forEachFlowerInRect(minVisX, minVisY, maxVisX, maxFullVisY, (flower) => {
+      camera.worldToScreenInto(flower.x, flower.y, width, height, p);
+      if (p.y <= splitScreenY && p.x >= -44 && p.x <= width + 44 && p.y >= -44) {
+        const bx = visuals.grassMotion ? flower.bendX * c + flower.bendY * s : 0;
+        const by = visuals.grassMotion ? -flower.bendX * s + flower.bendY * c : 0;
+        this.drawFlowerAt(ctx, flower, p.x, p.y, bx, by);
+      }
+    });
+
+    world.forEachPineInRect(minVisX - 70, minVisY - 70, maxVisX + 70, maxFullVisY + 70, (tree) => {
+      camera.worldToScreenInto(tree.x, tree.y, width, height, p);
+      if (p.y <= splitScreenY && p.x >= -90 && p.x <= width + 90 && p.y >= -130) {
+        this.drawPineTreeAt(ctx, tree, p.x, p.y, visuals.grassMotion);
+      }
+    });
 
     ctx.restore();
   }
 
   /**
    * Camada 2 (À FRENTE DO BONECO):
-   * Desenha a grama, flores e pinheiros com base y > splitY (para os pés e corpos
-   * entrarem de verdade na vegetação e atrás das copas!) + rajadas de vento reais.
+   * Desenha a grama, flores e pinheiros com base projetada `screenY > splitScreenY`
+   * (para os pés e corpos entrarem de verdade na vegetação e atrás das copas!)
+   * + rajadas de vento reais.
    */
   public renderForegroundLayer(
     ctx: CanvasRenderingContext2D,
@@ -147,51 +214,118 @@ export class WorldRenderer {
     camera: Camera2D,
     world: WorldMap,
     windField: WindField,
-    splitY: number,
+    splitScreenY: number,
   ): void {
     const { visuals } = this.settings.getSnapshot();
+    const rotated = camera.yaw !== 0;
 
-    ctx.save();
-    ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
-
-    const cullPad = 90;
-    const minVisX = camera.position.x - width * 0.5 - cullPad;
-    const maxVisX = camera.position.x + width * 0.5 + cullPad;
-    const minVisY = Math.max(camera.position.y - height * 0.5 - cullPad, splitY);
-    const maxVisY = camera.position.y + height * 0.5 + cullPad;
+    const cullPad = 95;
+    const halfW = rotated ? Math.hypot(width, height) * 0.5 : width * 0.5;
+    const halfH = rotated ? halfW : height * 0.5;
+    const minVisX = camera.position.x - halfW - cullPad;
+    const maxVisX = camera.position.x + halfW + cullPad;
+    const minFullVisY = camera.position.y - halfH - cullPad;
+    const maxFullVisY = camera.position.y + halfH + cullPad;
 
     // 1. Gramas, flores e pinheiros à frente da linha dos pés
-    if (minVisY <= maxVisY) {
-      ctx.lineCap = 'round';
-      world.forEachGrassInRect(minVisX, minVisY, maxVisX, maxVisY, (blade) => {
-        if (blade.y > splitY) {
-          this.drawGrassBlade(ctx, blade, visuals.grassMotion);
-        }
-      });
+    if (!rotated) {
+      const splitWorldY = splitScreenY - height * 0.5 + camera.position.y;
+      const minVisY = Math.max(minFullVisY, splitWorldY);
+      ctx.save();
+      ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
 
-      world.forEachFlowerInRect(minVisX, minVisY, maxVisX, maxVisY, (flower) => {
-        if (flower.y > splitY) {
-          this.drawFlower(ctx, flower, visuals.grassMotion);
-        }
-      });
+      if (minVisY <= maxFullVisY) {
+        ctx.lineCap = 'round';
+        world.forEachGrassInRect(minVisX, minVisY, maxVisX, maxFullVisY, (blade) => {
+          if (blade.y > splitWorldY) {
+            this.drawGrassBladeAt(
+              ctx,
+              blade,
+              blade.x,
+              blade.y,
+              visuals.grassMotion ? blade.bendX : 0,
+              visuals.grassMotion ? blade.bendY : 0,
+            );
+          }
+        });
 
-      world.forEachPineInRect(minVisX - 60, minVisY - 40, maxVisX + 60, maxVisY + 130, (tree) => {
-        if (tree.y > splitY) {
-          this.drawPineTree(ctx, tree, visuals.grassMotion);
-        }
-      });
-    }
+        world.forEachFlowerInRect(minVisX, minVisY, maxVisX, maxFullVisY, (flower) => {
+          if (flower.y > splitWorldY) {
+            this.drawFlowerAt(
+              ctx,
+              flower,
+              flower.x,
+              flower.y,
+              visuals.grassMotion ? flower.bendX : 0,
+              visuals.grassMotion ? flower.bendY : 0,
+            );
+          }
+        });
 
-    // 2. Fitas visuais das rajadas de vento reais (respeita settings.visuals.windVisuals)
-    if (visuals.windVisuals) {
-      const fullMinVisY = camera.position.y - height * 0.5 - cullPad;
-      const gusts = windField.getActiveGusts();
-      for (let i = 0; i < gusts.length; i++) {
-        this.drawWindGustVisuals(ctx, gusts[i], minVisX, maxVisX, fullMinVisY, maxVisY);
+        world.forEachPineInRect(minVisX - 60, minVisY - 40, maxVisX + 60, maxFullVisY + 130, (tree) => {
+          if (tree.y > splitWorldY) {
+            this.drawPineTreeAt(ctx, tree, tree.x, tree.y, visuals.grassMotion);
+          }
+        });
       }
+
+      if (visuals.windVisuals) {
+        const gusts = windField.getActiveGusts();
+        for (let i = 0; i < gusts.length; i++) {
+          this.drawWindGustVisuals(ctx, gusts[i], minVisX, maxVisX, minFullVisY, maxFullVisY);
+        }
+      }
+
+      ctx.restore();
+      return;
     }
+
+    // Caminho 2.5D rotacionado (billboard em pé!)
+    const c = camera.getCosYaw();
+    const s = camera.getSinYaw();
+    const p = this.projScratch;
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    world.forEachGrassInRect(minVisX, minFullVisY, maxVisX, maxFullVisY, (blade) => {
+      camera.worldToScreenInto(blade.x, blade.y, width, height, p);
+      if (p.y > splitScreenY && p.x >= -36 && p.x <= width + 36 && p.y <= height + 40) {
+        const bx = visuals.grassMotion ? blade.bendX * c + blade.bendY * s : 0;
+        const by = visuals.grassMotion ? -blade.bendX * s + blade.bendY * c : 0;
+        this.drawGrassBladeAt(ctx, blade, p.x, p.y, bx, by);
+      }
+    });
+
+    world.forEachFlowerInRect(minVisX, minFullVisY, maxVisX, maxFullVisY, (flower) => {
+      camera.worldToScreenInto(flower.x, flower.y, width, height, p);
+      if (p.y > splitScreenY && p.x >= -44 && p.x <= width + 44 && p.y <= height + 48) {
+        const bx = visuals.grassMotion ? flower.bendX * c + flower.bendY * s : 0;
+        const by = visuals.grassMotion ? -flower.bendX * s + flower.bendY * c : 0;
+        this.drawFlowerAt(ctx, flower, p.x, p.y, bx, by);
+      }
+    });
+
+    world.forEachPineInRect(minVisX - 70, minFullVisY - 70, maxVisX + 70, maxFullVisY + 70, (tree) => {
+      camera.worldToScreenInto(tree.x, tree.y, width, height, p);
+      if (p.y > splitScreenY && p.x >= -90 && p.x <= width + 90 && p.y <= height + 130) {
+        this.drawPineTreeAt(ctx, tree, p.x, p.y, visuals.grassMotion);
+      }
+    });
 
     ctx.restore();
+
+    // 2. Fitas visuais das rajadas de vento reais no plano rotacionado
+    if (visuals.windVisuals) {
+      ctx.save();
+      ctx.translate(width * 0.5, height * 0.5);
+      ctx.rotate(-camera.yaw);
+      ctx.translate(-camera.position.x, -camera.position.y);
+      const gusts = windField.getActiveGusts();
+      for (let i = 0; i < gusts.length; i++) {
+        this.drawWindGustVisuals(ctx, gusts[i], minVisX, maxVisX, minFullVisY, maxFullVisY);
+      }
+      ctx.restore();
+    }
   }
 
   /**
@@ -209,10 +343,14 @@ export class WorldRenderer {
     if (droppedItems.length === 0) return;
 
     ctx.save();
-    ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
+    const p = this.projScratch;
 
     for (const drop of droppedItems) {
-      const { x, y } = drop.position;
+      camera.worldToScreenInto(drop.position.x, drop.position.y, width, height, p);
+      const x = p.x;
+      const y = p.y;
+      if (x < -80 || x > width + 80 || y < -80 || y > height + 80) continue;
+
       const bob = drop.z <= 0.1 ? Math.sin(this.elapsedTime * 3.2 + drop.age) * 1.5 : 0;
       const drawY = y - drop.z - 6 + bob;
 
@@ -436,8 +574,9 @@ export class WorldRenderer {
     drawTension: number,
     drawDirection: BowDrawDirection,
   ): void {
-    const sx = worldX - camera.position.x + width * 0.5;
-    const sy = worldY - camera.position.y + height * 0.5;
+    const scr = camera.worldToScreenInto(worldX, worldY, width, height, this.projScratch);
+    const sx = scr.x;
+    const sy = scr.y;
     // Perspectiva 2.5D suave (elipse levemente achatada no chão, igual à Imagem 2!)
     const ySquash = 0.72;
 
@@ -497,25 +636,31 @@ export class WorldRenderer {
     projectiles: readonly ActiveProjectile[],
   ): void {
     ctx.save();
-    ctx.translate(width * 0.5 - camera.position.x, height * 0.5 - camera.position.y);
+    const scr = this.projScratch;
+    const camYaw = camera.yaw;
 
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
       if (!p.active) continue;
 
+      camera.worldToScreenInto(p.x, p.y, width, height, scr);
+      const sx = scr.x;
+      const sy = scr.y;
+      if (sx < -60 || sx > width + 60 || sy < -60 || sy > height + 60) continue;
+
       const fade = p.stuck ? clamp((p.maxAge - p.age) / 1.0, 0, 1) : 1;
-      const drawY = p.y - p.z * 0.65;
+      const drawY = sy - p.z * 0.65;
 
       // Sombra no solo
       ctx.fillStyle = `rgba(22, 34, 20, ${(0.24 * fade).toFixed(2)})`;
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y + 2, p.kind === 'ARROW' ? 7 : 10, 3.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(sx, sy + 2, p.kind === 'ARROW' ? 7 : 10, 3.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.save();
       ctx.globalAlpha = fade;
-      ctx.translate(p.x, drawY);
-      ctx.rotate(p.angle);
+      ctx.translate(sx, drawY);
+      ctx.rotate(p.angle - camYaw);
 
       if (p.kind === 'ARROW') {
         // Haste de madeira
@@ -590,24 +735,25 @@ export class WorldRenderer {
     ctx.restore();
   }
 
-  private drawGrassBlade(
+  private drawGrassBladeAt(
     ctx: CanvasRenderingContext2D,
     blade: WorldGrassBlade,
-    motionEnabled: boolean,
+    x: number,
+    y: number,
+    bx: number,
+    by: number,
   ): void {
-    const bx = motionEnabled ? blade.bendX : 0;
-    const by = motionEnabled ? blade.bendY : 0;
     const bendMag = Math.hypot(bx, by);
 
     // Quanto mais amassada pela passagem/vento, mais a haste encurta verticalmente (perspectiva 2.5D!)
     const effectiveHeight = Math.max(4.0, blade.height - bendMag * 0.34);
-    const tipX = blade.x + blade.curve + bx;
-    const tipY = blade.y - effectiveHeight + by * 0.36;
-    const ctrlX = blade.x + (blade.curve + bx) * 0.44;
-    const ctrlY = blade.y - effectiveHeight * 0.58 + by * 0.16;
+    const tipX = x + blade.curve + bx;
+    const tipY = y - effectiveHeight + by * 0.36;
+    const ctrlX = x + (blade.curve + bx) * 0.44;
+    const ctrlY = y - effectiveHeight * 0.58 + by * 0.16;
 
     ctx.beginPath();
-    ctx.moveTo(blade.x, blade.y);
+    ctx.moveTo(x, y);
     ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
 
     if (blade.bright) {
@@ -736,9 +882,11 @@ export class WorldRenderer {
    * Desenha um pinheiro artesanal em camadas (sombra, tronco escuro e 3 copas cônicas
    * fiéis à arte do mapa desenhado, com leve balanço ao vento).
    */
-  private drawPineTree(
+  private drawPineTreeAt(
     ctx: CanvasRenderingContext2D,
     tree: WorldPineTree,
+    x: number,
+    y: number,
     motionEnabled: boolean,
   ): void {
     const s = tree.scale;
@@ -747,7 +895,7 @@ export class WorldRenderer {
       : 0;
 
     ctx.save();
-    ctx.translate(tree.x, tree.y);
+    ctx.translate(x, y);
 
     // Sombra suave no chão
     ctx.fillStyle = 'rgba(22, 36, 20, 0.28)';
@@ -787,13 +935,14 @@ export class WorldRenderer {
     ctx.restore();
   }
 
-  private drawFlower(
+  private drawFlowerAt(
     ctx: CanvasRenderingContext2D,
     flower: WorldFlower,
-    motionEnabled: boolean,
+    x: number,
+    y: number,
+    bx: number,
+    by: number,
   ): void {
-    const bx = motionEnabled ? flower.bendX : 0;
-    const by = motionEnabled ? flower.bendY : 0;
     const bendMag = Math.hypot(bx, by);
 
     // Se já foi cortada pela espada, mostra apenas o talinho cortado rente ao chão!
@@ -801,15 +950,15 @@ export class WorldRenderer {
       ctx.strokeStyle = '#386832';
       ctx.lineWidth = flower.isBush ? 2.4 : 1.7;
       ctx.beginPath();
-      ctx.moveTo(flower.x, flower.y);
-      ctx.lineTo(flower.x + (flower.isBush ? 2 : 1), flower.y - (flower.isBush ? 5 : 4.5));
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (flower.isBush ? 2 : 1), y - (flower.isBush ? 5 : 4.5));
       ctx.stroke();
       return;
     }
 
     const effStem = Math.max(5.5, flower.stemHeight - bendMag * 0.25);
-    const headX = flower.x + bx;
-    const headY = flower.y - effStem + by * 0.3;
+    const headX = x + bx;
+    const headY = y - effStem + by * 0.3;
 
     if (flower.isBush) {
       // Arbusto / grama mais densa e verde (fonte da Poção Verde — Etapa 6.7!)
@@ -845,10 +994,10 @@ export class WorldRenderer {
 
     // Caule curvado da flor colorida (Vermelha, Azul ou Laranja)
     ctx.beginPath();
-    ctx.moveTo(flower.x, flower.y);
+    ctx.moveTo(x, y);
     ctx.quadraticCurveTo(
-      flower.x + bx * 0.35,
-      flower.y - effStem * 0.5,
+      x + bx * 0.35,
+      y - effStem * 0.5,
       headX,
       headY,
     );
