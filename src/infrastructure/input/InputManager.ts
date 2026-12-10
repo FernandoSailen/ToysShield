@@ -69,6 +69,20 @@ export class InputManager {
 
   constructor() {
     this.onKeyDown = (event: KeyboardEvent) => {
+      // Trava atalhos de zoom do navegador (Ctrl + '+', '-', '=', '0') para manter o zoom fixo em 150%
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        (event.code === 'Equal' ||
+          event.code === 'Minus' ||
+          event.code === 'NumpadAdd' ||
+          event.code === 'NumpadSubtract' ||
+          event.code === 'Digit0' ||
+          event.code === 'Numpad0')
+      ) {
+        event.preventDefault();
+        return;
+      }
+
       // Impede que a Barra de Espaço role a página ou acione botões perdidos ao agachar
       if (
         event.code === 'Space' &&
@@ -136,10 +150,15 @@ export class InputManager {
     };
 
     this.onWheel = (event: WheelEvent) => {
+      // Bloqueia Ctrl + Scroll (pinch/zoom do navegador) para impedir zoom-out que derruba FPS!
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        return;
+      }
       // Não acumula rotação de câmera quando o jogador está rolando menus/configurações
       if (
         event.target instanceof HTMLElement &&
-        event.target.closest('.ui-panel, .inventory-root')
+        event.target.closest('.ui-panel, .inventory-root, .dev-panel')
       ) {
         return;
       }
@@ -157,7 +176,7 @@ export class InputManager {
     window.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
-    window.addEventListener('wheel', this.onWheel, { passive: true });
+    window.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('blur', this.onWindowBlur);
   }
 

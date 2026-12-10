@@ -207,6 +207,11 @@ export function mountSettingsControls(
           <span>UI do sistema (informações nos cantos e status das mãos)</span>
           <input type="checkbox" id="toggle-system-ui" ${snap.visuals.systemUi ? 'checked' : ''} />
         </label>
+
+        <label class="toggle-row">
+          <span>Modo Desenvolvedor (controles de teste na tela com UI ativa)</span>
+          <input type="checkbox" id="toggle-dev-mode" ${snap.visuals.developerMode ? 'checked' : ''} />
+        </label>
       </div>
     `;
 
@@ -317,6 +322,12 @@ export function mountSettingsControls(
       .querySelector<HTMLInputElement>('#toggle-system-ui')!
       .addEventListener('change', (e) => {
         settings.setVisualEffect('systemUi', (e.target as HTMLInputElement).checked);
+      });
+
+    container
+      .querySelector<HTMLInputElement>('#toggle-dev-mode')!
+      .addEventListener('change', (e) => {
+        settings.setVisualEffect('developerMode', (e.target as HTMLInputElement).checked);
       });
   };
 

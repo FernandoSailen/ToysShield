@@ -476,6 +476,7 @@ export class SparkSystem {
 
     ctx.save();
     ctx.translate(width * 0.5, height * 0.5);
+    ctx.scale(camera.zoom, camera.zoom);
     if (camera.yaw !== 0) {
       ctx.rotate(-camera.yaw);
     }

@@ -30,6 +30,13 @@ export class Camera2D {
   public readonly position = new Vector2(0, 0);
 
   /**
+   * Zoom fixo de câmera em 150% (não reversível!):
+   * aproxima a ação, destaca detalhes artesanais e reduz em ~55% a área do mundo
+   * processada/renderizada por frame (grande ganho de FPS!).
+   */
+  public readonly zoom = 1.5;
+
+  /**
    * Ângulo atual da câmera em radianos [0, 2π) — rotação orbital 2.5D (Pack 4/13).
    * - 0       = Norte (W ↑)
    * - π/2     = Leste (D →)
@@ -177,11 +184,14 @@ export class Camera2D {
     this.position.y = lerp(this.position.y, target.y, alpha);
 
     // Limita o enquadramento aos limites globais do mundo expandido (27 chunks!)
-    const outerMargin = 140;
-    const minCamX = world.minWorldX - outerMargin + viewportWidth * 0.5;
-    const maxCamX = world.maxWorldX + outerMargin - viewportWidth * 0.5;
-    const minCamY = world.minWorldY - outerMargin + viewportHeight * 0.5;
-    const maxCamY = world.maxWorldY + outerMargin - viewportHeight * 0.5;
+    // considerando o zoom fixo de 150% (área visível menor -> menos chunks e mais FPS!)
+    const outerMargin = 100;
+    const effHalfW = (viewportWidth * 0.5) / this.zoom;
+    const effHalfH = (viewportHeight * 0.5) / this.zoom;
+    const minCamX = world.minWorldX - outerMargin + effHalfW;
+    const maxCamX = world.maxWorldX + outerMargin - effHalfW;
+    const minCamY = world.minWorldY - outerMargin + effHalfH;
+    const maxCamY = world.maxWorldY + outerMargin - effHalfH;
 
     this.position.x =
       minCamX < maxCamX ? clamp(this.position.x, minCamX, maxCamX) : (minCamX + maxCamX) * 0.5;
@@ -192,7 +202,7 @@ export class Camera2D {
   /**
    * Converte um ponto do Mundo (wx, wy) para coordenadas em pixels da Tela
    * escrevendo direto em `out` (zero alocação por frame!).
-   * Quando `yaw === 0`, usa o caminho rápido direto sem multiplicação trigonométrica.
+   * Aplica o zoom fixo de 150% e usa caminho rápido em `yaw === 0`.
    */
   public worldToScreenInto(
     wx: number,
@@ -203,11 +213,12 @@ export class Camera2D {
   ): Vector2 {
     const dx = wx - this.position.x;
     const dy = wy - this.position.y;
+    const z = this.zoom;
     if (this.yaw === 0) {
-      return out.set(dx + viewportWidth * 0.5, dy + viewportHeight * 0.5);
+      return out.set(dx * z + viewportWidth * 0.5, dy * z + viewportHeight * 0.5);
     }
-    const c = this.cosYaw;
-    const s = this.sinYaw;
+    const c = this.cosYaw * z;
+    const s = this.sinYaw * z;
     return out.set(
       dx * c + dy * s + viewportWidth * 0.5,
       -dx * s + dy * c + viewportHeight * 0.5,
@@ -236,8 +247,9 @@ export class Camera2D {
     viewportWidth: number,
     viewportHeight: number,
   ): Vector2 {
-    const lx = sx - viewportWidth * 0.5;
-    const ly = sy - viewportHeight * 0.5;
+    const invZ = 1 / this.zoom;
+    const lx = (sx - viewportWidth * 0.5) * invZ;
+    const ly = (sy - viewportHeight * 0.5) * invZ;
     if (this.yaw === 0) {
       return new Vector2(this.position.x + lx, this.position.y + ly);
     }

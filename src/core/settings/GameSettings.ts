@@ -30,6 +30,8 @@ export interface VisualEffectsSettings {
   cameraComfortVignette: boolean;
   /** Exibe ou oculta os painéis de telemetria/atalhos (UI do sistema) no jogo */
   systemUi: boolean;
+  /** Modo Desenvolvedor: exibe controles manipuláveis na tela (somente quando systemUi está ativo!) */
+  developerMode: boolean;
 }
 
 /**
@@ -101,6 +103,7 @@ export function createDefaultSettings(): GameSettingsData {
       clashSparks: true,
       cameraComfortVignette: true,
       systemUi: true,
+      developerMode: false,
     },
   };
 }
@@ -206,6 +209,10 @@ export class GameSettings {
           typeof rawVisuals?.systemUi === 'boolean'
             ? rawVisuals.systemUi
             : defaults.visuals.systemUi,
+        developerMode:
+          typeof rawVisuals?.developerMode === 'boolean'
+            ? rawVisuals.developerMode
+            : defaults.visuals.developerMode,
       },
     };
   }

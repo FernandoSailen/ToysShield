@@ -53,6 +53,8 @@ import { clamp, DEG, positiveMod, TAU } from '../../core/math/MathUtils.ts';
 import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import { DroppedItemPool } from '../../core/world/DroppedItemPool.ts';
+import { AmbientWildlifeSystem } from '../../core/world/AmbientWildlifeSystem.ts';
+import { DayNightCycle } from '../../core/world/DayNightCycle.ts';
 import {
   GrassSimulation,
   type GrassDisturber,
@@ -66,6 +68,7 @@ import type { StorageManager } from '../../infrastructure/storage/StorageManager
 import { SoundEffects } from '../../presentation/audio/SoundEffects.ts';
 import { ScreenShake } from '../../presentation/effects/ScreenShake.ts';
 import { SparkSystem } from '../../presentation/effects/SparkSystem.ts';
+import { AmbientWildlifeRenderer } from '../../presentation/renderer/AmbientWildlifeRenderer.ts';
 import { Camera2D } from '../../presentation/renderer/Camera2D.ts';
 import { StickmanRenderer } from '../../presentation/renderer/StickmanRenderer.ts';
 import { WorldRenderer } from '../../presentation/renderer/WorldRenderer.ts';
@@ -90,6 +93,8 @@ export class PlayingScreen implements ScreenState {
   private readonly world: WorldMap;
   private readonly windField: WindField;
   private readonly grassSimulation: GrassSimulation;
+  private readonly dayNight: DayNightCycle;
+  private readonly wildlife: AmbientWildlifeSystem;
   private readonly player: Player;
   private readonly opponent: NpcEntity;
   private readonly stamina: StaminaSystem;
@@ -140,11 +145,19 @@ export class PlayingScreen implements ScreenState {
   // Camada presentation/ (Renderização, Pós-Processamento, Áudio e UI)
   private readonly camera: Camera2D;
   private readonly worldRenderer: WorldRenderer;
+  private readonly wildlifeRenderer: AmbientWildlifeRenderer;
   private readonly stickmanRenderer: StickmanRenderer;
   private readonly sparkSystem: SparkSystem;
   private readonly screenShake: ScreenShake;
   private readonly soundEffects: SoundEffects;
   private readonly inventoryOverlay: InventoryOverlay;
+
+  private smoothedFps = 60;
+  private devPanelEl: HTMLElement | null = null;
+  private devFpsBadgeEl: HTMLSpanElement | null = null;
+  private devTimeLabelEl: HTMLSpanElement | null = null;
+  private devTimeSliderEl: HTMLInputElement | null = null;
+  private devSpeedBtns: HTMLButtonElement[] = [];
 
   /** Dois corpos perturbam a grama ao vivo: Player [0] e Oponente [1] */
   private readonly grassDisturbers: GrassDisturber[] = [
@@ -187,6 +200,8 @@ export class PlayingScreen implements ScreenState {
     this.world = new WorldMap();
     this.windField = new WindField();
     this.grassSimulation = new GrassSimulation();
+    this.dayNight = new DayNightCycle();
+    this.wildlife = new AmbientWildlifeSystem();
     this.player = new Player(0, 0);
     this.opponent = new NpcEntity(
       'duel-opponent',
@@ -249,6 +264,7 @@ export class PlayingScreen implements ScreenState {
 
     this.camera = new Camera2D();
     this.worldRenderer = new WorldRenderer(settings);
+    this.wildlifeRenderer = new AmbientWildlifeRenderer();
     this.stickmanRenderer = new StickmanRenderer();
     this.sparkSystem = new SparkSystem(settings);
     this.screenShake = new ScreenShake(settings);
@@ -418,9 +434,96 @@ export class PlayingScreen implements ScreenState {
     this.leftHandChipEl = bottomDock.querySelector<HTMLSpanElement>('#chip-left-hand');
     this.rightHandChipEl = bottomDock.querySelector<HTMLSpanElement>('#chip-right-hand');
 
-    const applySystemUiVisibility = (visible: boolean): void => {
+    // Painel manipulável do Modo Desenvolvedor (visível SOMENTE quando UI do sistema + Modo Dev ativos!)
+    const devPanel = document.createElement('aside');
+    devPanel.className = 'dev-panel';
+    devPanel.innerHTML = `
+      <div class="dev-panel-header">
+        <span>MODO DEV · Zoom 150%</span>
+        <span class="dev-fps-badge" id="dev-fps">60 FPS</span>
+      </div>
+      <div class="dev-row">
+        <div class="dev-row-label">
+          <span>Ciclo Solar (8m Dia / 5m Noite)</span>
+          <span id="dev-time-label">Dia · 6:25</span>
+        </div>
+        <input type="range" id="dev-time-slider" min="0" max="1000" step="1" value="120" />
+      </div>
+      <div class="dev-btn-grid">
+        <button type="button" class="dev-btn" data-phase="DAWN">Manhã</button>
+        <button type="button" class="dev-btn" data-phase="DAY">Dia</button>
+        <button type="button" class="dev-btn" data-phase="DUSK">Tarde</button>
+        <button type="button" class="dev-btn" data-phase="NIGHT">Noite</button>
+      </div>
+      <div class="dev-row">
+        <div class="dev-row-label"><span>Velocidade do Relógio</span></div>
+        <div class="dev-btn-grid">
+          <button type="button" class="dev-btn" data-speed="0">Pausa</button>
+          <button type="button" class="dev-btn active" data-speed="1">1×</button>
+          <button type="button" class="dev-btn" data-speed="15">15×</button>
+          <button type="button" class="dev-btn" data-speed="60">60×</button>
+        </div>
+      </div>
+      <div class="dev-btn-grid cols-2">
+        <button type="button" class="dev-btn" id="dev-spawn-fauna">Spawn Fauna</button>
+        <button type="button" class="dev-btn" id="dev-scare-fauna">Espantar</button>
+      </div>
+    `;
+    // Impede que cliques nos controles Dev acionem ataques das mãos!
+    devPanel.addEventListener('mousedown', (e) => e.stopPropagation());
+    devPanel.addEventListener('mouseup', (e) => e.stopPropagation());
+    context.uiLayer.appendChild(devPanel);
+    this.devPanelEl = devPanel;
+    this.devFpsBadgeEl = devPanel.querySelector<HTMLSpanElement>('#dev-fps');
+    this.devTimeLabelEl = devPanel.querySelector<HTMLSpanElement>('#dev-time-label');
+    this.devTimeSliderEl = devPanel.querySelector<HTMLInputElement>('#dev-time-slider');
+    this.devSpeedBtns = Array.from(devPanel.querySelectorAll<HTMLButtonElement>('[data-speed]'));
+
+    this.devTimeSliderEl?.addEventListener('input', () => {
+      if (!this.devTimeSliderEl) return;
+      this.dayNight.setNormalizedTime(Number.parseInt(this.devTimeSliderEl.value, 10) / 1000);
+      this.syncHud();
+    });
+
+    devPanel.querySelectorAll<HTMLButtonElement>('[data-phase]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const phase = btn.dataset.phase as 'DAWN' | 'DAY' | 'DUSK' | 'NIGHT';
+        this.dayNight.jumpToPhase(phase);
+        this.syncHud();
+      });
+    });
+
+    this.devSpeedBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const spd = Number.parseFloat(btn.dataset.speed ?? '1');
+        this.dayNight.timeScale = spd;
+        this.devSpeedBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    devPanel.querySelector<HTMLButtonElement>('#dev-spawn-fauna')?.addEventListener('click', () => {
+      const vw = (this.currentContext?.canvas.clientWidth ?? window.innerWidth) * 0.5 / this.camera.zoom;
+      const vh = (this.currentContext?.canvas.clientHeight ?? window.innerHeight) * 0.5 / this.camera.zoom;
+      this.wildlife.debugSpawnNearby(
+        this.world,
+        this.camera.position.x,
+        this.camera.position.y,
+        vw,
+        vh,
+        this.player.position.x,
+        this.player.position.y,
+      );
+    });
+
+    devPanel.querySelector<HTMLButtonElement>('#dev-scare-fauna')?.addEventListener('click', () => {
+      this.wildlife.debugScareAll(this.player.position.x, this.player.position.y);
+    });
+
+    const applySystemUiVisibility = (visible: boolean, devMode: boolean): void => {
       this.topHudEl?.classList.toggle('system-ui-hidden', !visible);
       this.bottomSystemUiEl?.classList.toggle('system-ui-hidden', !visible);
+      // Regra explícita: painel Dev só aparece quando UI do sistema E Modo Dev estão ativos!
+      this.devPanelEl?.classList.toggle('system-ui-hidden', !(visible && devMode));
     };
     const syncControlsHint = (crouchKey: 'BOTH' | 'Space' | 'KeyC'): void => {
       if (!this.hudControlsHintPill) return;
@@ -430,10 +533,10 @@ export class PlayingScreen implements ScreenState {
         `WASD: Mover · Shift: Correr · ${crouchLabel}: Agachar · E: Bolsa · Clique+Q: Dropar · ESC: Menu`;
     };
     const initialSnap = this.settings.getSnapshot();
-    applySystemUiVisibility(initialSnap.visuals.systemUi);
+    applySystemUiVisibility(initialSnap.visuals.systemUi, initialSnap.visuals.developerMode);
     syncControlsHint(initialSnap.crouchKey);
     this.unsubscribeSettings = this.settings.subscribe((snap) => {
-      applySystemUiVisibility(snap.visuals.systemUi);
+      applySystemUiVisibility(snap.visuals.systemUi, snap.visuals.developerMode);
       syncControlsHint(snap.crouchKey);
     });
 
@@ -492,6 +595,11 @@ export class PlayingScreen implements ScreenState {
     this.potionBuffOrbs = null;
     this.leftHandChipEl = null;
     this.rightHandChipEl = null;
+    this.devPanelEl = null;
+    this.devFpsBadgeEl = null;
+    this.devTimeLabelEl = null;
+    this.devTimeSliderEl = null;
+    this.devSpeedBtns = [];
     this.currentContext = null;
     this.overlayMode = 'CLOSED';
   }
@@ -501,6 +609,11 @@ export class PlayingScreen implements ScreenState {
    * Tudo continua vivo atrás de qualquer overlay (inclusive o oponente!).
    */
   public update(dt: number, context: ScreenContext): void {
+    // Atualiza telemetria suave de FPS para o Modo Desenvolvedor
+    if (dt > 0.0001) {
+      const instFps = clamp(1 / dt, 1, 240);
+      this.smoothedFps += (instFps - this.smoothedFps) * Math.min(1, dt * 6);
+    }
     // 0. Converte triggers brutos do InputManager em Comandos com Input Buffering!
     this.commandBuffer.tick(dt);
     if (this.input.consumeInventoryToggle()) {
@@ -727,6 +840,12 @@ export class PlayingScreen implements ScreenState {
       this.dualHands.rightHand.equippedItem === 'BOW';
     const bowActiveOrUnloading = hasBowEquipped || this.bowController.isUnloading();
 
+    const invZoom = 1 / this.camera.zoom;
+    const cursorRelUnscaledX = (mouse.screenX - playerScreen.x) * invZoom;
+    const cursorRelUnscaledY = (mouse.screenY - playerScreen.y) * invZoom;
+    const mouseDeltaUnscaledX = mouse.deltaX * invZoom;
+    const mouseDeltaUnscaledY = mouse.deltaY * invZoom;
+
     if (isPlayingActive && bowActiveOrUnloading) {
       // Pack 3/13 — Controle EXCLUSIVO do Arco Curvo (ZERO dupla ação com DualHandController!)
       const visualPlayerYaw =
@@ -742,10 +861,10 @@ export class PlayingScreen implements ScreenState {
         this.inventory.rightHandItem,
         this.inventory,
         {
-          cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
-          cursorRelPlayerScreenY: mouse.screenY - playerScreen.y,
-          mouseDeltaScreenX: mouse.deltaX,
-          mouseDeltaScreenY: mouse.deltaY,
+          cursorRelPlayerScreenX: cursorRelUnscaledX,
+          cursorRelPlayerScreenY: cursorRelUnscaledY,
+          mouseDeltaScreenX: mouseDeltaUnscaledX,
+          mouseDeltaScreenY: mouseDeltaUnscaledY,
           leftDown: mouse.leftDown,
           rightDown: mouse.rightDown,
           leftJustPressed: mouse.leftJustPressed,
@@ -855,10 +974,10 @@ export class PlayingScreen implements ScreenState {
       const handStep = this.dualHands.update(
         dt,
         {
-          cursorRelPlayerScreenX: mouse.screenX - playerScreen.x,
-          cursorRelPlayerScreenY: mouse.screenY - playerScreen.y,
-          mouseDeltaScreenX: mouse.deltaX,
-          mouseDeltaScreenY: mouse.deltaY,
+          cursorRelPlayerScreenX: cursorRelUnscaledX,
+          cursorRelPlayerScreenY: cursorRelUnscaledY,
+          mouseDeltaScreenX: mouseDeltaUnscaledX,
+          mouseDeltaScreenY: mouseDeltaUnscaledY,
           leftDown: mouse.leftDown,
           rightDown: mouse.rightDown,
           leftJustPressed: mouse.leftJustPressed,
@@ -982,8 +1101,8 @@ export class PlayingScreen implements ScreenState {
 
     // 2. Mira 3D da Base de Guarda Parado
     const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
-    const relXProto = (mouse.screenX - playerScreen.x) / scale;
-    const relYProto = (mouse.screenY - playerScreen.y) / scale + 112;
+    const relXProto = cursorRelUnscaledX / scale;
+    const relYProto = cursorRelUnscaledY / scale + 112;
     const zEst = -relYProto / Math.max(0.35, CAM_PITCH_SIN);
     const aimYaw = positiveMod(Math.atan2(relXProto, zEst) + this.camera.yaw, TAU);
     const aimElev = clamp(-relYProto / 150, -0.45, 0.55);
@@ -1166,12 +1285,28 @@ export class PlayingScreen implements ScreenState {
       settingsSnap.cameraRotationSmoothness,
     );
 
-    // Garante carregamento preguiçoso (lazy) dos chunks visíveis + vizinhos imediatos
+    // Garante carregamento preguiçoso (lazy) apenas da janela visível reduzida pelo zoom 150%
+    const viewWorldW = viewportW * invZoom;
+    const viewWorldH = viewportH * invZoom;
     this.world.ensureChunksInRect(
-      this.camera.position.x - viewportW * 0.75,
-      this.camera.position.y - viewportH * 0.75,
-      this.camera.position.x + viewportW * 0.75,
-      this.camera.position.y + viewportH * 0.75,
+      this.camera.position.x - viewWorldW * 0.65,
+      this.camera.position.y - viewWorldH * 0.65,
+      this.camera.position.x + viewWorldW * 0.65,
+      this.camera.position.y + viewWorldH * 0.65,
+    );
+
+    // Pack 5/13 — Ciclo Dia/Noite (8m Dia / 5m Noite) + Fauna Ambiente (borboletas, pássaros, vagalumes)
+    this.dayNight.update(dt);
+    this.wildlife.update(
+      dt,
+      this.world,
+      this.camera.position.x,
+      this.camera.position.y,
+      viewWorldW * 0.5,
+      viewWorldH * 0.5,
+      this.player.position.x,
+      this.player.position.y,
+      this.dayNight.nightFactor,
     );
 
     this.windField.update(dt, this.world, this.camera.position.x, this.camera.position.y);
@@ -1205,8 +1340,8 @@ export class PlayingScreen implements ScreenState {
       visuals.grassMotion,
       this.camera.position.x,
       this.camera.position.y,
-      viewportW,
-      viewportH,
+      viewWorldW,
+      viewWorldH,
     );
 
     this.worldRenderer.update(dt);
@@ -1355,10 +1490,23 @@ export class PlayingScreen implements ScreenState {
       this.projectiles.pool,
     );
 
+    // Camada 3.8: Fauna diurna visível (Borboletas e Pássaros pousados ou fugindo!)
+    this.wildlifeRenderer.renderDayWildlife(ctx, width, height, this.camera, this.wildlife);
+
     // Camada 4: faíscas de fogo e clarões de choque de espada (por cima de tudo!)
     this.sparkSystem.render(ctx, width, height, this.camera);
 
     ctx.restore();
+
+    // Camada 4.5: Atmosfera do Ciclo Dia/Noite (1 fillRect super leve!) + Luzes dos Vagalumes
+    this.wildlifeRenderer.renderAtmosphereAndFireflies(
+      ctx,
+      width,
+      height,
+      this.camera,
+      this.dayNight,
+      this.wildlife,
+    );
 
     // Camada 5 (Protocolos Anti-Tontura em espaço fixo de tela — fora do Screen Shake!):
     // 5A. Vinheta Periférica de Conforto (reduz fluxo óptico periférico / vection durante o giro;
@@ -1610,7 +1758,21 @@ export class PlayingScreen implements ScreenState {
       const camDeg = Math.round(positiveMod(this.camera.yaw / DEG, 360)) % 360;
       const camTag = camDeg !== 0 ? ` · Câm ${camDeg}°` : '';
       this.hudStatusPill.textContent =
-        `Região ${regionIdx} (${chunkX},${chunkY}) · ${modeTag} · ${this.player.getCompassLabel()} · ${speedPct}%${camTag}${lakeHint}`;
+        `Região ${regionIdx} (${chunkX},${chunkY}) · ${this.dayNight.getPhaseLabel()} · ${modeTag} · ${this.player.getCompassLabel()} · ${speedPct}%${camTag}${lakeHint}`;
+    }
+
+    // Atualiza painel do Modo Desenvolvedor (apenas se estiver visível!)
+    if (this.devPanelEl && !this.devPanelEl.classList.contains('system-ui-hidden')) {
+      if (this.devFpsBadgeEl) {
+        this.devFpsBadgeEl.textContent = `${Math.round(this.smoothedFps)} FPS`;
+      }
+      if (this.devTimeLabelEl) {
+        this.devTimeLabelEl.textContent =
+          `${this.dayNight.getPhaseLabel()} · ${this.dayNight.getRemainingPhaseClock()}`;
+      }
+      if (this.devTimeSliderEl && document.activeElement !== this.devTimeSliderEl) {
+        this.devTimeSliderEl.value = String(Math.round(this.dayNight.getNormalizedTime() * 1000));
+      }
     }
 
     if (this.staminaFillEl) {

@@ -142,7 +142,7 @@ textarea {
 
 .game-title {
   margin: 0;
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--font-hand);
   font-size: 32px;
   letter-spacing: 0.06em;
   color: var(--ink);
@@ -156,7 +156,7 @@ textarea {
 
 .section-title {
   margin: 0;
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--font-hand);
   font-size: 22px;
   letter-spacing: 0.05em;
 }
@@ -212,7 +212,7 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--font-hand);
   font-size: 20px;
   letter-spacing: 0.05em;
 }
@@ -553,6 +553,87 @@ textarea {
   display: none !important;
 }
 
+/* ==================== MODO DESENVOLVEDOR (VISÍVEL COM UI + DEV ATIVOS) ==================== */
+.dev-panel {
+  position: fixed;
+  top: 56px;
+  right: 14px;
+  width: 248px;
+  background: rgba(239, 229, 207, 0.93);
+  border: 2.5px solid var(--stone-border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: 0 8px 20px rgba(15, 24, 14, 0.28);
+  pointer-events: auto;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.dev-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1.5px solid rgba(77, 71, 64, 0.35);
+  padding-bottom: 5px;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.dev-fps-badge {
+  background: #2f7d44;
+  color: #f7f3e6;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.dev-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dev-row-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.dev-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.dev-btn-grid.cols-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.dev-btn {
+  padding: 4px 5px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1.5px solid var(--stone-border);
+  border-radius: 6px;
+  background: #f5ebd6;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.dev-btn:hover {
+  background: #e5d5b3;
+}
+
+.dev-btn.active {
+  background: var(--leather);
+  color: #f8f2e4;
+}
+
 .hands-hud-row {
   display: flex;
   gap: 10px;
@@ -645,7 +726,7 @@ textarea {
 
 .inv-metal-plate {
   padding: 6px 12px;
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--font-hand);
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.05em;
@@ -709,7 +790,7 @@ textarea {
 }
 
 .inv-title-tag {
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--font-hand);
   font-size: 28px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -803,7 +884,7 @@ textarea {
 }
 
 .inv-craft-header {
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--font-hand);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.08em;

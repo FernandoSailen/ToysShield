@@ -124,14 +124,27 @@ function renderItemSvg(item: GameItem): string {
     const col = item.potionColor ?? 'red';
     const pal = POTION_HEX[col];
     if (col === 'green') {
-      // Ramo denso de erva verde cortada do arbusto
+      // Flor Verde Remasterizada (fiel à flor verde.jpeg: 4 folhas pontiagudas + 3 florzinhas creme!)
       return `
-        <svg viewBox="0 0 90 96" class="inv-item-svg" aria-hidden="true">
-          <path d="M45 84 Q43 60 45 36" stroke="#184d25" stroke-width="5" stroke-linecap="round" fill="none"/>
-          <ellipse cx="30" cy="52" rx="14" ry="22" transform="rotate(-28 30 52)" fill="#1d8a3b" stroke="#13361c" stroke-width="2.6"/>
-          <ellipse cx="60" cy="52" rx="14" ry="22" transform="rotate(28 60 52)" fill="#1d8a3b" stroke="#13361c" stroke-width="2.6"/>
-          <ellipse cx="45" cy="40" rx="16" ry="24" fill="${pal.fill}" stroke="#13361c" stroke-width="2.6"/>
-          <ellipse cx="41" cy="36" rx="6" ry="12" fill="${pal.highlight}"/>
+        <svg viewBox="0 0 96 96" class="inv-item-svg" aria-hidden="true">
+          <!-- Hastes e 3 florzinhas creme com miolo dourado -->
+          <path d="M34 48 Q31 37 26 32" stroke="#18471c" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+          <path d="M44 36 Q42 23 44 16" stroke="#18471c" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+          <path d="M60 48 Q64 38 71 34" stroke="#18471c" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+          <g fill="#faf2be" stroke="#18471c" stroke-width="2.1" stroke-linejoin="round">
+            <path d="M26 32 C20 34 19 27 24 26 C24 20 30 22 28 29 Z"/>
+            <path d="M44 17 C37 15 37 8 43 11 C46 7 52 11 47 16 Z"/>
+            <path d="M69 36 C65 28 70 21 74 27 C79 25 81 33 76 36 C77 41 69 40 69 36 Z"/>
+          </g>
+          <circle cx="25" cy="29" r="2.2" fill="#e8c338"/>
+          <circle cx="43.5" cy="13.5" r="2.3" fill="#e8c338"/>
+          <!-- 4 folhas largas verde-esmeralda com contorno verde-escuro -->
+          <path d="M27 79 Q22 57 9 41 Q29 38 40 54 L41 74 Z" fill="#26ad44" stroke="#143b18" stroke-width="2.6" stroke-linejoin="round"/>
+          <path d="M41 75 Q37 46 28 23 Q48 25 53 50 L50 78 Z" fill="#2bc14c" stroke="#143b18" stroke-width="2.6" stroke-linejoin="round"/>
+          <path d="M48 77 Q46 42 45 26 Q55 15 69 16 Q60 42 59 75 Z" fill="#2bc14c" stroke="#143b18" stroke-width="2.6" stroke-linejoin="round"/>
+          <path d="M58 75 Q60 56 61 48 Q71 42 82 42 Q71 61 70 81 Z" fill="#26ad44" stroke="#143b18" stroke-width="2.6" stroke-linejoin="round"/>
+          <!-- Nervuras suaves nas folhas -->
+          <path d="M22 48 Q31 54 35 66 M39 34 Q45 47 45 64 M57 27 Q54 44 54 62 M70 51 Q65 62 65 73" stroke="#1b7a2f" stroke-width="2.0" fill="none" stroke-linecap="round"/>
         </svg>
       `;
     }
