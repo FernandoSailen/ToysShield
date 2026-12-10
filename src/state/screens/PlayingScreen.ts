@@ -131,6 +131,9 @@ export class PlayingScreen implements ScreenState {
   private shieldAutoLockMouseY = 0;
   /** Canvas offscreen pré-renderizado 1× para Vinheta Periférica de Conforto (anti-tontura, 0 alocação/frame!) */
   private comfortVignetteCanvas: HTMLCanvasElement | null = null;
+  /** Canvas offscreen pré-renderizado 1× da tigela de madeira + água da Bússola artesanal (Bussola.png) */
+  private woodenCompassBowlCanvas: HTMLCanvasElement | null = null;
+  private compassBobTime = 0;
   /** Scratch de tela para ordenação 2.5D do oponente (zero alocação em render!) */
   private readonly oppScreenScratch = new Vector2(0, 0);
 
@@ -1207,6 +1210,7 @@ export class PlayingScreen implements ScreenState {
     );
 
     this.worldRenderer.update(dt);
+    this.compassBobTime += dt;
 
     // 7. Sincroniza HUD (~20Hz)
     this.hudSyncAccumulator += dt;
@@ -1367,10 +1371,11 @@ export class PlayingScreen implements ScreenState {
       ctx.restore();
     }
 
-    // 5B. Mini Bússola Norte fixa (âncora espacial de referência quando a câmera sai de 0°)
-    if (this.camera.yaw !== 0 || rotIntensity > 0.02) {
-      this.drawCameraCompass(ctx, width - 38, 72);
-    }
+    // 5B. Bússola Amadeirada com Folha Flutuante (fiel à Bussola.png!)
+    //     Posicionada abaixo da coluna da barra de Stamina com distância confortável.
+    const staminaHalfH = Math.min(240, height * 0.44) * 0.5;
+    const compassCy = Math.min(height - 38, Math.max(height * 0.5 + staminaHalfH + 118, height - 54));
+    this.drawWoodenLeafCompass(ctx, 48, compassCy);
   }
 
   private getComfortVignetteCanvas(): HTMLCanvasElement {
@@ -1394,36 +1399,185 @@ export class PlayingScreen implements ScreenState {
     return off;
   }
 
-  private drawCameraCompass(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+  /**
+   * Pré-renderiza 1× a tigela cilíndrica de madeira entalhada + água azul profunda
+   * fiel à arte `docs/referencias/Ambiente/Bussola.png` (zero custo geométrico por frame!).
+   */
+  private getWoodenCompassBowlCanvas(): HTMLCanvasElement {
+    if (this.woodenCompassBowlCanvas) {
+      return this.woodenCompassBowlCanvas;
+    }
+    const off = document.createElement('canvas');
+    off.width = 160;
+    off.height = 114;
+    const g = off.getContext('2d');
+    if (g) {
+      const cx = 80;
+      const topCy = 39;
+      const botCy = 74;
+      const rx = 68;
+      const ry = 28;
+
+      // Sombra suave sob a tigela de madeira
+      g.fillStyle = 'rgba(18, 28, 16, 0.32)';
+      g.beginPath();
+      g.ellipse(cx, botCy + 7, rx + 2, ry * 0.92, 0, 0, TAU);
+      g.fill();
+
+      // Parede lateral cilíndrica de madeira (#966546)
+      g.fillStyle = '#946244';
+      g.strokeStyle = '#4e311f';
+      g.lineWidth = 2.6;
+      g.beginPath();
+      g.moveTo(cx - rx, topCy);
+      g.lineTo(cx - rx, botCy);
+      g.ellipse(cx, botCy, rx, ry, 0, Math.PI, 0, true);
+      g.lineTo(cx + rx, topCy);
+      g.closePath();
+      g.fill();
+      g.stroke();
+
+      // Veios artesanais de madeira na parede frontal (espirais e ranhuras da Bussola.png!)
+      g.strokeStyle = '#5a3925';
+      g.lineWidth = 1.9;
+      g.lineCap = 'round';
+      // Nó esquerdo
+      g.beginPath();
+      g.moveTo(cx - 56, topCy + 16);
+      g.quadraticCurveTo(cx - 48, topCy + 34, cx - 52, botCy + 5);
+      g.stroke();
+      g.beginPath();
+      g.arc(cx - 59, topCy + 38, 4.5, 0.4, Math.PI * 1.75);
+      g.stroke();
+      // Ranhura central esquerda
+      g.beginPath();
+      g.moveTo(cx - 26, topCy + 28);
+      g.quadraticCurveTo(cx - 29, topCy + 42, cx - 22, botCy + 14);
+      g.stroke();
+      // Espiral central de madeira
+      g.beginPath();
+      g.arc(cx + 2, botCy + 12, 6.5, -Math.PI * 0.85, Math.PI * 0.72);
+      g.stroke();
+      g.beginPath();
+      g.arc(cx + 2, botCy + 12, 2.8, 0, Math.PI * 1.4);
+      g.stroke();
+      // Ranhuras direitas
+      g.beginPath();
+      g.moveTo(cx + 24, topCy + 26);
+      g.quadraticCurveTo(cx + 28, topCy + 44, cx + 25, botCy + 14);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(cx + 48, topCy + 19);
+      g.quadraticCurveTo(cx + 55, topCy + 36, cx + 49, botCy + 4);
+      g.stroke();
+
+      // Borda superior amadeirada em elipse 2.5D (#ab7453)
+      g.fillStyle = '#aa7453';
+      g.strokeStyle = '#4e311f';
+      g.lineWidth = 2.6;
+      g.beginPath();
+      g.ellipse(cx, topCy, rx, ry, 0, 0, TAU);
+      g.fill();
+      g.stroke();
+
+      // Pequenos riscos de textura na borda superior
+      g.strokeStyle = '#5a3925';
+      g.lineWidth = 1.6;
+      g.beginPath();
+      g.arc(cx, topCy, rx - 5, -Math.PI * 0.86, -Math.PI * 0.74);
+      g.stroke();
+      g.beginPath();
+      g.arc(cx, topCy, rx - 5, -Math.PI * 0.24, -Math.PI * 0.14);
+      g.stroke();
+
+      // Água azul profunda interna (#2c3596 com leve brilho aquoso)
+      const waterRx = rx - 10;
+      const waterRy = ry - 6;
+      g.fillStyle = '#2d3799';
+      g.strokeStyle = '#4e311f';
+      g.lineWidth = 2.1;
+      g.beginPath();
+      g.ellipse(cx, topCy, waterRx, waterRy, 0, 0, TAU);
+      g.fill();
+      g.stroke();
+
+      // Reflexo sutil na água
+      g.strokeStyle = 'rgba(130, 168, 255, 0.24)';
+      g.lineWidth = 2.2;
+      g.beginPath();
+      g.ellipse(cx - 4, topCy - 2, waterRx * 0.78, waterRy * 0.72, 0, Math.PI * 1.05, Math.PI * 1.65);
+      g.stroke();
+    }
+    this.woodenCompassBowlCanvas = off;
+    return off;
+  }
+
+  private drawWoodenLeafCompass(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+    const bowl = this.getWoodenCompassBowlCanvas();
+    const drawW = 76;
+    const drawH = 54;
+
     ctx.save();
-    ctx.translate(cx, cy);
+    // 1. Tigela de madeira + água pré-renderizada (1 único drawImage!)
+    ctx.drawImage(bowl, cx - drawW * 0.5, cy - drawH * 0.5, drawW, drawH);
 
-    // Anel discreto de referência espacial
-    ctx.fillStyle = 'rgba(24, 30, 22, 0.56)';
-    ctx.strokeStyle = 'rgba(232, 224, 202, 0.52)';
-    ctx.lineWidth = 1.5;
+    // 2. Folha verde flutuando no plano elíptico da água (ponta sempre para o NORTE real!)
+    const waterCenterY = cy - 8.5 + Math.sin(this.compassBobTime * 2.1) * 0.75;
+    const microSway = Math.sin(this.compassBobTime * 1.7) * 0.04;
+
+    ctx.translate(cx, waterCenterY);
+    // Perspectiva elíptica 2.5D da água dentro da tigela
+    ctx.scale(1, 0.56);
+    ctx.rotate(-this.camera.yaw + microSway);
+
+    // Sombra suave da folha na água
+    ctx.fillStyle = 'rgba(10, 14, 52, 0.35)';
     ctx.beginPath();
-    ctx.arc(0, 0, 17, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-
-    // Agulha apontando sempre para o Norte real (0° do mundo)
-    ctx.rotate(-this.camera.yaw);
-    ctx.fillStyle = '#d9483b';
-    ctx.beginPath();
-    ctx.moveTo(0, -13);
-    ctx.lineTo(4.2, -1);
-    ctx.lineTo(-4.2, -1);
-    ctx.closePath();
+    ctx.moveTo(0, -16);
+    ctx.quadraticCurveTo(10, -2, 7.5, 6);
+    ctx.quadraticCurveTo(3.5, 11.5, 0, 13);
+    ctx.quadraticCurveTo(-3.5, 11.5, -7.5, 6);
+    ctx.quadraticCurveTo(-10, -2, 0, -16);
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(232, 224, 202, 0.72)';
+    // Cabinho verde apontando para o Sul
+    ctx.strokeStyle = '#1fb84b';
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(0, 11);
-    ctx.lineTo(3.4, 1);
-    ctx.lineTo(-3.4, 1);
+    ctx.lineTo(0, 17);
+    ctx.stroke();
+
+    // Corpo da folha verde viva com contorno verde-limão (fiel à Bussola.png!)
+    ctx.beginPath();
+    ctx.moveTo(0, -17);
+    ctx.quadraticCurveTo(10.5, -2.5, 8, 5.5);
+    ctx.quadraticCurveTo(4, 11, 0, 12.5);
+    ctx.quadraticCurveTo(-4, 11, -8, 5.5);
+    ctx.quadraticCurveTo(-10.5, -2.5, 0, -17);
     ctx.closePath();
+    ctx.fillStyle = '#24c855';
     ctx.fill();
+    ctx.strokeStyle = '#7bf527';
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+
+    // Nervura central e nervuras laterais
+    ctx.strokeStyle = '#178739';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(0, 11.5);
+    ctx.moveTo(0, -3);
+    ctx.lineTo(4.8, -6.5);
+    ctx.moveTo(0, -3);
+    ctx.lineTo(-4.8, -6.5);
+    ctx.moveTo(0, 4);
+    ctx.lineTo(5.8, 0.5);
+    ctx.moveTo(0, 4);
+    ctx.lineTo(-5.8, 0.5);
+    ctx.stroke();
 
     ctx.restore();
   }

@@ -534,7 +534,7 @@ export class WorldRenderer {
       // Etiqueta de coleta quando o jogador está perto
       if (nearestPickup === drop) {
         const label = `[F] Pegar ${drop.item.name}`;
-        ctx.font = '600 11px Segoe UI, system-ui, sans-serif';
+        ctx.font = '600 13px ToysShieldHand, Segoe UI, system-ui, sans-serif';
         const textW = ctx.measureText(label).width;
         const padX = 8;
         const boxW = textW + padX * 2;

@@ -6,7 +6,16 @@
  *                   pedra e placas metálicas das artes conceituais do ToysShield.
  * ============================================================================ */
 
+@font-face {
+  font-family: 'ToysShieldHand';
+  src: url('/fonts/ToysShieldHand.ttf') format('truetype');
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
+  --font-hand: 'ToysShieldHand', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --parchment: #efe5cf;
   --parchment-dark: #dfd1b2;
   --stone-border: #4d4740;
@@ -39,7 +48,16 @@ body {
   overflow: hidden;
   background: #5e8459;
   color: var(--ink);
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-hand);
+  letter-spacing: 0.025em;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  letter-spacing: inherit;
 }
 
 #app {
