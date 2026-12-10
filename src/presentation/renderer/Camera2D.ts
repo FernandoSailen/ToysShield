@@ -30,11 +30,10 @@ export class Camera2D {
   public readonly position = new Vector2(0, 0);
 
   /**
-   * Zoom fixo de câmera em 150% (não reversível!):
-   * aproxima a ação, destaca detalhes artesanais e reduz em ~55% a área do mundo
-   * processada/renderizada por frame (grande ganho de FPS!).
+   * Zoom fixo de câmera em 125% (não reversível — 25% menos ampliado que 150%):
+   * dá ótima visão periférica de duelo mantendo ~36% menos área renderizada (FPS liso!).
    */
-  public readonly zoom = 1.5;
+  public readonly zoom = 1.25;
 
   /**
    * Ângulo atual da câmera em radianos [0, 2π) — rotação orbital 2.5D (Pack 4/13).

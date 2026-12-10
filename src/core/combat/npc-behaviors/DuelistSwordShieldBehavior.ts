@@ -31,17 +31,24 @@ type DuelistPhase =
   | 'POST_STRIKE_RESET';
 
 export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
-  public readonly id = 'duelist-sword-shield';
-  public readonly initialLeftItem = 'SHIELD' as const;
+  public readonly id: string;
+  public readonly initialLeftItem: 'SHIELD' | 'EMPTY';
   public readonly initialRightItem = 'SWORD' as const;
-  public readonly maxHealth = 165;
-  public readonly maxStamina = 160;
+  public readonly maxHealth: number;
+  public readonly maxStamina: number;
 
   private phase: DuelistPhase = 'WAIT';
   private phaseTimer = 0;
   private attackCounter = 0;
   private swingDir: 1 | -1 = 1;
   private strafeDir: 1 | -1 = 1;
+
+  constructor(useShield = true) {
+    this.id = useShield ? 'duelist-sword-shield' : 'duelist-sword-only';
+    this.initialLeftItem = useShield ? 'SHIELD' : 'EMPTY';
+    this.maxHealth = useShield ? 170 : 125;
+    this.maxStamina = useShield ? 180 : 140;
+  }
 
   public onRoundReset(): void {
     this.phase = 'GUARD';

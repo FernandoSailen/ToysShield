@@ -96,7 +96,8 @@ export class PlayingScreen implements ScreenState {
   private readonly dayNight: DayNightCycle;
   private readonly wildlife: AmbientWildlifeSystem;
   private readonly player: Player;
-  private readonly opponent: NpcEntity;
+  /** NPCs distribuídos pelas regiões do mapa (Região 1 sem escudo; Região 2 veterano com escudo!) */
+  private readonly opponents: NpcEntity[];
   private readonly stamina: StaminaSystem;
   private readonly potionEffects: PotionEffectSystem;
   private readonly inventory: InventorySystem;
@@ -159,10 +160,11 @@ export class PlayingScreen implements ScreenState {
   private devTimeSliderEl: HTMLInputElement | null = null;
   private devSpeedBtns: HTMLButtonElement[] = [];
 
-  /** Dois corpos perturbam a grama ao vivo: Player [0] e Oponente [1] */
+  /** Corpos que perturbam a grama ao vivo: Player [0] + NPCs [1..N] */
   private readonly grassDisturbers: GrassDisturber[] = [
     { x: 0, y: 0, vx: 0, vy: 0, radius: 34, intensity: 1 },
-    { x: 240, y: -10, vx: 0, vy: 0, radius: 34, intensity: 1 },
+    { x: 230, y: -10, vx: 0, vy: 0, radius: 34, intensity: 1 },
+    { x: 5400, y: 1350, vx: 0, vy: 0, radius: 34, intensity: 1 },
   ];
 
   private overlayMode: OverlayMode = 'CLOSED';
@@ -203,13 +205,13 @@ export class PlayingScreen implements ScreenState {
     this.dayNight = new DayNightCycle();
     this.wildlife = new AmbientWildlifeSystem();
     this.player = new Player(0, 0);
-    this.opponent = new NpcEntity(
-      'duel-opponent',
-      new DuelistSwordShieldBehavior(),
-      230,
-      -10,
-    );
-    this.stamina = new StaminaSystem(160);
+    // Região 1 (próximo ao spawn): Duelista SEM ESCUDO (mais acessível para jogadores iniciantes!)
+    // Região 2 (chunk 4,2 = centro da Região 2): Duelista Veterano COM ESCUDO + ESPADA!
+    this.opponents = [
+      new NpcEntity('duel-novice-r1', new DuelistSwordShieldBehavior(false), 230, -10),
+      new NpcEntity('duel-veteran-r2', new DuelistSwordShieldBehavior(true), 5400, 1350),
+    ];
+    this.stamina = new StaminaSystem(260);
     this.potionEffects = new PotionEffectSystem();
     this.inventory = new InventorySystem();
     this.dualHands = new DualHandController(settings, this.stamina);
@@ -231,9 +233,11 @@ export class PlayingScreen implements ScreenState {
       this.droppedItemPool,
       this.eventBus,
     );
-    this.opponent.setDropEquipmentHandler((kind, wx, wy, dx, dy) => {
-      this.worldInteractions.spawnNpcDroppedEquipment(kind, wx, wy, dx, dy);
-    });
+    for (const npc of this.opponents) {
+      npc.setDropEquipmentHandler((kind, wx, wy, dx, dy) => {
+        this.worldInteractions.spawnNpcDroppedEquipment(kind, wx, wy, dx, dy);
+      });
+    }
     this.playerCombatantScratch = {
       id: 'local-player',
       handsInScreenSpace: true,
@@ -325,14 +329,17 @@ export class PlayingScreen implements ScreenState {
       this.inventory.rightHandItem,
     );
 
-    // Posiciona o oponente próximo ao jogador (a ~220px à direita) para duelo imediato!
+    // Posiciona o NPC 1 (sem escudo) próximo ao jogador na Região 1 e o NPC 2 (com escudo) na Região 2!
     const oppStartX =
       this.player.position.x + 220 < this.world.maxWorldX - 90
         ? this.player.position.x + 220
         : this.player.position.x - 220;
-    this.opponent.body.position.set(oppStartX, this.player.position.y - 10);
-    this.opponent.health = this.opponent.maxHealth;
-    this.opponent.delayedHealth = this.opponent.maxHealth;
+    this.opponents[0].body.position.set(oppStartX, this.player.position.y - 10);
+    this.opponents[1].body.position.set(5400, 1350);
+    for (const npc of this.opponents) {
+      npc.health = npc.maxHealth;
+      npc.delayedHealth = npc.maxHealth;
+    }
 
     this.camera.snapTo(this.player.position);
     this.camera.snapYawToZero();
@@ -439,7 +446,7 @@ export class PlayingScreen implements ScreenState {
     devPanel.className = 'dev-panel';
     devPanel.innerHTML = `
       <div class="dev-panel-header">
-        <span>MODO DEV · Zoom 150%</span>
+        <span>MODO DEV · Zoom 125%</span>
         <span class="dev-fps-badge" id="dev-fps">60 FPS</span>
       </div>
       <div class="dev-row">
@@ -799,7 +806,7 @@ export class PlayingScreen implements ScreenState {
       const isExplosiveTurn =
         this.player.locomotionState === 'SKID_TURN' ||
         this.player.locomotionState === 'PIVOT_3D';
-      const sprintDrain = (isExplosiveTurn ? 18.0 : 12.5) * dt;
+      const sprintDrain = (isExplosiveTurn ? 9.5 : 6.2) * dt;
       this.stamina.consume(sprintDrain);
     }
 
@@ -1194,33 +1201,7 @@ export class PlayingScreen implements ScreenState {
       this.punchLungeVy = 0;
     }
 
-    this.opponent.update(dt, this.player.position, this.world);
-
-    // 4. Física de Corpos Sólidos (não atravessáveis + perturbação por trás/baixo!)
-    resolveSolidBodyCollision(
-      {
-        position: this.player.position,
-        velocity: this.player.velocity,
-        yaw: this.player.yaw,
-        bodyRadius: SOLID_BODY_RADIUS,
-        onStepDisturbed: () => {
-          this.playerStumbleTimer = 0.24;
-        },
-      },
-      {
-        position: this.opponent.body.position,
-        velocity: this.opponent.body.velocity,
-        yaw: this.opponent.body.yaw,
-        bodyRadius: SOLID_BODY_RADIUS,
-        onStepDisturbed: () => {
-          this.opponent.onStepDisturbed();
-        },
-      },
-    );
-    this.world.clampPosition(this.player.position);
-    this.world.clampPosition(this.opponent.body.position);
-
-    // 5. Física de Combate: Choque Espada×Espada, Bloqueio de Escudo e Acertos!
+    // 4 & 5. Atualiza todos os NPCs, Colisão Sólida e Física de Combate (somente NPCs próximos!)
     const playerCombatant = this.playerCombatantScratch;
     playerCombatant.crouchAmount = this.player.crouchAmount;
     playerCombatant.health = this.playerHealth;
@@ -1230,20 +1211,67 @@ export class PlayingScreen implements ScreenState {
     playerCombatant.damageMultiplier = buffMods.damageMultiplier;
     playerCombatant.incomingDamageMultiplier = buffMods.incomingDamageMultiplier;
     playerCombatant.unstoppableTrajectory = buffMods.unstoppableTrajectory;
-    const opponentCombatant = this.opponent.asCombatant();
 
-    const combatEvents = this.combatPhysics.stepDuel(
-      dt,
-      playerCombatant,
-      opponentCombatant,
-      this.camera.yaw,
-    );
+    const projectileTargets: CombatantActor[] = [playerCombatant];
+    const oppCombatants: Array<{ npc: NpcEntity; actor: CombatantActor }> = [];
 
-    // Pack 3/13 — Atualiza projéteis do Arco Curvo (flechas, poções e espadas lançadas!)
+    for (let i = 0; i < this.opponents.length; i++) {
+      const npc = this.opponents[i];
+      const distToPlayer = Math.hypot(
+        npc.body.position.x - this.player.position.x,
+        npc.body.position.y - this.player.position.y,
+      );
+      // Economia de CPU: NPCs muito distantes (> 1100px) hibernam até o jogador se aproximar!
+      if (distToPlayer < 1100) {
+        npc.update(dt, this.player.position, this.world);
+        if (distToPlayer < 120) {
+          resolveSolidBodyCollision(
+            {
+              position: this.player.position,
+              velocity: this.player.velocity,
+              yaw: this.player.yaw,
+              bodyRadius: SOLID_BODY_RADIUS,
+              onStepDisturbed: () => {
+                this.playerStumbleTimer = 0.24;
+              },
+            },
+            {
+              position: npc.body.position,
+              velocity: npc.body.velocity,
+              yaw: npc.body.yaw,
+              bodyRadius: SOLID_BODY_RADIUS,
+              onStepDisturbed: () => {
+                npc.onStepDisturbed();
+              },
+            },
+          );
+        }
+        this.world.clampPosition(npc.body.position);
+
+        const oppActor = npc.asCombatant();
+        projectileTargets.push(oppActor);
+        oppCombatants.push({ npc, actor: oppActor });
+
+        if (distToPlayer < 260) {
+          const combatEvents = this.combatPhysics.stepDuel(
+            dt,
+            playerCombatant,
+            oppActor,
+            this.camera.yaw,
+          );
+          for (let e = 0; e < combatEvents.length; e++) {
+            this.eventBus.emit('combat:event', combatEvents[e]);
+          }
+        }
+      }
+    }
+    this.world.clampPosition(this.player.position);
+
+    // Pack 3/13 — Atualiza projéteis do Arco Curvo (flechas com hitbox das pernas, poções e espadas!)
     const projEvents = this.projectiles.update(
       dt,
       this.world,
-      [playerCombatant, opponentCombatant],
+      projectileTargets,
       {
         onPotionSplash: (x, y, color) => {
           this.eventBus.emit('world:plantCut', { worldX: x, worldY: y, color });
@@ -1261,12 +1289,10 @@ export class PlayingScreen implements ScreenState {
       // Sem tela de "game over" definitivo: recupera fôlego após breve recuo
       this.playerHealth = this.playerMaxHealth;
     }
-    this.opponent.applyCombatantSync(opponentCombatant);
-
-    // Emite os eventos puros de combate no Event Bus (SparkSystem, ScreenShake e SoundEffects escutam!)
-    for (let i = 0; i < combatEvents.length; i++) {
-      this.eventBus.emit('combat:event', combatEvents[i]);
+    for (let i = 0; i < oppCombatants.length; i++) {
+      oppCombatants[i].npc.applyCombatantSync(oppCombatants[i].actor);
     }
+
     for (let i = 0; i < projEvents.length; i++) {
       this.eventBus.emit('combat:event', projEvents[i]);
     }
@@ -1323,13 +1349,17 @@ export class PlayingScreen implements ScreenState {
     dPlayer.radius = isPlayerSkidding ? 44 : 34;
     dPlayer.intensity = isPlayerSkidding ? 1.65 : 1.0;
 
-    const dOpp = this.grassDisturbers[1];
-    dOpp.x = this.opponent.body.position.x;
-    dOpp.y = this.opponent.body.position.y;
-    dOpp.vx = this.opponent.body.velocity.x;
-    dOpp.vy = this.opponent.body.velocity.y;
-    dOpp.radius = 34;
-    dOpp.intensity = 1.0;
+    for (let i = 0; i < this.opponents.length; i++) {
+      const npc = this.opponents[i];
+      const dOpp = this.grassDisturbers[i + 1];
+      if (!dOpp) continue;
+      dOpp.x = npc.body.position.x;
+      dOpp.y = npc.body.position.y;
+      dOpp.vx = npc.body.velocity.x;
+      dOpp.vy = npc.body.velocity.y;
+      dOpp.radius = 34;
+      dOpp.intensity = 1.0;
+    }
 
     const { visuals } = this.settings.getSnapshot();
     this.grassSimulation.update(
@@ -1366,14 +1396,31 @@ export class PlayingScreen implements ScreenState {
       height,
       this.playerScreenScratch,
     );
-    const oppScr = this.camera.worldToScreenInto(
-      this.opponent.body.position.x,
-      this.opponent.body.position.y,
-      width,
-      height,
-      this.oppScreenScratch,
-    );
-    const splitScreenY = Math.max(playerScr.y, oppScr.y) + 3;
+
+    // Coleta apenas os NPCs visíveis no viewport atual e calcula o splitScreenY 2.5D!
+    let splitScreenY = playerScr.y + 3;
+    const visibleNpcs: Array<{ npc: NpcEntity; screenY: number }> = [];
+    for (let i = 0; i < this.opponents.length; i++) {
+      const npc = this.opponents[i];
+      const oppScr = this.camera.worldToScreenInto(
+        npc.body.position.x,
+        npc.body.position.y,
+        width,
+        height,
+        this.oppScreenScratch,
+      );
+      if (
+        oppScr.x >= -140 &&
+        oppScr.x <= width + 140 &&
+        oppScr.y >= -140 &&
+        oppScr.y <= height + 180
+      ) {
+        visibleNpcs.push({ npc, screenY: oppScr.y });
+        if (oppScr.y + 3 > splitScreenY) {
+          splitScreenY = oppScr.y + 3;
+        }
+      }
+    }
 
     ctx.save();
     // Aplica Screen Shake (vibração de tela desativável nas Configurações!)
@@ -1444,29 +1491,35 @@ export class PlayingScreen implements ScreenState {
       );
     };
 
-    const drawOpponent = (): void => {
+    const drawNpc = (npc: NpcEntity): void => {
       this.stickmanRenderer.render(
         ctx,
         width,
         height,
         this.camera,
-        this.opponent.body,
-        { leftHand: this.opponent.leftHand, rightHand: this.opponent.rightHand },
+        npc.body,
+        { leftHand: npc.leftHand, rightHand: npc.rightHand },
         {
-          baseRgb: [40, 18, 22],
-          damageFlash: this.opponent.damageFlash,
-          healthRatio: this.opponent.health / this.opponent.maxHealth,
-          delayedHealthRatio: this.opponent.delayedHealth / this.opponent.maxHealth,
+          baseRgb: npc.leftHand.equippedItem === 'SHIELD' ? [44, 16, 22] : [36, 26, 20],
+          damageFlash: npc.damageFlash,
+          healthRatio: npc.health / npc.maxHealth,
+          delayedHealthRatio: npc.delayedHealth / npc.maxHealth,
           isOpponent: true,
         },
       );
     };
 
-    if (playerScr.y <= oppScr.y) {
-      drawPlayer();
-      drawOpponent();
-    } else {
-      drawOpponent();
+    // Ordenação 2.5D por screenY (Player + todos os NPCs visíveis)
+    visibleNpcs.sort((a, b) => a.screenY - b.screenY);
+    let playerDrawn = false;
+    for (let i = 0; i < visibleNpcs.length; i++) {
+      if (!playerDrawn && playerScr.y <= visibleNpcs[i].screenY) {
+        drawPlayer();
+        playerDrawn = true;
+      }
+      drawNpc(visibleNpcs[i].npc);
+    }
+    if (!playerDrawn) {
       drawPlayer();
     }
 

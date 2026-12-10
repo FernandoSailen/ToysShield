@@ -57,15 +57,15 @@ export class StaminaSystem {
   /** Tempo restante antes de iniciar a regeneração após um esforço */
   private regenCooldown = 0;
 
-  private readonly regenDelaySeconds = 0.5;
-  private readonly normalRegenPerSec = 24;
-  private readonly exhaustedRegenPerSec = 18;
+  private readonly regenDelaySeconds = 0.36;
+  private readonly normalRegenPerSec = 38;
+  private readonly exhaustedRegenPerSec = 28;
   private readonly recoverExhaustionThreshold: number;
 
-  constructor(maxStamina = 160) {
+  constructor(maxStamina = 260) {
     this.max = maxStamina;
     this.current = maxStamina;
-    this.recoverExhaustionThreshold = maxStamina * 0.24;
+    this.recoverExhaustionThreshold = maxStamina * 0.2;
   }
 
   /**

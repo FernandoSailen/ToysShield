@@ -335,7 +335,7 @@ export class DualHandController {
       (leftShieldActive && rightSwordActive) || (rightShieldActive && leftSwordActive);
 
     if (dualShieldSwordActive) {
-      totalHandCost += 28.0 * dt;
+      totalHandCost += 14.0 * dt;
     }
 
     if (totalHandCost > 0) {

@@ -9,7 +9,31 @@
 @font-face {
   font-family: 'ToysShieldHand';
   src: url('/fonts/ToysShieldHand.ttf') format('truetype');
-  font-weight: 400 800;
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'ToysShieldHand';
+  src: url('/fonts/ToysShieldHand.ttf') format('truetype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'ToysShieldHand';
+  src: url('/fonts/ToysShieldHand.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'ToysShieldHand';
+  src: url('/fonts/ToysShieldHand.ttf') format('truetype');
+  font-weight: 800;
   font-style: normal;
   font-display: swap;
 }
@@ -94,18 +118,49 @@ textarea {
 /* ==================== PAINEL ARTESANAL (PERGAMINHO + PEDRA) ==================== */
 .parchment-card {
   width: min(460px, 94vw);
+  max-height: calc(100vh - 36px);
   background: linear-gradient(180deg, var(--parchment) 0%, var(--parchment-dark) 100%);
   border: 4px solid var(--stone-border);
   border-radius: 14px;
   box-shadow: var(--shadow-soft), inset 0 0 0 3px rgba(255, 250, 238, 0.55);
-  padding: 26px 24px 22px;
+  padding: 22px 22px 18px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+  overflow: hidden;
 }
 
 .parchment-card.wide {
-  width: min(560px, 94vw);
+  width: min(580px, 94vw);
+}
+
+#settings-form-host,
+#esc-settings-host {
+  overflow-y: auto;
+  max-height: calc(100vh - 210px);
+  padding-right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--stone-border) rgba(77, 71, 64, 0.14);
+}
+
+#settings-form-host::-webkit-scrollbar,
+#esc-settings-host::-webkit-scrollbar {
+  width: 8px;
+}
+
+#settings-form-host::-webkit-scrollbar-track,
+#esc-settings-host::-webkit-scrollbar-track {
+  background: rgba(77, 71, 64, 0.14);
+  border-radius: 999px;
+}
+
+#settings-form-host::-webkit-scrollbar-thumb,
+#esc-settings-host::-webkit-scrollbar-thumb {
+  background: var(--stone-border);
+  border-radius: 999px;
 }
 
 .metal-banner {

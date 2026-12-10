@@ -214,16 +214,20 @@ export class ProjectileSystem {
         p.angle = Math.atan2(p.vy, p.vx);
       }
 
-      // Colisão com alvos (NPCs / jogadores inimigos)
+      // Colisão com alvos (NPCs / jogadores inimigos) — cápsula vertical PÉS/PERNAS até CABEÇA!
       let hitTarget = false;
+      const projVisualY = p.y - p.z * 0.45;
       for (let t = 0; t < targets.length; t++) {
         const actor = targets[t];
         if (actor.id === p.ownerId) continue;
 
-        const bodyCenterY = actor.position.y - (28 - actor.crouchAmount * 8);
+        const footY = actor.position.y + 8;
+        const headY = actor.position.y - (56 - actor.crouchAmount * 14);
+        const clampedY = Math.max(headY, Math.min(footY, projVisualY));
         const dx = p.x - actor.position.x;
-        const dy = p.y - p.z * 0.45 - bodyCenterY;
-        if (dx * dx + dy * dy > 24 * 24) continue;
+        const dy = projVisualY - clampedY;
+        const hitRadius = p.kind === 'ARROW' ? 21 : 24;
+        if (dx * dx + dy * dy > hitRadius * hitRadius) continue;
 
         // Verifica escudo frontal do alvo contra flechas/projéteis!
         const speedLen = Math.hypot(p.vx, p.vy) || 1;

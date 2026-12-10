@@ -174,7 +174,7 @@ export class AmbientWildlifeRenderer {
 
     // Batida das asas (aberta ou fechando no plano vertical)
     const flap =
-      b.state === 'FLEEING'
+      b.state !== 'PERCHED'
         ? 0.28 + Math.abs(Math.sin(b.wingPhase)) * 0.72
         : 0.78 + Math.sin(b.wingPhase) * 0.22;
 
