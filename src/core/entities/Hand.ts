@@ -172,8 +172,10 @@ export class Hand {
   /** Cor/paleta caso a munição travada no arco seja uma Poção */
   public bowNockedPotionColor?: PotionColor;
   public bowNockedPotionPalette?: PotionPalette;
-  /** True quando a mão livre está segurando uma flecha durante o saque/arco de 220° */
+  /** True quando a mão livre está segurando uma flecha durante o saque/arco */
   public holdingNockArrow = false;
+  /** True durante a devolução sequencial de flechas ao guardar o arco no inventário */
+  public unloadingBowVisual = false;
 
   /** Alvo desejado relativo ao ombro (unidades do protótipo, +x direita, +y baixo) */
   public targetX: number;

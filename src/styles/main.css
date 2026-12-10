@@ -727,7 +727,7 @@ body {
 
 .inv-bag-container {
   position: relative;
-  width: min(500px, 76%);
+  width: min(440px, 55%);
   aspect-ratio: 600 / 410;
   border-radius: 28px;
   transition: filter 0.14s ease;
@@ -776,8 +776,8 @@ body {
 
 .inv-craft-dock {
   position: absolute;
-  right: 6px;
-  bottom: 4px;
+  right: 170px;
+  bottom: 8px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -878,28 +878,37 @@ body {
 
 /* Pack 3/13 — Slot da Aljava de Couro à direita da grade 2×2 no Inventário */
 .inv-quiver-dock {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 10px 10px 12px;
-  border-radius: 12px;
+  gap: 8px;
+  padding: 12px 12px 14px;
+  border-radius: 14px;
   background: rgba(110, 86, 56, 0.14);
   border: 2px solid rgba(58, 42, 26, 0.32);
-  min-width: 108px;
+  width: 148px;
 }
 
 .inv-quiver-slot {
   position: relative;
-  width: 92px;
-  height: 152px;
-  border-radius: 10px;
+  width: 124px;
+  height: 236px;
+  border-radius: 12px;
   border: 2px dashed rgba(62, 42, 24, 0.45);
-  background: rgba(255, 248, 232, 0.24);
+  background: rgba(255, 248, 232, 0.26);
   display: flex;
   align-items: center;
   justify-content: center;
   transition: border-color 120ms ease, background 120ms ease;
+}
+
+.inv-quiver-slot .inv-slot-item {
+  width: 114px;
+  height: 210px;
 }
 
 .inv-quiver-slot.drop-hover {
@@ -908,7 +917,7 @@ body {
 }
 
 .inv-quiver-count {
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 800;
   color: #3d2817;
   letter-spacing: 0.04em;

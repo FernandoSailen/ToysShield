@@ -612,8 +612,9 @@ export class PlayingScreen implements ScreenState {
     const hasBowEquipped =
       this.dualHands.leftHand.equippedItem === 'BOW' ||
       this.dualHands.rightHand.equippedItem === 'BOW';
+    const bowActiveOrUnloading = hasBowEquipped || this.bowController.isUnloading();
 
-    if (isPlayingActive && hasBowEquipped) {
+    if (isPlayingActive && bowActiveOrUnloading) {
       // Pack 3/13 — Controle EXCLUSIVO do Arco Curvo (ZERO dupla ação com DualHandController!)
       const facingSign: 1 | -1 = Math.sin(this.player.yaw) >= 0 ? 1 : -1;
       const bowStep = this.bowController.update(
@@ -791,6 +792,37 @@ export class PlayingScreen implements ScreenState {
       for (const droppedSide of handStep.exhaustionDroppedSides) {
         this.worldInteractions.dropHandByExhaustion(droppedSide);
       }
+    } else if (bowActiveOrUnloading || this.bowController.phase !== 'EMPTY') {
+      // Mesmo com o Inventário aberto (tempo real!), relaxa o arco e executa UNLOAD_SEQUENCE
+      // devolvendo as flechas uma por uma à aljava se o arco acabou de ser guardado na bolsa!
+      const facingSign: 1 | -1 = Math.sin(this.player.yaw) >= 0 ? 1 : -1;
+      const bowStep = this.bowController.update(
+        dt,
+        this.dualHands.leftHand,
+        this.dualHands.rightHand,
+        this.inventory.leftHandItem,
+        this.inventory.rightHandItem,
+        this.inventory,
+        {
+          cursorRelPlayerScreenX: 0,
+          cursorRelPlayerScreenY: 0,
+          mouseDeltaScreenX: 0,
+          mouseDeltaScreenY: 0,
+          leftDown: false,
+          rightDown: false,
+          leftJustPressed: false,
+          rightJustPressed: false,
+          leftJustReleased: false,
+          rightJustReleased: false,
+        },
+        this.stamina,
+        facingSign,
+        this.settings.getSnapshot().bowDrawDirection,
+      );
+      if (bowStep.returnedToQuiver) {
+        this.eventBus.emit('player:pickup', {});
+      }
+      this.stamina.update(dt, isRunningFast);
     } else {
       this.dualHands.releaseHands();
       this.dualHands.update(

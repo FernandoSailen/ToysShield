@@ -3,22 +3,22 @@
  * ARQUIVO: src/core/combat/BowController.ts
  * CAMADA: core/combat (Simulação Pura — Máquina de Estados do Arco e Flecha)
  * RESPONSABILIDADE: Controlar toda a mecânica dual-mouse do Arco Curvo com
- *                   autoridade exclusiva sobre as duas mãos (zero conflito!):
- *                   1. EMPTY: sem munição encaixada, braço do arco fica FIXO
- *                      esticado para baixo à frente do pé. Levar a mão livre
- *                      acima/atrás da cabeça (funciona em 360°!) puxa 1 flecha
- *                      real da Aljava equipada nas costas.
- *                   2. NOCK_ARC (encaixe fluido por ângulo): ao descer/varrer
- *                      o braço auxiliar até a metade frontal/inferior (~148° ou
- *                      abaixo da linha do peito), a flecha encaixa suavemente
- *                      na corda (LOCK!) sem exigir manhas rígidas!
- *                   3. STOW_ARROW (devolução automática): se soltar o clique da
- *                      mão auxiliar antes do LOCK, toca uma animação breve de
- *                      0.24s devolvendo a flecha à aljava automaticamente (+1,
- *                      sem precisar rotacionar o mouse de volta e sem duplicar!).
- *                   4. ARMED: Mão do Arco APENAS aponta em 360°; Mão Auxiliar
- *                      controla a tensão nos 2 círculos (OUTWARD ou INWARD) e
- *                      relaxa suavemente até 0% sem disparar se voltar à zona!
+ *                   autoridade exclusiva sobre as duas mãos:
+ *                   1. EMPTY: quando o botão está solto, o braço do arco relaxa
+ *                      naturalmente como qualquer outro item! Quando segurado,
+ *                      fica esticado para baixo à frente do pé. Levar a mão livre
+ *                      ao eixo mais alto do círculo (90° ± 30° acima da cabeça!)
+ *                      puxa 1 flecha real da Aljava equipada nas costas.
+ *                   2. NOCK_ARC: descer o braço auxiliar até a altura/ângulo do
+ *                      arco trava (LOCK) a flecha na corda. Soltar o clique antes
+ *                      do LOCK dispara STOW_ARROW (devolução automática +1).
+ *                   3. ARMED: segurar botão do arco estica e aponta em 360°;
+ *                      soltar ambos relaxa o braço do arco naturalmente mantendo
+ *                      as flechas presas na corda! Segurar a mão auxiliar controla
+ *                      tensão pelos 2 círculos (OUTWARD / INWARD).
+ *                   4. UNLOAD_SEQUENCE: ao guardar o arco no inventário com
+ *                      flechas encaixadas, mantém o arco visível brevemente
+ *                      enquanto devolve as flechas UMA POR UMA à aljava!
  *
  * VERTICALIDADE DE DEPENDÊNCIAS:
  * - Depende de: src/core/combat/StaminaSystem.ts,
@@ -40,7 +40,13 @@ import { clamp, DEG, lerp, shortestAngleDelta } from '../math/MathUtils.ts';
 import type { BowDrawDirection } from '../settings/GameSettings.ts';
 import type { StaminaSystem } from './StaminaSystem.ts';
 
-export type BowPhase = 'EMPTY' | 'NOCK_ARC' | 'STOW_ARROW' | 'ARMED' | 'RELEASE';
+export type BowPhase =
+  | 'EMPTY'
+  | 'NOCK_ARC'
+  | 'STOW_ARROW'
+  | 'UNLOAD_SEQUENCE'
+  | 'ARMED'
+  | 'RELEASE';
 export type BowAmmoKind = 'NONE' | 'ARROW' | 'POTION' | 'SWORD';
 
 /** Raios em pixels de tela dos 2 círculos concêntricos ao redor do arqueiro (Imagem 2!) */
@@ -84,8 +90,11 @@ export interface BowStepResult {
 }
 
 const BOW_REACH_PROTO = 70.5;
-const NOCK_LOCK_DEG = 148; // Encaixe fluido assim que o braço auxiliar desce rumo ao arco!
+const NOCK_LOCK_DEG = 148;
 const STOW_DURATION_SEC = 0.24;
+const UNLOAD_STEP_SEC = 0.22;
+/** Zona exata de saque na aljava: topo do círculo (-90° em tela) com ±30° p/ esquerda e direita! */
+const QUIVER_TOP_HALF_CONE_RAD = 30 * DEG;
 
 export class BowController {
   public phase: BowPhase = 'EMPTY';
@@ -95,23 +104,28 @@ export class BowController {
   public nockedPotionPalette?: PotionPalette;
   public nockedFromSupportSide?: HandSide;
 
-  /** True enquanto a mão auxiliar segura 1 flecha física recém-sacada da aljava */
   private holdingArrowFromQuiver = false;
-  /** Progresso angular do gesto de saque na aljava até o arco (0° .. 160°) */
   public nockArcDeg = 0;
-  /** Direção atual de mira do arco (radianos em tela: 0 = direita, +π/2 = baixo) */
   public aimAngle = 0;
-  /** Tensão atual da corda (0..1) controlada pela mão auxiliar nos 2 círculos */
   public drawTension = 0;
-  /** Vibração amortecida pós-disparo (twang) */
   public twang = 0;
 
   private stowTimer = 0;
   private stowStartX = 0;
   private stowStartY = 0;
+
+  /** Estado da sequência de devolução 1-a-1 ao guardar o arco no inventário */
+  private unloadBowSide: HandSide = 'LEFT';
+  private unloadArrowsRemaining = 0;
+  private unloadStepTimer = 0;
+
   private releaseTimer = 0;
   private lastBowSide: HandSide | null = null;
   private tremorClock = 0;
+
+  public isUnloading(): boolean {
+    return this.phase === 'UNLOAD_SEQUENCE';
+  }
 
   public reset(): void {
     this.phase = 'EMPTY';
@@ -125,6 +139,8 @@ export class BowController {
     this.drawTension = 0;
     this.twang = 0;
     this.stowTimer = 0;
+    this.unloadArrowsRemaining = 0;
+    this.unloadStepTimer = 0;
     this.releaseTimer = 0;
   }
 
@@ -147,12 +163,109 @@ export class BowController {
           ? 'RIGHT'
           : null;
 
+    // ------------------------------------------------------------------------
+    // SEQUÊNCIA DE DESCARGA (UNLOAD_SEQUENCE):
+    // Quando o arco foi devolvido ao inventário com flechas ainda nele, não
+    // some instantaneamente — o personagem devolve as flechas UMA POR UMA à aljava!
+    // ------------------------------------------------------------------------
+    if (this.phase === 'UNLOAD_SEQUENCE') {
+      const bowHand = this.unloadBowSide === 'LEFT' ? leftHand : rightHand;
+      const supportHand = this.unloadBowSide === 'LEFT' ? rightHand : leftHand;
+
+      // Se o jogador reequipou o arco no meio da descarga, interrompe limpo e retoma!
+      if (bowSide !== null) {
+        bowHand.unloadingBowVisual = false;
+        supportHand.holdingNockArrow = false;
+        this.nockedKind = this.unloadArrowsRemaining > 0 ? 'ARROW' : 'NONE';
+        this.nockedCount = this.unloadArrowsRemaining;
+        this.unloadArrowsRemaining = 0;
+        this.phase = this.nockedCount > 0 ? 'ARMED' : 'EMPTY';
+        this.lastBowSide = bowSide;
+      } else {
+        this.unloadStepTimer -= dt;
+        const progress = clamp(1 - this.unloadStepTimer / UNLOAD_STEP_SEC, 0, 1);
+
+        const emptyDownAngle = facingSign >= 0 ? 1.15 : Math.PI - 1.15;
+        const downX = Math.cos(emptyDownAngle) * (BOW_REACH_PROTO * 0.85);
+        const downY = Math.sin(emptyDownAngle) * (BOW_REACH_PROTO * 0.85);
+        const quiverX = -facingSign * 16;
+        const quiverY = -58;
+
+        // Mantém o arco visível temporariamente na mão enquanto devolve as flechas!
+        bowHand.isActive = true;
+        bowHand.unloadingBowVisual = true;
+        bowHand.bowNockedKind = this.unloadArrowsRemaining > 0 ? 'ARROW' : 'NONE';
+        bowHand.bowNockedCount = Math.max(0, this.unloadArrowsRemaining - 1);
+        bowHand.bowDrawTension = 0;
+        bowHand.bowTwang = 0;
+        this.driveHandDirect(bowHand, downX, downY, emptyDownAngle, dt, 18);
+
+        // Mão auxiliar leva cada flecha do arco até a boca da aljava atrás da cabeça
+        supportHand.isActive = true;
+        supportHand.holdingNockArrow = progress < 0.82;
+        const sx = lerp(downX * 0.7, quiverX, progress);
+        const sy = lerp(downY * 0.7, quiverY, progress) - Math.sin(progress * Math.PI) * 24;
+        this.driveHandDirect(supportHand, sx, sy, -Math.PI * 0.5 - facingSign * 0.3, dt, 28);
+
+        let returnedThisFrame = false;
+        if (this.unloadStepTimer <= 0) {
+          inventory.returnArrowToQuiver();
+          returnedThisFrame = true;
+          this.unloadArrowsRemaining = Math.max(0, this.unloadArrowsRemaining - 1);
+          if (this.unloadArrowsRemaining > 0) {
+            this.unloadStepTimer = UNLOAD_STEP_SEC;
+          } else {
+            // Todas as flechas devolvidas 1 por 1! Agora o arco desaparece limpo!
+            bowHand.unloadingBowVisual = false;
+            supportHand.holdingNockArrow = false;
+            this.relaxHandSmooth(bowHand, dt);
+            this.relaxHandSmooth(supportHand, dt);
+            this.clearHandVisuals(leftHand);
+            this.clearHandVisuals(rightHand);
+            this.reset();
+            this.lastBowSide = null;
+          }
+        }
+
+        return {
+          active: true,
+          nockLockedCount: 0,
+          pulledFromQuiver: false,
+          returnedToQuiver: returnedThisFrame,
+          firedShot: null,
+          aimAngle: this.aimAngle,
+          isDrawing: false,
+        };
+      }
+    }
+
     if (!bowSide) {
       if (this.lastBowSide !== null) {
-        if (this.holdingArrowFromQuiver) {
+        // Total de flechas ainda no arco ou na mão ao guardar o arco no inventário!
+        const pendingArrows =
+          (this.nockedKind === 'ARROW' ? this.nockedCount : 0) +
+          (this.holdingArrowFromQuiver ? 1 : 0);
+
+        if (pendingArrows > 0) {
           this.holdingArrowFromQuiver = false;
-          inventory.returnArrowToQuiver();
+          this.nockedKind = 'NONE';
+          this.nockedCount = 0;
+          this.drawTension = 0;
+          this.unloadBowSide = this.lastBowSide;
+          this.unloadArrowsRemaining = pendingArrows;
+          this.unloadStepTimer = UNLOAD_STEP_SEC;
+          this.phase = 'UNLOAD_SEQUENCE';
+          return {
+            active: true,
+            nockLockedCount: 0,
+            pulledFromQuiver: false,
+            returnedToQuiver: false,
+            firedShot: null,
+            aimAngle: this.aimAngle,
+            isDrawing: false,
+          };
         }
+
         this.reset();
         this.clearHandVisuals(leftHand);
         this.clearHandVisuals(rightHand);
@@ -174,6 +287,11 @@ export class BowController {
         this.holdingArrowFromQuiver = false;
         inventory.returnArrowToQuiver();
       }
+      if (this.nockedKind === 'ARROW' && this.nockedCount > 0) {
+        for (let k = 0; k < this.nockedCount; k++) {
+          inventory.returnArrowToQuiver();
+        }
+      }
       this.reset();
       this.lastBowSide = bowSide;
       this.aimAngle = facingSign >= 0 ? 0 : Math.PI;
@@ -192,15 +310,18 @@ export class BowController {
     const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE;
     const relX = input.cursorRelPlayerScreenX / scale;
     const relY = input.cursorRelPlayerScreenY / scale + 112;
+    const cursorProtoDist = Math.hypot(relX, relY);
     const cursorScreenDist = Math.hypot(
       input.cursorRelPlayerScreenX,
       input.cursorRelPlayerScreenY,
     );
     const cursorAng = Math.atan2(relY, relX);
 
-    // Zona da boca da Aljava funcionando em TODOS os 360° (acima da cabeça OU atrás das costas!)
+    // Zona EXATA medida pelo usuário: topo exato do círculo (90° acima -> -π/2 em tela)
+    // com abertura simétrica de 30° para a esquerda e 30° para a direita!
+    const distFromTopRad = Math.abs(shortestAngleDelta(cursorAng, -Math.PI * 0.5));
     const inQuiverMouthZone =
-      relY < -24 || (relX * facingSign < -14 && relY < 10);
+      cursorProtoDist >= 18 && distFromTopRad <= QUIVER_TOP_HALF_CONE_RAD;
 
     this.twang = Math.max(0, this.twang - dt * 3.8);
     this.tremorClock += dt * 34;
@@ -211,28 +332,30 @@ export class BowController {
     let firedShot: BowFiredShot | null = null;
     let isDrawing = false;
 
-    // Ângulo baixo estático do arco quando VAZIO (esticado para baixo à frente do pé!)
     const emptyDownAngle = facingSign >= 0 ? 1.15 : Math.PI - 1.15;
     const downX = Math.cos(emptyDownAngle) * (BOW_REACH_PROTO * 0.94);
     const downY = Math.sin(emptyDownAngle) * (BOW_REACH_PROTO * 0.94);
 
     // ------------------------------------------------------------------------
     // ESTADO: ANIMAÇÃO BREVE DE DEVOLVER A FLECHA À ALJAVA (STOW_ARROW, 0.24s)
-    // Dispara automaticamente ao soltar o clique com a flecha na mão!
     // ------------------------------------------------------------------------
     if (this.phase === 'STOW_ARROW') {
       this.stowTimer = Math.max(0, this.stowTimer - dt);
       const t = 1 - this.stowTimer / STOW_DURATION_SEC;
-      const quiverX = -facingSign * 18;
+      const quiverX = -facingSign * 16;
       const quiverY = -58;
 
-      bowHand.isActive = true;
-      if (this.nockedCount > 0) {
-        const bx = Math.cos(this.aimAngle) * BOW_REACH_PROTO;
-        const by = Math.sin(this.aimAngle) * BOW_REACH_PROTO;
-        this.driveHandDirect(bowHand, bx, by, this.aimAngle, dt, 22);
+      if (bowDown) {
+        bowHand.isActive = true;
+        if (this.nockedCount > 0) {
+          const bx = Math.cos(this.aimAngle) * BOW_REACH_PROTO;
+          const by = Math.sin(this.aimAngle) * BOW_REACH_PROTO;
+          this.driveHandDirect(bowHand, bx, by, this.aimAngle, dt, 22);
+        } else {
+          this.driveHandDirect(bowHand, downX, downY, emptyDownAngle, dt, 18);
+        }
       } else {
-        this.driveHandDirect(bowHand, downX, downY, emptyDownAngle, dt, 18);
+        this.relaxHandSmooth(bowHand, dt);
       }
 
       supportHand.isActive = true;
@@ -243,7 +366,7 @@ export class BowController {
 
       if (this.stowTimer <= 0) {
         supportHand.holdingNockArrow = false;
-        supportHand.isActive = false;
+        this.relaxHandSmooth(supportHand, dt);
         this.phase = this.nockedCount > 0 ? 'ARMED' : 'EMPTY';
       }
       this.syncHandVisuals(bowHand, supportHand);
@@ -260,18 +383,22 @@ export class BowController {
 
     if (this.phase === 'RELEASE') {
       this.releaseTimer = Math.max(0, this.releaseTimer - dt);
-      bowHand.isActive = bowDown || this.releaseTimer > 0.08;
-      supportHand.isActive = false;
       supportHand.holdingNockArrow = false;
-      const recoilAng = this.aimAngle - facingSign * 0.14 * (this.releaseTimer / 0.2);
-      this.driveHandDirect(
-        bowHand,
-        Math.cos(recoilAng) * BOW_REACH_PROTO,
-        Math.sin(recoilAng) * BOW_REACH_PROTO,
-        recoilAng,
-        dt,
-        24,
-      );
+      this.relaxHandSmooth(supportHand, dt);
+      if (bowDown || this.releaseTimer > 0.08) {
+        bowHand.isActive = true;
+        const recoilAng = this.aimAngle - facingSign * 0.14 * (this.releaseTimer / 0.2);
+        this.driveHandDirect(
+          bowHand,
+          Math.cos(recoilAng) * BOW_REACH_PROTO,
+          Math.sin(recoilAng) * BOW_REACH_PROTO,
+          recoilAng,
+          dt,
+          24,
+        );
+      } else {
+        this.relaxHandSmooth(bowHand, dt);
+      }
       if (this.releaseTimer <= 0) {
         this.phase = 'EMPTY';
       }
@@ -289,18 +416,23 @@ export class BowController {
 
     // ------------------------------------------------------------------------
     // ESTADO 1: ARCO VAZIO (EMPTY)
-    // - Braço do arco FIXO apontando para baixo à frente do pé.
-    // - Levar a mão livre até a boca da Aljava (funciona em 360°!) puxa 1 flecha.
+    // - Sem nenhum botão clicado: braço do arco RELAXA normalmente como espada/escudo!
+    // - Segurando botão do arco ou da mão auxiliar: arco firma apontando para baixo.
+    // - Mão auxiliar no cone superior (90° ± 30°): saca 1 flecha real da aljava!
     // ------------------------------------------------------------------------
     if (this.phase === 'EMPTY') {
       this.drawTension = 0;
-      bowHand.isActive = true;
-      this.driveHandDirect(bowHand, downX, downY, emptyDownAngle, dt, 16);
+      if (bowDown || drawDown) {
+        bowHand.isActive = true;
+        this.driveHandDirect(bowHand, downX, downY, emptyDownAngle, dt, 16);
+      } else {
+        this.relaxHandSmooth(bowHand, dt);
+      }
 
       if (drawDown) {
         supportHand.isActive = true;
         if (supportHand.equippedItem === 'EMPTY') {
-          const clampedDist = Math.min(72, Math.hypot(relX, relY));
+          const clampedDist = Math.min(72, cursorProtoDist);
           const sx = Math.cos(cursorAng) * clampedDist;
           const sy = Math.sin(cursorAng) * clampedDist;
           this.driveHandDirect(supportHand, sx, sy, cursorAng, dt, 26);
@@ -328,10 +460,6 @@ export class BowController {
 
     // ------------------------------------------------------------------------
     // ESTADO 2: FLECHA NA MÃO -> ENCAIXE FLUIDO POR ÂNGULO NO ARCO (NOCK_ARC)
-    // - Sem manhas: basta levar o mouse para frente/baixo até o ângulo atingir
-    //   a metade inferior/frontal (relY > 8 ou >= 148°) -> LOCK imediato!
-    // - Soltou o clique antes do LOCK: inicia STOW_ARROW automático (+1 flecha
-    //   devolvida uma única vez, zero duplicação!).
     // ------------------------------------------------------------------------
     if (this.phase === 'NOCK_ARC') {
       bowHand.isActive = true;
@@ -341,7 +469,6 @@ export class BowController {
       this.driveHandDirect(bowHand, downX, downY, emptyDownAngle, dt, 18);
 
       if (!drawDown) {
-        // Soltou o clique antes de encaixar -> devolve automaticamente à aljava (1 única vez!)
         if (this.holdingArrowFromQuiver) {
           this.holdingArrowFromQuiver = false;
           inventory.returnArrowToQuiver();
@@ -367,14 +494,16 @@ export class BowController {
         };
       }
 
-      // Movimento livre e responsivo guiando o arco de cima para baixo até o arco nos joelhos
       const forwardSweep =
         input.mouseDeltaScreenY * 1.15 +
         input.mouseDeltaScreenX * facingSign * 0.45;
       this.nockArcDeg = clamp(this.nockArcDeg + Math.max(0, forwardSweep), 0, 170);
 
       const cursorDownDeg = clamp(((relY + 62) / 96) * 165, 0, 170);
-      this.nockArcDeg = Math.max(this.nockArcDeg, lerp(this.nockArcDeg, cursorDownDeg, clamp(dt * 8, 0, 0.5)));
+      this.nockArcDeg = Math.max(
+        this.nockArcDeg,
+        lerp(this.nockArcDeg, cursorDownDeg, clamp(dt * 8, 0, 0.5)),
+      );
 
       const arcT = clamp(this.nockArcDeg / NOCK_LOCK_DEG, 0, 1);
       const arcRad =
@@ -386,7 +515,6 @@ export class BowController {
       const supY = Math.sin(arcRad) * arcRadius - 10 * (1 - arcT);
       this.driveHandDirect(supportHand, supX, supY, arcRad + facingSign * 0.55, dt, 28);
 
-      // Condição fluida de LOCK: atingiu o ângulo ou baixou a mão até a altura do arco!
       if (this.nockArcDeg >= NOCK_LOCK_DEG || relY > 12) {
         if (supportHand.equippedItem === 'POTION') {
           this.nockedKind = 'POTION';
@@ -414,7 +542,9 @@ export class BowController {
     }
 
     // ------------------------------------------------------------------------
-    // ESTADO 3: ARMADO — MÃO DO ARCO APONTA 360° | MÃO AUXILIAR PUXA NOS 2 CÍRCULOS
+    // ESTADO 3: ARMADO — MÃO DO ARCO SÓ ESTICA QUANDO CLICADA (OU PUXANDO CORDA!)
+    // - Soltou os dois botões: o braço do arco RELAXA normalmente ao lado do corpo
+    //   (igual espada e escudo!), mantendo as flechas presas na corda!
     // ------------------------------------------------------------------------
     if (this.phase === 'ARMED') {
       if (
@@ -431,10 +561,9 @@ export class BowController {
         this.phase = 'NOCK_ARC';
         pulledFromQuiver = true;
       } else {
-        bowHand.isActive = true;
         supportHand.holdingNockArrow = false;
 
-        // 1. MÃO DO ARCO: APENAS aponta o arco em 360° (braço esticado)
+        // 1. MÃO DO ARCO: APENAS aponta em 360° enquanto o clique do arco está ativado!
         if (bowDown) {
           const dAng = shortestAngleDelta(this.aimAngle, cursorAng);
           const aimRate = this.nockedKind === 'SWORD' ? 11 : 19;
@@ -494,28 +623,35 @@ export class BowController {
           this.nockedPotionPalette = undefined;
           this.nockedFromSupportSide = undefined;
           this.drawTension = 0;
-          supportHand.isActive = false;
+          this.relaxHandSmooth(supportHand, dt);
         } else {
           this.relaxHandSmooth(supportHand, dt);
           this.drawTension = lerp(this.drawTension, 0, 1 - Math.exp(-10 * dt));
         }
 
-        const tremorAmp =
-          this.drawTension > 0.72
-            ? (this.drawTension - 0.72) * (this.nockedKind === 'SWORD' ? 0.11 : 0.04)
-            : 0;
-        const tremor = Math.sin(this.tremorClock) * tremorAmp;
-        const finalAim = this.aimAngle + tremor;
+        // Comportamento natural igual espada/escudo: só mantém o braço esticado
+        // enquanto o botão do arco OU o botão de puxar a corda estiver pressionado!
+        if (bowDown || drawDown) {
+          bowHand.isActive = true;
+          const tremorAmp =
+            this.drawTension > 0.72
+              ? (this.drawTension - 0.72) * (this.nockedKind === 'SWORD' ? 0.11 : 0.04)
+              : 0;
+          const tremor = Math.sin(this.tremorClock) * tremorAmp;
+          const finalAim = this.aimAngle + tremor;
 
-        const bowX = Math.cos(finalAim) * BOW_REACH_PROTO;
-        const bowY = Math.sin(finalAim) * BOW_REACH_PROTO;
-        this.driveHandDirect(bowHand, bowX, bowY, finalAim, dt, 26);
+          const bowX = Math.cos(finalAim) * BOW_REACH_PROTO;
+          const bowY = Math.sin(finalAim) * BOW_REACH_PROTO;
+          this.driveHandDirect(bowHand, bowX, bowY, finalAim, dt, 26);
 
-        if (drawDown) {
-          const pullDist = lerp(18, 62, this.drawTension);
-          const drawX = bowX - Math.cos(finalAim) * pullDist;
-          const drawY = bowY - Math.sin(finalAim) * pullDist;
-          this.driveHandDirect(supportHand, drawX, drawY, finalAim, dt, 26);
+          if (drawDown) {
+            const pullDist = lerp(18, 62, this.drawTension);
+            const drawX = bowX - Math.cos(finalAim) * pullDist;
+            const drawY = bowY - Math.sin(finalAim) * pullDist;
+            this.driveHandDirect(supportHand, drawX, drawY, finalAim, dt, 26);
+          }
+        } else {
+          this.relaxHandSmooth(bowHand, dt);
         }
       }
     }
@@ -565,6 +701,7 @@ export class BowController {
   }
 
   private syncHandVisuals(bowHand: Hand, supportHand: Hand): void {
+    bowHand.unloadingBowVisual = false;
     bowHand.bowDrawTension = this.drawTension;
     bowHand.bowTwang = this.twang;
     bowHand.bowNockedKind = this.nockedKind;
@@ -573,6 +710,7 @@ export class BowController {
     bowHand.bowNockedPotionPalette = this.nockedPotionPalette;
     bowHand.holdingNockArrow = false;
 
+    supportHand.unloadingBowVisual = false;
     supportHand.bowDrawTension = 0;
     supportHand.bowTwang = 0;
     supportHand.bowNockedKind = 'NONE';
@@ -580,6 +718,7 @@ export class BowController {
   }
 
   private clearHandVisuals(hand: Hand): void {
+    hand.unloadingBowVisual = false;
     hand.bowDrawTension = 0;
     hand.bowTwang = 0;
     hand.bowNockedKind = 'NONE';

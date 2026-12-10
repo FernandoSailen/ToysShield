@@ -1036,8 +1036,11 @@ function projectSkeletonToPose(
         controlledHand.pushTrailTip(ph[0], ph[1]);
       }
 
-      // Item equipado (Espada, Escudo ou Poção) OU punho fechado sob clique/combo no Z-sort real!
-      if (controlledHand.equippedItem !== 'EMPTY') {
+      // Item equipado (Espada, Escudo, Arco ou Poção) OU arco em descarga sequencial de flechas!
+      const effectiveItem: EquippedItemKind = controlledHand.unloadingBowVisual
+        ? 'BOW'
+        : controlledHand.equippedItem;
+      if (effectiveItem !== 'EMPTY') {
         const drinkSideSign: 1 | -1 =
           controlledHand.currentX < -4
             ? -1
@@ -1051,7 +1054,7 @@ function projectSkeletonToPose(
           item: {
             kind: 'equippedItem',
             side: controlledHand.side,
-            item: controlledHand.equippedItem,
+            item: effectiveItem,
             potionColor: controlledHand.equippedPotionColor,
             potionPalette: controlledHand.equippedPotionPalette,
             potionFill: controlledHand.potionFill,
@@ -2741,7 +2744,9 @@ export function computeCombatGuardPose(
     );
 
     const itemKind: EquippedItemKind = controlledHand
-      ? controlledHand.equippedItem
+      ? controlledHand.unloadingBowVisual
+        ? 'BOW'
+        : controlledHand.equippedItem
       : armIdx === 0
         ? 'SWORD'
         : 'SHIELD';
