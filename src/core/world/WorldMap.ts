@@ -34,6 +34,21 @@ export interface LakeZone {
   readonly ry: number;
 }
 
+/**
+ * Pack 10/15 — Cabana 2.5D de madeira de NPC (rotacionável em 360° pela câmera orbital!).
+ */
+export interface WorldCabin {
+  readonly id: number;
+  readonly name: string;
+  readonly x: number;
+  readonly y: number;
+  readonly halfW: number;
+  readonly halfD: number;
+  readonly wallH: number;
+  readonly roofH: number;
+  readonly region: 1 | 2 | 3;
+}
+
 export type PineTreeState = 'STANDING' | 'FALLING' | 'FALLEN_WITH_LEAVES' | 'STUMP_ONLY';
 
 /**
@@ -212,6 +227,13 @@ export class WorldMap {
 
   /** Referência de compatibilidade ao lago principal da Região 1 */
   public readonly lake: LakeZone = this.lakes[0];
+
+  /** Pack 10/15 — Cabanas 2.5D de NPCs distribuídas pelas 3 regiões do mapa! */
+  public readonly cabins: readonly WorldCabin[] = [
+    { id: 1, name: 'Cabana da Clareira', x: 360, y: -180, halfW: 68, halfD: 52, wallH: 56, roofH: 40, region: 1 },
+    { id: 2, name: 'Cabana do Veterano', x: 5400, y: 1180, halfW: 74, halfD: 56, wallH: 60, roofH: 44, region: 2 },
+    { id: 3, name: 'Cabana da Beira-Lago', x: 10320, y: 2660, halfW: 72, halfD: 54, wallH: 58, roofH: 42, region: 3 },
+  ];
 
   /** Mapa de validade dos 27 chunks ("cx,cy" -> região 1|2|3) */
   private readonly validChunkRegion = new Map<string, 1 | 2 | 3>();
@@ -458,6 +480,24 @@ export class WorldMap {
         }
       },
     );
+
+    // 4. Pack 10/15: Colisão sólida com as paredes das Cabanas de NPCs (desliza suave pelas paredes!)
+    for (let i = 0; i < this.cabins.length; i++) {
+      const c = this.cabins[i];
+      const padX = c.halfW + 16;
+      const padY = c.halfD + 16;
+      const dx = position.x - c.x;
+      const dy = position.y - c.y;
+      if (Math.abs(dx) < padX && Math.abs(dy) < padY) {
+        const penX = padX - Math.abs(dx);
+        const penY = padY - Math.abs(dy);
+        if (penX < penY) {
+          position.x = c.x + (dx >= 0 ? padX : -padX);
+        } else {
+          position.y = c.y + (dy >= 0 ? padY : -padY);
+        }
+      }
+    }
   }
 
   public forEachGrassInRect(
@@ -732,8 +772,9 @@ export class WorldMap {
       pushFlora(-135, 112, 'green');
     }
 
+    // Pack 9/15: Flores menos densas no mapa (11 por chunk em vez de 34 -> campo mais limpo e natural!)
     const paletteCycle: PotionColor[] = ['red', 'blue', 'orange', 'green'];
-    for (let f = 0; f < 34; f++) {
+    for (let f = 0; f < 11; f++) {
       let fx = 0;
       let fy = 0;
       for (let tries = 0; tries < 6; tries++) {

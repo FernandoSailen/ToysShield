@@ -57,6 +57,8 @@ export class NpcEntity {
   public hitCooldown = 0;
   public damageFlash = 0;
   public stumbleTimer = 0;
+  /** Pack 10/15: NPC começa neutro na cabana e só revida quando atacado pelo jogador! */
+  public isHostile = false;
 
   private recoverTimer = 0;
   private readonly homePos: Vector2;
@@ -85,6 +87,7 @@ export class NpcEntity {
     rightHand: null as unknown as Hand,
     health: 100,
     maxHealth: 100,
+    isHostile: false,
   };
 
   /** Objeto CombatantActor reutilizado a cada frame (zero alocação/GC!) */
@@ -119,16 +122,22 @@ export class NpcEntity {
       maxHealth: this.maxHealth,
       hitCooldown: 0,
       onDamaged: (_dmg, kx, ky) => {
+        this.isHostile = true;
         this.damageFlash = 1.0;
         this.body.applyCombatRecoil(kx, ky, 'HIT', 1.0);
       },
       onBlocked: (kx, ky, intensity) => {
+        this.isHostile = true;
         this.body.applyCombatRecoil(kx, ky, 'BLOCK', intensity);
       },
       onExhaustedDisarm: (side) => {
         this.disarmHand(side);
       },
     };
+  }
+
+  public setHomePosition(x: number, y: number): void {
+    this.homePos.set(x, y);
   }
 
   public setDropEquipmentHandler(handler: NpcDropEquipmentHandler): void {
@@ -216,11 +225,16 @@ export class NpcEntity {
         this.stamina.current = this.stamina.max;
         this.stamina.exhausted = false;
         this.stamina.gripOverload = 0;
+        this.isHostile = false;
         this.leftHand.equippedItem = this.behavior.initialLeftItem;
         this.rightHand.equippedItem = this.behavior.initialRightItem;
         this.behavior.onRoundReset?.();
       }
     } else {
+      // Se o jogador se afastar muito da cabana, o NPC se acalma e volta para casa!
+      if (this.isHostile && dist > 680) {
+        this.isHostile = false;
+      }
       const p = this.perceptionScratch;
       p.dt = dt;
       p.selfPos = this.body.position;
@@ -237,6 +251,7 @@ export class NpcEntity {
       p.rightHand = this.rightHand;
       p.health = this.health;
       p.maxHealth = this.maxHealth;
+      p.isHostile = this.isHostile;
       this.behavior.decide(p, intent);
     }
 

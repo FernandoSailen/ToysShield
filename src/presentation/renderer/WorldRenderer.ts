@@ -32,6 +32,7 @@ import type { DroppedItem } from '../../core/world/DroppedItem.ts';
 import type { WoodLogEntity } from '../../core/world/TreeInteractionSystem.ts';
 import type { WindField, WindGust } from '../../core/world/WindField.ts';
 import type {
+  WorldCabin,
   WorldFlower,
   WorldGrassBlade,
   WorldMap,
@@ -767,6 +768,212 @@ export class WorldRenderer {
         ctx.stroke();
       }
     }
+  }
+
+  /**
+   * Pack 10/15 — Renderiza as Cabanas 2.5D de NPCs em 360° (acompanhando a câmera orbital!),
+   * respeitando o recorte de profundidade Y (`drawFront`) e acendendo as janelas à noite!
+   */
+  public renderCabinsLayer(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    camera: Camera2D,
+    world: WorldMap,
+    splitScreenY: number,
+    drawFront: boolean,
+    nightFactor: number,
+  ): void {
+    const p = this.projScratch;
+    for (let i = 0; i < world.cabins.length; i++) {
+      const cabin = world.cabins[i];
+      camera.worldToScreenInto(cabin.x, cabin.y, width, height, p);
+      if (p.x < -280 || p.x > width + 280 || p.y < -280 || p.y > height + 280) continue;
+
+      const isFront = p.y > splitScreenY;
+      if (isFront !== drawFront) continue;
+
+      this.drawCabin25D(ctx, width, height, camera, cabin, nightFactor);
+    }
+  }
+
+  private drawCabin25D(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    camera: Camera2D,
+    c: WorldCabin,
+    nightFactor: number,
+  ): void {
+    const z = camera.zoom;
+    const p = this.projScratch;
+
+    // Projeta os 4 cantos da base (NW, NE, SE, SW) com a rotação orbital da câmera!
+    const corners: Array<[number, number]> = [
+      [c.x - c.halfW, c.y - c.halfD],
+      [c.x + c.halfW, c.y - c.halfD],
+      [c.x + c.halfW, c.y + c.halfD],
+      [c.x - c.halfW, c.y + c.halfD],
+    ];
+    const bx: number[] = [0, 0, 0, 0];
+    const by: number[] = [0, 0, 0, 0];
+    const tx: number[] = [0, 0, 0, 0];
+    const ty: number[] = [0, 0, 0, 0];
+    const wallPx = c.wallH * z;
+
+    for (let i = 0; i < 4; i++) {
+      camera.worldToScreenInto(corners[i][0], corners[i][1], width, height, p);
+      bx[i] = p.x;
+      by[i] = p.y;
+      tx[i] = p.x;
+      ty[i] = p.y - wallPx;
+    }
+
+    camera.worldToScreenInto(c.x, c.y, width, height, p);
+    const apexX = p.x;
+    const apexY = p.y - (c.wallH + c.roofH) * z;
+
+    ctx.save();
+
+    // 1. Sombra suave sob a cabana
+    ctx.fillStyle = 'rgba(20, 32, 18, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(bx[0] + 10 * z, by[0] + 6 * z);
+    ctx.lineTo(bx[1] + 10 * z, by[1] + 6 * z);
+    ctx.lineTo(bx[2] + 10 * z, by[2] + 6 * z);
+    ctx.lineTo(bx[3] + 10 * z, by[3] + 6 * z);
+    ctx.closePath();
+    ctx.fill();
+
+    // 2. As 4 paredes ordenadas por profundidade (trás -> frente) para girar em 360° perfeito!
+    // Face 0: Norte (0->1), Face 1: Leste (1->2), Face 2: Sul/Porta (2->3), Face 3: Oeste (3->0)
+    const wallShades = ['#8b623f', '#7d5636', '#9a6e47', '#754f31'];
+    const faces = [
+      { idx: 0, a: 0, b: 1, avgY: (by[0] + by[1]) * 0.5 },
+      { idx: 1, a: 1, b: 2, avgY: (by[1] + by[2]) * 0.5 },
+      { idx: 2, a: 2, b: 3, avgY: (by[2] + by[3]) * 0.5 },
+      { idx: 3, a: 3, b: 0, avgY: (by[3] + by[0]) * 0.5 },
+    ];
+    faces.sort((u, v) => u.avgY - v.avgY);
+
+    const windowLit = nightFactor > 0.22;
+    const windowFill = windowLit
+      ? `rgba(255, 206, 108, ${(0.55 + nightFactor * 0.4).toFixed(2)})`
+      : '#3b4a56';
+
+    for (let f = 0; f < 4; f++) {
+      const face = faces[f];
+      const a = face.a;
+      const b = face.b;
+
+      // Parede de tábuas de madeira
+      ctx.fillStyle = wallShades[face.idx];
+      ctx.strokeStyle = '#2d1c10';
+      ctx.lineWidth = 2.0;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx[a], by[a]);
+      ctx.lineTo(bx[b], by[b]);
+      ctx.lineTo(tx[b], ty[b]);
+      ctx.lineTo(tx[a], ty[a]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Tábuas horizontais discretas
+      ctx.strokeStyle = 'rgba(45, 28, 16, 0.35)';
+      ctx.lineWidth = 1.1;
+      for (let plank = 1; plank <= 3; plank++) {
+        const k = plank / 4;
+        ctx.beginPath();
+        ctx.moveTo(bx[a], by[a] - wallPx * k);
+        ctx.lineTo(bx[b], by[b] - wallPx * k);
+        ctx.stroke();
+      }
+
+      // Porta na parede Sul (face.idx === 2)
+      if (face.idx === 2) {
+        const d0 = 0.36;
+        const d1 = 0.64;
+        const dH = wallPx * 0.68;
+        const px0 = bx[a] + (bx[b] - bx[a]) * d0;
+        const py0 = by[a] + (by[b] - by[a]) * d0;
+        const px1 = bx[a] + (bx[b] - bx[a]) * d1;
+        const py1 = by[a] + (by[b] - by[a]) * d1;
+        ctx.fillStyle = '#4e311c';
+        ctx.strokeStyle = '#23140a';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(px0, py0);
+        ctx.lineTo(px1, py1);
+        ctx.lineTo(px1, py1 - dH);
+        ctx.lineTo(px0, py0 - dH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Maçaneta dourada
+        ctx.fillStyle = '#e0b858';
+        ctx.beginPath();
+        ctx.arc(
+          px0 + (px1 - px0) * 0.78,
+          py0 + (py1 - py0) * 0.78 - dH * 0.45,
+          2.2 * z,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      } else if (face.idx === 1 || face.idx === 3) {
+        // Janelinhas laterais (acendem quentinhas à noite!)
+        const w0 = 0.36;
+        const w1 = 0.64;
+        const wyBot = wallPx * 0.34;
+        const wyTop = wallPx * 0.68;
+        const wx0 = bx[a] + (bx[b] - bx[a]) * w0;
+        const wy0 = by[a] + (by[b] - by[a]) * w0;
+        const wx1 = bx[a] + (bx[b] - bx[a]) * w1;
+        const wy1 = by[a] + (by[b] - by[a]) * w1;
+
+        ctx.fillStyle = windowFill;
+        ctx.strokeStyle = '#2a1a0e';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(wx0, wy0 - wyBot);
+        ctx.lineTo(wx1, wy1 - wyBot);
+        ctx.lineTo(wx1, wy1 - wyTop);
+        ctx.lineTo(wx0, wy0 - wyTop);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // 3. Telhado em 4 águas (piramidal artesanal de madeira/telha escura)
+    const roofShades = ['#5c3822', '#6b4228', '#784b2e', '#52321e'];
+    for (let f = 0; f < 4; f++) {
+      const face = faces[f];
+      const a = face.a;
+      const b = face.b;
+      // Beiral sutil projetando para fora
+      const exA = tx[a] + (tx[a] - apexX) * 0.14;
+      const eyA = ty[a] + (ty[a] - apexY) * 0.1;
+      const exB = tx[b] + (tx[b] - apexX) * 0.14;
+      const eyB = ty[b] + (ty[b] - apexY) * 0.1;
+
+      ctx.fillStyle = roofShades[face.idx];
+      ctx.strokeStyle = '#26160c';
+      ctx.lineWidth = 2.0;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(exA, eyA);
+      ctx.lineTo(exB, eyB);
+      ctx.lineTo(apexX, apexY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
   /**

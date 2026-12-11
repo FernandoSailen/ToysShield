@@ -56,8 +56,10 @@ export interface StickmanVisualStyle {
   healthRatio?: number;
   /** Razão de vida atrasada (0..1) para desenhar a trilha amarela de dano recente */
   delayedHealthRatio?: number;
-  /** Exibir faixa/bandana carmesim discreta para identificar o oponente no duelo */
+  /** Exibir faixa/bandana discreta para identificar o NPC (azul = neutro, vermelha = hostil!) */
   isOpponent?: boolean;
+  /** Pack 10/15: true quando o NPC foi provocado e está revidando (bandana vermelha!) */
+  isHostile?: boolean;
   /** Cores das poções atualmente ativas no personagem (auras diegéticas sutis — Etapa 6.6) */
   activeBuffColors?: PotionColor[];
   /** True durante o espasmo tóxico da sobrecarga (muda cor da barra de vida para roxo-veneno!) */
@@ -254,9 +256,9 @@ export class StickmanRenderer {
         ctx.lineWidth = item.lineWidth;
         ctx.stroke();
 
-        // Bandana carmesim discreta para identificar o oponente instantaneamente no duelo
+        // Bandana discreta: azul-calma quando NPC neutro na cabana, vermelha quando provocado/hostil!
         if (style.isOpponent) {
-          ctx.strokeStyle = '#c9382e';
+          ctx.strokeStyle = style.isHostile ? '#c9382e' : '#3b82b8';
           ctx.lineWidth = 4.6;
           ctx.beginPath();
           ctx.moveTo(-item.rx * 0.92, -item.ry * 0.18);

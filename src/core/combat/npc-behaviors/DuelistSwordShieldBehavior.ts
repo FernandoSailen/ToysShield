@@ -65,7 +65,19 @@ export class DuelistSwordShieldBehavior implements NpcCombatBehavior {
     out.sprintMode = false;
     out.thrustVisual = 0;
 
-    if (ctx.dist > 390) {
+    // Pack 10/15: NPC neutro não ataca o jogador — só revida quando for golpeado (ctx.isHostile)!
+    if (!ctx.isHostile) {
+      const hx = ctx.homePos.x - ctx.selfPos.x;
+      const hy = ctx.homePos.y - ctx.selfPos.y;
+      if (Math.hypot(hx, hy) > 22) {
+        out.moveIntent.set(hx, hy).normalizeInPlace();
+        out.moveIntent.scaleInPlace(0.55);
+      }
+      this.phase = 'WAIT';
+      return;
+    }
+
+    if (ctx.dist > 440) {
       const hx = ctx.homePos.x - ctx.selfPos.x;
       const hy = ctx.homePos.y - ctx.selfPos.y;
       if (Math.hypot(hx, hy) > 20) {

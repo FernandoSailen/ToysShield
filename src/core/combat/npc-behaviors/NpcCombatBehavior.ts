@@ -35,6 +35,8 @@ export interface NpcPerceptionContext {
   readonly rightHand: Hand;
   readonly health: number;
   readonly maxHealth: number;
+  /** Pack 10/15: false = NPC neutro/pacífico na sua cabana; true = provocado (revida!) */
+  readonly isHostile: boolean;
 }
 
 export interface NpcActionIntent {

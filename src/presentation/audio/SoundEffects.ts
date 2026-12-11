@@ -18,12 +18,127 @@ import type { CombatEvent } from '../../core/combat/CombatPhysics.ts';
 import type { GameEventBus } from '../../core/events/GameEventBus.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 
+export type SfxPoolKey =
+  | 'sword_clash'
+  | 'shield_block'
+  | 'body_hit'
+  | 'punch_hit'
+  | 'punch_snap'
+  | 'plant_cut'
+  | 'pickup'
+  | 'drink_glug'
+  | 'water_fill'
+  | 'buff_activated'
+  | 'sonic_boom'
+  | 'bow_nock'
+  | 'bow_twang'
+  | 'thunder'
+  | 'wood_chop';
+
+interface SfxSamplePool {
+  buffers: AudioBuffer[];
+  bag: number[];
+  lastIndex: number;
+}
+
 export class SoundEffects {
   private readonly settings: GameSettings;
   private audioCtx: AudioContext | null = null;
+  /** Pack 13/15: pools de AudioBuffers MP3 decodificados com fila anti-repetição (Shuffle-Bag!) */
+  private readonly samplePools = new Map<SfxPoolKey, SfxSamplePool>();
+  private manifestLoaded = false;
+  private manifestUrls: Partial<Record<SfxPoolKey, string[]>> = {};
 
   constructor(settings: GameSettings) {
     this.settings = settings;
+    void this.loadAudioManifest();
+  }
+
+  private async loadAudioManifest(): Promise<void> {
+    try {
+      const resp = await fetch('/audio/sfx/manifest.json');
+      if (!resp.ok) return;
+      const data = (await resp.json()) as Partial<Record<SfxPoolKey, string[]>>;
+      this.manifestUrls = data ?? {};
+      this.manifestLoaded = true;
+      if (this.audioCtx) {
+        void this.decodeAllManifestSamples(this.audioCtx);
+      }
+    } catch {
+      // Sem manifest ou offline: mantém fallback procedural Web Audio sem erro!
+    }
+  }
+
+  private async decodeAllManifestSamples(ctx: AudioContext): Promise<void> {
+    const entries = Object.entries(this.manifestUrls) as Array<[SfxPoolKey, string[] | undefined]>;
+    for (let i = 0; i < entries.length; i++) {
+      const [key, files] = entries[i];
+      if (!files || files.length === 0 || this.samplePools.has(key)) continue;
+      const buffers: AudioBuffer[] = [];
+      for (let f = 0; f < files.length; f++) {
+        const fileName = files[f];
+        try {
+          const url = fileName.startsWith('/') ? fileName : `/audio/sfx/${fileName}`;
+          const res = await fetch(url);
+          if (!res.ok) continue;
+          const arr = await res.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(arr);
+          buffers.push(decoded);
+        } catch {
+          // Ignora arquivo ausente/inválido individualmente sem quebrar os demais
+        }
+      }
+      if (buffers.length > 0) {
+        this.samplePools.set(key, { buffers, bag: [], lastIndex: -1 });
+      }
+    }
+  }
+
+  /**
+   * Toca um MP3 real do pool da chave usando Shuffle-Bag (nunca repete o mesmo som
+   * duas vezes seguidas!) + micro-variação natural de pitch. Retorna false se o pool
+   * estiver vazio (permitindo fallback automático para o som Web Audio atual).
+   */
+  private tryPlayMp3Pool(key: SfxPoolKey, volume: number, pitchJitter = 0.045): boolean {
+    const pool = this.samplePools.get(key);
+    if (!pool || pool.buffers.length === 0) return false;
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+
+    let idx = 0;
+    if (pool.buffers.length === 1) {
+      idx = 0;
+    } else {
+      if (pool.bag.length === 0) {
+        for (let i = 0; i < pool.buffers.length; i++) pool.bag.push(i);
+        // Embaralhamento Fisher-Yates
+        for (let i = pool.bag.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = pool.bag[i];
+          pool.bag[i] = pool.bag[j];
+          pool.bag[j] = tmp;
+        }
+        // Garante que o primeiro da nova fila nunca seja igual ao último tocado!
+        if (pool.bag[pool.bag.length - 1] === pool.lastIndex && pool.bag.length > 1) {
+          const tmp = pool.bag[0];
+          pool.bag[0] = pool.bag[pool.bag.length - 1];
+          pool.bag[pool.bag.length - 1] = tmp;
+        }
+      }
+      idx = pool.bag.pop()!;
+    }
+    pool.lastIndex = idx;
+
+    const src = ctx.createBufferSource();
+    src.buffer = pool.buffers[idx];
+    src.playbackRate.value = 1 + (Math.random() * 2 - 1) * pitchJitter;
+
+    const gain = ctx.createGain();
+    gain.gain.value = Math.max(0.001, Math.min(1.5, volume));
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(ctx.currentTime);
+    return true;
   }
 
   /**
@@ -31,18 +146,47 @@ export class SoundEffects {
    * desacoplando completamente áudio da lógica de simulação!
    */
   public bindToEventBus(bus: GameEventBus): () => void {
+    const vol = (): number => this.settings.getSnapshot().sfxVolume;
     const unsubs = [
       bus.on('combat:event', (ev) => this.playForEvent(ev)),
-      bus.on('world:plantCut', () => this.playPlantCut()),
-      bus.on('player:pickup', () => this.playPickup()),
-      bus.on('player:punchSnap', ({ isCombo }) => this.playPunchSnap(isCombo)),
-      bus.on('player:drinkGlug', () => this.playDrinkGlug()),
-      bus.on('player:waterFill', () => this.playWaterFill()),
-      bus.on('player:chime', () => this.playBuffActivated()),
-      bus.on('player:sonicBoom', ({ intensity }) => this.playSonicBoom(intensity)),
-      bus.on('player:bowNock', ({ ammoCount }) => this.playBowNock(ammoCount)),
-      bus.on('player:bowTwang', ({ tension, isHeavy }) => this.playBowTwang(tension, isHeavy)),
-      bus.on('weather:lightning', ({ intensity }) => this.playThunder(intensity)),
+      bus.on('world:plantCut', () => {
+        if (!this.tryPlayMp3Pool('plant_cut', vol() * 0.85)) this.playPlantCut();
+      }),
+      bus.on('player:pickup', () => {
+        if (!this.tryPlayMp3Pool('pickup', vol() * 0.8)) this.playPickup();
+      }),
+      bus.on('player:punchSnap', ({ isCombo }) => {
+        if (!this.tryPlayMp3Pool('punch_snap', vol() * (isCombo ? 1.0 : 0.78))) {
+          this.playPunchSnap(isCombo);
+        }
+      }),
+      bus.on('player:drinkGlug', () => {
+        if (!this.tryPlayMp3Pool('drink_glug', vol() * 0.85)) this.playDrinkGlug();
+      }),
+      bus.on('player:waterFill', () => {
+        if (!this.tryPlayMp3Pool('water_fill', vol() * 0.85)) this.playWaterFill();
+      }),
+      bus.on('player:chime', () => {
+        if (!this.tryPlayMp3Pool('buff_activated', vol() * 0.9)) this.playBuffActivated();
+      }),
+      bus.on('player:sonicBoom', ({ intensity }) => {
+        if (!this.tryPlayMp3Pool('sonic_boom', vol() * (0.65 + 0.35 * intensity))) {
+          this.playSonicBoom(intensity);
+        }
+      }),
+      bus.on('player:bowNock', ({ ammoCount }) => {
+        if (!this.tryPlayMp3Pool('bow_nock', vol() * 0.8)) this.playBowNock(ammoCount);
+      }),
+      bus.on('player:bowTwang', ({ tension, isHeavy }) => {
+        if (!this.tryPlayMp3Pool('bow_twang', vol() * (0.6 + 0.4 * tension))) {
+          this.playBowTwang(tension, isHeavy);
+        }
+      }),
+      bus.on('weather:lightning', ({ intensity }) => {
+        if (!this.tryPlayMp3Pool('thunder', vol() * (0.65 + 0.35 * intensity), 0.08)) {
+          this.playThunder(intensity);
+        }
+      }),
     ];
 
     return () => {
@@ -98,6 +242,12 @@ export class SoundEffects {
   public playForEvent(event: CombatEvent): void {
     const volume = this.settings.getSnapshot().sfxVolume;
     if (volume <= 0.01) return;
+
+    const scaled = volume * (0.5 + 0.5 * event.intensity);
+    if (event.kind === 'SWORD_CLASH' && this.tryPlayMp3Pool('sword_clash', scaled)) return;
+    if (event.kind === 'SHIELD_BLOCK' && this.tryPlayMp3Pool('shield_block', scaled)) return;
+    if (event.kind === 'BODY_HIT' && this.tryPlayMp3Pool('body_hit', scaled)) return;
+    if (event.kind === 'PUNCH_HIT' && this.tryPlayMp3Pool('punch_hit', scaled)) return;
 
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -394,6 +544,9 @@ export class SoundEffects {
 
     if (!this.audioCtx) {
       this.audioCtx = new Ctor();
+      if (this.manifestLoaded) {
+        void this.decodeAllManifestSamples(this.audioCtx);
+      }
     }
     if (this.audioCtx.state === 'suspended') {
       void this.audioCtx.resume();

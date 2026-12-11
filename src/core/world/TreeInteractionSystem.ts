@@ -343,17 +343,39 @@ export class TreeInteractionSystem {
             }
           } else if (tree.state === 'FALLEN_WITH_LEAVES') {
             // 3 sessões independentes de folhas ao longo da árvore tombada (10 golpes completos cada!)
+            // Hitbox generosa ao longo de TODO o segmento da árvore caída (fácil de acertar de qualquer lado!)
             const tierIdx =
               tree.tierHp[0] > 0 ? 0 : tree.tierHp[1] > 0 ? 1 : tree.tierHp[2] > 0 ? 2 : -1;
             if (tierIdx === -1) return;
 
-            const tierOff = (28 + tierIdx * 24) * tree.scale;
-            const canopyX = tree.x + tree.fallDir * tierOff;
-            const canopyY = tree.y - 4;
-            const dx = tipX - canopyX;
-            const dy = tipY - canopyY;
-            const hitR = 54 * tree.scale;
-            if (dx * dx + dy * dy <= hitR * hitR) {
+            const segAx = tree.x;
+            const segAy = tree.y - 4;
+            const segBx = tree.x + tree.fallDir * 102 * tree.scale;
+            const segBy = tree.y - 4;
+            const abx = segBx - segAx;
+            const aby = segBy - segAy;
+            const abLen2 = abx * abx + aby * aby || 1;
+            const tTip = clamp(((tipX - segAx) * abx + (tipY - segAy) * aby) / abLen2, 0, 1);
+            const cTipX = segAx + abx * tTip;
+            const cTipY = segAy + aby * tTip;
+            const dTip2 = (tipX - cTipX) * (tipX - cTipX) + (tipY - cTipY) * (tipY - cTipY);
+
+            const tHand = clamp(
+              ((worldHandX - segAx) * abx + (worldHandY - segAy) * aby) / abLen2,
+              0,
+              1,
+            );
+            const cHandX = segAx + abx * tHand;
+            const cHandY = segAy + aby * tHand;
+            const dHand2 =
+              (worldHandX - cHandX) * (worldHandX - cHandX) +
+              (worldHandY - cHandY) * (worldHandY - cHandY);
+
+            const hitR = 64 * tree.scale;
+            if (Math.min(dTip2, dHand2) <= hitR * hitR) {
+              const tierOff = (28 + tierIdx * 24) * tree.scale;
+              const canopyX = tree.x + tree.fallDir * tierOff;
+              const canopyY = tree.y - 4;
               hitSomething = true;
               tree.tierHp[tierIdx] = Math.max(0, tree.tierHp[tierIdx] - 1);
               tree.hitShakeTimer = 0.18;

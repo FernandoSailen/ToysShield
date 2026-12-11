@@ -161,8 +161,9 @@ export class PlayingScreen implements ScreenState {
   /** Corpos que perturbam a grama ao vivo: Player [0] + NPCs [1..N] */
   private readonly grassDisturbers: GrassDisturber[] = [
     { x: 0, y: 0, vx: 0, vy: 0, radius: 34, intensity: 1 },
-    { x: 230, y: -10, vx: 0, vy: 0, radius: 34, intensity: 1 },
-    { x: 5400, y: 1350, vx: 0, vy: 0, radius: 34, intensity: 1 },
+    { x: 360, y: -90, vx: 0, vy: 0, radius: 34, intensity: 1 },
+    { x: 5400, y: 1278, vx: 0, vy: 0, radius: 34, intensity: 1 },
+    { x: 10320, y: 2755, vx: 0, vy: 0, radius: 34, intensity: 1 },
   ];
 
   private overlayMode: OverlayMode = 'CLOSED';
@@ -192,11 +193,15 @@ export class PlayingScreen implements ScreenState {
     this.wildlife = new AmbientWildlifeSystem();
     this.weather = new WeatherSystem();
     this.player = new Player(0, 0);
-    // Região 1 (próximo ao spawn): Duelista SEM ESCUDO (mais acessível para jogadores iniciantes!)
-    // Região 2 (chunk 4,2 = centro da Região 2): Duelista Veterano COM ESCUDO + ESPADA!
+    // Pack 10/15: 3 NPCs neutros morando na porta de suas Cabanas 2.5D (só revidam quando golpeados!)
+    // Região 1: Cabana da Clareira (sem escudo) | Região 2: Cabana do Veterano (com escudo) | Região 3: Beira-Lago (com escudo)
+    const c1 = this.world.cabins[0];
+    const c2 = this.world.cabins[1];
+    const c3 = this.world.cabins[2];
     this.opponents = [
-      new NpcEntity('duel-novice-r1', new DuelistSwordShieldBehavior(false), 230, -10),
-      new NpcEntity('duel-veteran-r2', new DuelistSwordShieldBehavior(true), 5400, 1350),
+      new NpcEntity('duel-novice-r1', new DuelistSwordShieldBehavior(false), c1.x, c1.y + c1.halfD + 38),
+      new NpcEntity('duel-veteran-r2', new DuelistSwordShieldBehavior(true), c2.x, c2.y + c2.halfD + 42),
+      new NpcEntity('duel-guardian-r3', new DuelistSwordShieldBehavior(true), c3.x, c3.y + c3.halfD + 42),
     ];
     this.stamina = new StaminaSystem(260);
     this.potionEffects = new PotionEffectSystem();
@@ -323,14 +328,17 @@ export class PlayingScreen implements ScreenState {
       this.inventory.rightHandItem,
     );
 
-    // Posiciona o NPC 1 (sem escudo) próximo ao jogador na Região 1 e o NPC 2 (com escudo) na Região 2!
-    const oppStartX =
-      this.player.position.x + 220 < this.world.maxWorldX - 90
-        ? this.player.position.x + 220
-        : this.player.position.x - 220;
-    this.opponents[0].body.position.set(oppStartX, this.player.position.y - 10);
-    this.opponents[1].body.position.set(5400, 1350);
-    for (const npc of this.opponents) {
+    // Pack 10/15: Posiciona cada NPC neutro na porta de sua respectiva Cabana 2.5D!
+    for (let i = 0; i < this.opponents.length; i++) {
+      const npc = this.opponents[i];
+      const cabin = this.world.cabins[i];
+      if (cabin) {
+        const homeX = cabin.x;
+        const homeY = cabin.y + cabin.halfD + 40;
+        npc.setHomePosition(homeX, homeY);
+        npc.body.position.set(homeX, homeY);
+      }
+      npc.isHostile = false;
       npc.health = npc.maxHealth;
       npc.delayedHealth = npc.maxHealth;
     }
@@ -1339,8 +1347,18 @@ export class PlayingScreen implements ScreenState {
     // Aplica Screen Shake (vibração de tela desativável nas Configurações!)
     ctx.translate(this.screenShake.offsetX, this.screenShake.offsetY);
 
-    // Camada 1: chão verde suave + grama e flores ATRÁS dos duelistas
+    // Camada 1: chão verde suave + grama, flores e Cabanas 2.5D ATRÁS dos personagens
     this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitScreenY);
+    this.worldRenderer.renderCabinsLayer(
+      ctx,
+      width,
+      height,
+      this.camera,
+      this.world,
+      splitScreenY,
+      false,
+      this.dayNight.nightFactor,
+    );
 
     // Camada 1.1: respingos sutis da chuva + ondas brancas do caminho na água (Packs 6/13 e 7/13)
     this.weatherRenderer.renderGroundSplashes(ctx, width, height, this.camera, this.weather);
@@ -1437,6 +1455,7 @@ export class PlayingScreen implements ScreenState {
           healthRatio: npc.health / npc.maxHealth,
           delayedHealthRatio: npc.delayedHealth / npc.maxHealth,
           isOpponent: true,
+          isHostile: npc.isHostile,
         },
       );
     };
@@ -1455,7 +1474,17 @@ export class PlayingScreen implements ScreenState {
       drawPlayer();
     }
 
-    // Camada 3: grama e flores À FRENTE dos pés + rajadas de vento reais
+    // Camada 3: Cabanas 2.5D À FRENTE + grama e flores À FRENTE dos pés + rajadas de vento reais
+    this.worldRenderer.renderCabinsLayer(
+      ctx,
+      width,
+      height,
+      this.camera,
+      this.world,
+      splitScreenY,
+      true,
+      this.dayNight.nightFactor,
+    );
     this.worldRenderer.renderForegroundLayer(
       ctx,
       width,

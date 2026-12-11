@@ -965,6 +965,13 @@ function projectSkeletonToPose(
   );
 
   // arms[0] = lado Direito (+1), arms[1] = lado Esquerdo (-1)
+  const isTwoHandedAxe =
+    handsOverride?.leftHand.equippedItem === 'AXE' &&
+    handsOverride?.rightHand.equippedItem === 'AXE';
+  let sharedAxeGripX = 0;
+  let sharedAxeGripY = 0;
+  let hasSharedAxeGrip = false;
+
   for (let armIdx = 0; armIdx < sk.arms.length; armIdx++) {
     const A = sk.arms[armIdx];
     const ps = proj(A.sh);
@@ -977,7 +984,21 @@ function projectSkeletonToPose(
     let depthBoost = 0;
     let itemAngle = Math.atan2(ph[1] - pe[1], ph[0] - pe[0]);
 
-    if (controlledHand) {
+    if (isTwoHandedAxe && armIdx === 1 && hasSharedAxeGrip && controlledHand) {
+      // Machado de 2 Mãos: braço esquerdo mira EXATAMENTE no ponto da mão direita no cabo (zero descolamento!)
+      const sc = ps[2];
+      const solved = solveArmIK2D(
+        [ps[0], ps[1]],
+        [sharedAxeGripX, sharedAxeGripY],
+        (C.UA + 10) * sc,
+        (C.FA + 10) * sc,
+        -1,
+      );
+      pe = [solved.elbow[0], solved.elbow[1], sc, ps[3] - 12];
+      ph = [sharedAxeGripX, sharedAxeGripY, sc, ps[3] - 24];
+      depthBoost = 28;
+      itemAngle = controlledHand.itemAngle;
+    } else if (controlledHand) {
       const mouseBlend = controlledHand.controlBlend;
       // Etapa 6.2: esticada automática da mão vazia rumo ao drop (cede espaço suave se o mouse clicar!)
       const reachBlend = controlledHand.reachBlend * (1 - mouseBlend);
@@ -1041,6 +1062,12 @@ function projectSkeletonToPose(
         const naturalAngle = Math.atan2(ph[1] - pe[1], ph[0] - pe[0]);
         itemAngle =
           naturalAngle + shortestAngleDelta(naturalAngle, controlledHand.itemAngle) * mouseBlend;
+      }
+
+      if (isTwoHandedAxe && armIdx === 0) {
+        sharedAxeGripX = ph[0];
+        sharedAxeGripY = ph[1];
+        hasSharedAxeGrip = true;
       }
 
       // Registra rastro da ponta da espada OU do punho em socos agressivos / COMBO_PUNCH!
