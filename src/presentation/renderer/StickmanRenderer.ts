@@ -45,6 +45,7 @@ import {
   type RenderableStickmanPose,
 } from '../animation/StickmanBiomechanics.ts';
 import type { Camera2D } from './Camera2D.ts';
+import { drawRemasteredGreenFlowerGlyph } from './ItemSpriteDrawer.ts';
 
 export interface StickmanVisualStyle {
   /** Cor base RGB do boneco (padrão preto [17, 17, 19]; oponente tom carmesim escuro) */
@@ -885,61 +886,8 @@ export class StickmanRenderer {
       const pal = POTION_HEX[col];
       ctx.save();
       if (col === 'green') {
-        // Flor Verde Remasterizada na mão (4 folhas pontiagudas + 3 florzinhas creme!)
-        ctx.strokeStyle = '#153d19';
-        ctx.lineWidth = 2.0;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-5, -2);
-        ctx.quadraticCurveTo(-8, -11, -11, -14);
-        ctx.moveTo(0, -8);
-        ctx.quadraticCurveTo(-1, -18, 0, -22);
-        ctx.moveTo(6, -2);
-        ctx.quadraticCurveTo(9, -10, 13, -13);
-        ctx.stroke();
-
-        // Florzinhas creme
-        ctx.fillStyle = '#faf2be';
-        ctx.strokeStyle = '#153d19';
-        ctx.lineWidth = 1.6;
-        const blooms: Array<[number, number, number]> = [
-          [-11, -15, 3.8],
-          [0, -23, 4.1],
-          [13, -13, 4.4],
-        ];
-        for (let b = 0; b < blooms.length; b++) {
-          const [bx, by, br] = blooms[b];
-          ctx.beginPath();
-          ctx.arc(bx, by, br, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#e8c338';
-          ctx.beginPath();
-          ctx.arc(bx, by, br * 0.4, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#faf2be';
-        }
-
-        // 4 folhas pontiagudas verde-esmeralda
-        ctx.lineWidth = 2.1;
-        ctx.strokeStyle = '#143b18';
-        ctx.fillStyle = '#28b847';
-        const leaves: Array<[number, number, number, number]> = [
-          [-8, 9, -18, -5],
-          [-2, 10, -8, -15],
-          [3, 10, 10, -18],
-          [8, 9, 17, -4],
-        ];
-        for (let l = 0; l < leaves.length; l++) {
-          const [x0, y0, tx, ty] = leaves[l];
-          ctx.beginPath();
-          ctx.moveTo(x0 - 4, y0);
-          ctx.quadraticCurveTo((x0 + tx) * 0.5 - 3, (y0 + ty) * 0.5, tx, ty);
-          ctx.quadraticCurveTo((x0 + tx) * 0.5 + 4, (y0 + ty) * 0.5 + 2, x0 + 4, y0);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
+        // Flor Verde Remasterizada na mão (compartilhada com ItemSpriteDrawer.ts!)
+        drawRemasteredGreenFlowerGlyph(ctx, 0, 10, 1.15);
       } else {
         ctx.strokeStyle = '#2f6a2e';
         ctx.lineWidth = 3.2;
