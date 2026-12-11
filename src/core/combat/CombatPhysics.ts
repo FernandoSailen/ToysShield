@@ -229,14 +229,18 @@ function writeSwordWorldSegment(
   hand: Hand,
   out: WorldSegment,
 ): boolean {
-  if (hand.equippedItem !== 'SWORD' || hand.controlBlend < 0.2) {
+  if (
+    (hand.equippedItem !== 'SWORD' && hand.equippedItem !== 'AXE') ||
+    hand.controlBlend < 0.2
+  ) {
     return false;
   }
+  const bladeLen = hand.equippedItem === 'AXE' ? 74 * SCALE : SWORD_WORLD_LEN;
   writeHandWorldPos(actor, hand);
   out.ax = SCRATCH_HAND_POS.x;
   out.ay = SCRATCH_HAND_POS.y;
-  out.bx = SCRATCH_HAND_POS.x + Math.cos(hand.itemAngle) * SWORD_WORLD_LEN;
-  out.by = SCRATCH_HAND_POS.y + Math.sin(hand.itemAngle) * SWORD_WORLD_LEN;
+  out.bx = SCRATCH_HAND_POS.x + Math.cos(hand.itemAngle) * bladeLen;
+  out.by = SCRATCH_HAND_POS.y + Math.sin(hand.itemAngle) * bladeLen;
   return true;
 }
 
@@ -299,6 +303,15 @@ function isHandAttacking(hand: Hand): boolean {
   if (hand.deflectYieldTimer > 0.06) {
     return false;
   }
+  if (hand.equippedItem === 'AXE') {
+    // Machado de 2 Mãos: apenas a mão direita (principal) registra o ataque (evita duplo hit no mesmo frame!)
+    if (hand.side !== 'RIGHT' || !hand.isActive) return false;
+    return (
+      hand.axeFullStrikeReady ||
+      hand.axeSwingArcRad >= 2.2 ||
+      (hand.motionMode === 'SWING' && hand.smoothedSpeed > 125)
+    );
+  }
   if (hand.equippedItem === 'SWORD') {
     if (!hand.isActive) return false;
     const extendedReach = Math.hypot(hand.currentX, hand.currentY);
@@ -337,6 +350,15 @@ function computeStrikeForce(actor: CombatantActor, hand: Hand): number {
   if (hand.equippedItem === 'EMPTY') {
     const basePunch = hand.motionMode === 'COMBO_PUNCH' ? 235 : 95;
     return (basePunch + hand.smoothedSpeed * 0.25) * power * buff;
+  }
+
+  if (hand.equippedItem === 'AXE') {
+    const baseAxe = hand.axeFullStrikeReady ? 195 : 140;
+    return (
+      (hand.smoothedSpeed * 0.72 + Math.abs(hand.angularSpeed) * 30 + baseAxe) *
+      power *
+      buff
+    );
   }
 
   // Espada: Estocada Linear concentrada > Corte amplo > Giro frenético > Parada
@@ -762,22 +784,34 @@ export class CombatPhysics {
       SCRATCH_SEG_BODY.by = defender.position.y - (52 - defender.crouchAmount * 16);
       closestPointsBetweenSegmentsInto(SCRATCH_SEG_BODY, SCRATCH_SEG_ATTACK, SCRATCH_CLOSEST);
 
-      if (SCRATCH_CLOSEST.dist <= (isComboPunch ? 16.5 : 13.5)) {
+      if (SCRATCH_CLOSEST.dist <= (isComboPunch ? 16.5 : atkHand.equippedItem === 'AXE' ? 17.5 : 13.5)) {
+        const isAxe = atkHand.equippedItem === 'AXE';
+        const isFullAxeStrike = isAxe && atkHand.axeFullStrikeReady;
         const isThrust = atkHand.motionMode === 'THRUST';
         const isFrenetic = atkHand.motionMode === 'FRENETIC';
         const intensity = isComboPunch
           ? 0.96
-          : clamp(atkHand.smoothedSpeed / 600, 0.35, 1.0);
+          : isFullAxeStrike
+            ? 0.98
+            : clamp(atkHand.smoothedSpeed / 600, 0.35, 1.0);
 
         const baseDamage = isComboPunch
           ? 9
           : isPunch
             ? 4
-            : isThrust
-              ? 24
-              : isFrenetic
-                ? 15
-                : 19;
+            : isAxe
+              ? isFullAxeStrike
+                ? 30
+                : 21
+              : isThrust
+                ? 24
+                : isFrenetic
+                  ? 15
+                  : 19;
+        if (isAxe) {
+          atkHand.axeSwingArcRad = 0;
+          atkHand.axeFullStrikeReady = false;
+        }
         const damage = Math.max(
           isPunch ? 2 : 5,
           Math.round(
@@ -795,7 +829,9 @@ export class CombatPhysics {
           ? 265 + 90 * intensity
           : isPunch
             ? 165 + 75 * intensity
-            : 120 + 60 * intensity;
+            : isAxe
+              ? 185 + 85 * intensity
+              : 120 + 60 * intensity;
         const knockX = (dx / len) * knockMag;
         const knockY = (dy / len) * knockMag;
 

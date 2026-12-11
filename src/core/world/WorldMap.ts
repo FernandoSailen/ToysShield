@@ -34,8 +34,11 @@ export interface LakeZone {
   readonly ry: number;
 }
 
+export type PineTreeState = 'STANDING' | 'FALLING' | 'FALLEN_WITH_LEAVES' | 'STUMP_ONLY';
+
 /**
- * Pinheiro artesanal do mundo: tronco sólido + copa em perspectiva 2.5D (Y-sorted).
+ * Pinheiro artesanal do mundo: tronco sólido + copa em perspectiva 2.5D (Y-sorted),
+ * totalmente interativo com o Machado no Pack 8/13 (corte -> queda -> folhas -> tronco!).
  */
 export interface WorldPineTree {
   readonly x: number;
@@ -43,6 +46,21 @@ export interface WorldPineTree {
   readonly scale: number;
   readonly trunkRadius: number;
   readonly swayPhase: number;
+  readonly isBorderTree: boolean;
+  state: PineTreeState;
+  hp: number;
+  maxHp: number;
+  /** Lado do entalhe triangular no tronco (-1 = esquerda, +1 = direita) */
+  notchDir: 1 | -1;
+  /** Segundos sem receber machadadas: após 10s sem bater, a árvore regenera de volta ao normal! */
+  lastChoppedTimer: number;
+  /** True enquanto está regenerando o entalhe após 10s sem golpes */
+  isRegenerating: boolean;
+  /** 3 sessões independentes de folhas na árvore caída (cada uma precisa de 10 ataques completos!) */
+  tierHp: [number, number, number];
+  hitShakeTimer: number;
+  fallDir: 1 | -1;
+  fallProgress: number;
 }
 
 /**
@@ -420,13 +438,14 @@ export class WorldMap {
 
     // 2. Pack 7/13: lagos agora são atravessáveis até o torso (sem barreira invisível!)
 
-    // 3. Colisão sólida com troncos de pinheiros próximos (via grade espacial O(1)!)
+    // 3. Colisão sólida com troncos de pinheiros EM PÉ (árvores derrubadas liberam passagem!)
     this.forEachPineInRect(
-      position.x - 36,
-      position.y - 36,
-      position.x + 36,
-      position.y + 36,
+      position.x - 44,
+      position.y - 44,
+      position.x + 44,
+      position.y + 44,
       (tree) => {
+        if (tree.state !== 'STANDING') return;
         const minDist = tree.trunkRadius + 13;
         const dx = position.x - tree.x;
         const dy = position.y - tree.y;
@@ -528,7 +547,96 @@ export class WorldMap {
     const flowers: WorldFlower[] = [];
     const pineTrees: WorldPineTree[] = [];
 
-    // 1. Bosques de Pinheiros desenhados no mapa para este chunk
+    const addTree = (tx: number, ty: number, scale: number, isBorderTree: boolean): void => {
+      const maxHp = 10;
+      const tree: WorldPineTree = {
+        x: tx,
+        y: ty,
+        scale,
+        trunkRadius: 11 * scale,
+        swayPhase: rand() * Math.PI * 2,
+        isBorderTree,
+        state: 'STANDING',
+        hp: maxHp,
+        maxHp,
+        notchDir: -1,
+        lastChoppedTimer: 0,
+        isRegenerating: false,
+        tierHp: [10, 10, 10],
+        hitShakeTimer: 0,
+        fallDir: 1,
+        fallProgress: 0,
+      };
+      pineTrees.push(tree);
+      this.indexTree(tree);
+    };
+
+    // 1A. Pack 8/13: Floresta DENSA em 4 fileiras intercaladas cercando todas as bordas externas
+    //     do mapa (substitui a parede invisível com muralha visual fechada — todas cortáveis com Machado!)
+    const borderStep = 66;
+    const rowOffsets = [26, 74, 122, 168];
+    const tryAddBorderTree = (tx: number, ty: number, rowIdx: number): void => {
+      if (this.isPointInLake(tx, ty, 34)) return;
+      for (let k = 0; k < pineTrees.length; k++) {
+        const dx = pineTrees[k].x - tx;
+        const dy = pineTrees[k].y - ty;
+        if (dx * dx + dy * dy < 38 * 38) return;
+      }
+      const scale =
+        rowIdx >= 3
+          ? 1.18 + rand() * 0.52
+          : 1.42 + rand() * 0.56;
+      addTree(tx, ty, scale, true);
+    };
+
+    if (!this.isValidChunk(cx - 1, cy)) {
+      for (let r = 0; r < rowOffsets.length; r++) {
+        const stag = (r % 2) * (borderStep * 0.5);
+        for (let by = minY + 24 + stag; by <= maxY - 20; by += borderStep) {
+          const tx = minX + rowOffsets[r] + (rand() - 0.5) * 20;
+          const ty = by + (rand() - 0.5) * 20;
+          tryAddBorderTree(tx, ty, r);
+        }
+      }
+    }
+    if (!this.isValidChunk(cx + 1, cy)) {
+      for (let r = 0; r < rowOffsets.length; r++) {
+        const stag = (r % 2) * (borderStep * 0.5);
+        for (let by = minY + 24 + stag; by <= maxY - 20; by += borderStep) {
+          const tx = maxX - rowOffsets[r] + (rand() - 0.5) * 20;
+          const ty = by + (rand() - 0.5) * 20;
+          tryAddBorderTree(tx, ty, r);
+        }
+      }
+    }
+    if (!this.isValidChunk(cx, cy - 1)) {
+      for (let r = 0; r < rowOffsets.length; r++) {
+        const stag = (r % 2) * (borderStep * 0.5);
+        for (let bx = minX + 24 + stag; bx <= maxX - 20; bx += borderStep) {
+          const tx = bx + (rand() - 0.5) * 20;
+          const ty = minY + rowOffsets[r] + 16 + (rand() - 0.5) * 18;
+          tryAddBorderTree(tx, ty, r);
+        }
+      }
+    }
+    if (!this.isValidChunk(cx, cy + 1)) {
+      for (let r = 0; r < rowOffsets.length; r++) {
+        const stag = (r % 2) * (borderStep * 0.5);
+        for (let bx = minX + 24 + stag; bx <= maxX - 20; bx += borderStep) {
+          const tx = bx + (rand() - 0.5) * 20;
+          const ty = maxY - rowOffsets[r] + (rand() - 0.5) * 18;
+          tryAddBorderTree(tx, ty, r);
+        }
+      }
+    }
+
+    // Clareira inicial (1,1): 2 árvores próximas (1 grande + 1 muda menor) para teste imediato do Machado!
+    if (cx === 1 && cy === 1) {
+      addTree(-235, -125, 1.55, false);
+      addTree(-310, -55, 0.82, false);
+    }
+
+    // 1B. Bosques internos: predominantemente árvores MAIORES, mantendo ~25% de mudas/árvores pequenas!
     const groves = CHUNK_PINE_GROVES[key];
     if (groves) {
       for (let g = 0; g < groves.length; g++) {
@@ -538,32 +646,27 @@ export class WorldMap {
         for (let t = 0; t < spec.count; t++) {
           let tx = centerX + (rand() - 0.5) * spec.spreadX;
           let ty = centerY + (rand() - 0.5) * spec.spreadY;
-          tx = clamp(tx, minX + 70, maxX - 70);
-          ty = clamp(ty, minY + 95, maxY - 55);
-          if (this.isPointInLake(tx, ty, 38)) continue;
+          tx = clamp(tx, minX + 95, maxX - 95);
+          ty = clamp(ty, minY + 110, maxY - 75);
+          if (this.isPointInLake(tx, ty, 42)) continue;
 
-          // Evita pinheiros empilhados exatamente um em cima do outro
           let tooClose = false;
           for (let k = 0; k < pineTrees.length; k++) {
             const dx = pineTrees[k].x - tx;
             const dy = pineTrees[k].y - ty;
-            if (dx * dx + dy * dy < 62 * 62) {
+            if (dx * dx + dy * dy < 74 * 74) {
               tooClose = true;
               break;
             }
           }
           if (tooClose) continue;
 
-          const scale = 0.86 + rand() * 0.34;
-          const tree: WorldPineTree = {
-            x: tx,
-            y: ty,
-            scale,
-            trunkRadius: 11 * scale,
-            swayPhase: rand() * Math.PI * 2,
-          };
-          pineTrees.push(tree);
-          this.indexTree(tree);
+          // ~75% árvores maiores (1.28..1.85), ~25% mudas e árvores pequenas (0.62..0.95)
+          const isSmallSapling = rand() < 0.25;
+          const scale = isSmallSapling
+            ? 0.62 + rand() * 0.33
+            : 1.28 + rand() * 0.57;
+          addTree(tx, ty, scale, false);
         }
       }
     }

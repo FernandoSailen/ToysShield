@@ -236,6 +236,34 @@ export function drawDroppedGameItemSprite(
     return;
   }
 
+  if (item.kind === 'AXE') {
+    // Machado de Lenhador dropado no chão (cabo de madeira + lâmina curva de aço)
+    ctx.strokeStyle = '#1b1713';
+    ctx.lineWidth = 1.6;
+    ctx.fillStyle = '#7c4d2d';
+    ctx.fillRect(-13, -1.8, 24, 3.6);
+    ctx.strokeRect(-13, -1.8, 24, 3.6);
+
+    ctx.fillStyle = '#adb5bd';
+    ctx.beginPath();
+    ctx.moveTo(4, -2);
+    ctx.lineTo(13, -3.2);
+    ctx.quadraticCurveTo(16, -9, 10, -11.5);
+    ctx.quadraticCurveTo(5, -8, 4, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Fio brilhante da lâmina
+    ctx.strokeStyle = '#e7edf2';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(13, -4);
+    ctx.quadraticCurveTo(15, -8.5, 10.2, -10.6);
+    ctx.stroke();
+    return;
+  }
+
   if (item.kind === 'SHIELD') {
     ctx.beginPath();
     ctx.moveTo(-7, -8);

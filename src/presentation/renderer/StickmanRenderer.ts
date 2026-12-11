@@ -223,6 +223,8 @@ export class StickmanRenderer {
 
     const mainHeadColor = strokeColorForDepth(0, style.baseRgb, style.damageFlash);
     let headTopY = -180;
+    const isTwoHandedAxe =
+      hands.leftHand.equippedItem === 'AXE' && hands.rightHand.equippedItem === 'AXE';
 
     for (const item of pose.items) {
       if (item.kind === 'polyline') {
@@ -263,6 +265,10 @@ export class StickmanRenderer {
         }
         ctx.restore();
       } else if (item.kind === 'equippedItem') {
+        // Machado de Duas Mãos: pula a passagem da mão esquerda (desenhado 1 única vez na mão direita, seguindo o mouse igual à Espada!)
+        if (isTwoHandedAxe && item.item === 'AXE' && item.side === 'LEFT') {
+          continue;
+        }
         const sourceHand = item.side === 'LEFT' ? hands.leftHand : hands.rightHand;
         this.drawEquippedItem(
           ctx,
@@ -580,6 +586,58 @@ export class StickmanRenderer {
       ctx.rotate(angle);
     }
     ctx.scale(scale, scale);
+
+    if (item === 'AXE') {
+      // Pack 8/13 — Machado de Duas Lâminas simétrico (Labrys):
+      // Extremidade segue o mouse exatamente como a Espada, sem precisar inverter lâmina!
+      const isCharged = Boolean(sourceHand?.axeFullStrikeReady);
+
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 2.6;
+      ctx.lineJoin = 'round';
+
+      // Cabo comprido de madeira saindo direto da empunhadura (-4px até +68px)
+      ctx.fillStyle = '#9b633c';
+      ctx.fillRect(-4, -3.4, 72, 6.8);
+      ctx.strokeRect(-4, -3.4, 72, 6.8);
+
+      // Lâmina dupla simétrica (para cima E para baixo — ambos os gumes sempre prontos!)
+      ctx.fillStyle = isCharged ? '#dce4ef' : '#c3cad5';
+      ctx.beginPath();
+      // Lâmina superior (-Y)
+      ctx.moveTo(48, -4.5);
+      ctx.quadraticCurveTo(44, -17, 42, -23);
+      ctx.quadraticCurveTo(55, -26, 68, -23);
+      ctx.quadraticCurveTo(66, -17, 62, -4.5);
+      // Conector para lâmina inferior (+Y)
+      ctx.lineTo(62, 4.5);
+      ctx.quadraticCurveTo(66, 17, 68, 23);
+      ctx.quadraticCurveTo(55, 26, 42, 23);
+      ctx.quadraticCurveTo(44, 17, 48, 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Fios brilhantes nos dois gumes
+      ctx.strokeStyle = isCharged ? '#ffffff' : '#edf3fa';
+      ctx.lineWidth = isCharged ? 2.8 : 2.0;
+      ctx.beginPath();
+      ctx.moveTo(45, -20.5);
+      ctx.quadraticCurveTo(55, -23, 65, -20.5);
+      ctx.moveTo(45, 20.5);
+      ctx.quadraticCurveTo(55, 23, 65, 20.5);
+      ctx.stroke();
+
+      // Encaixe metálico central no cabo (deixando ~5px de madeira no topo!)
+      ctx.fillStyle = '#68717c';
+      ctx.strokeStyle = '#1b1713';
+      ctx.lineWidth = 2.4;
+      ctx.fillRect(48, -5.2, 14, 10.4);
+      ctx.strokeRect(48, -5.2, 14, 10.4);
+
+      ctx.restore();
+      return;
+    }
 
     if (item === 'SWORD') {
       // Brilho sutil na lâmina quando sob efeito da Poção Vermelha (irrefreável) ou Laranja (mãos velozes)

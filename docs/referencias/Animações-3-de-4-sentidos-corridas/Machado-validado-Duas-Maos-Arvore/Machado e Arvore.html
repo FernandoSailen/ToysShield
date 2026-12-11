@@ -1,0 +1,1109 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Machado 2 Mãos — Derrubada Lenta, Regen 10s, 3×10 Descascamento, Partir em 2 &amp; Dano NPC</title>
+<style>
+  :root {
+    --bg: #f7f6f2; --ink: #18181b; --ink-far: #788090; --mut: #5a5f6c;
+    --line: #dfddd6; --surf: #ffffff; --rule: #b8b4aa; --hi: #2563eb;
+    --sh: rgba(0, 0, 0, .16); --chop: #d97706; --fall: #dc2626; --peel: #059669; --spin: #7c3aed; --regen: #0284c7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111216; --ink: #f0f0f2; --ink-far: #7d8597; --mut: #9da2b0;
+      --line: #23252e; --surf: #181a20; --rule: #353844; --hi: #70a5ff;
+      --sh: rgba(0, 0, 0, .50); --chop: #fbbf24; --fall: #ff6b6b; --peel: #5fe09f; --spin: #a78bfa; --regen: #38bdf8;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 22px 18px 48px; }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+  .sub { margin: 0 0 14px; color: var(--mut); font-size: 13px; }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tabs button { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--mut);
+    border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 12.5px; cursor: pointer; font-weight: 500; }
+  .tabs button[aria-selected="true"] { background: var(--hi); border-color: var(--hi); color: #fff; font-weight: 600; }
+
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--surf); }
+  .seg[hidden] { display: none; }
+  .seg button { appearance: none; border: 0; background: none; color: var(--mut); padding: 6px 10px;
+    font: inherit; font-size: 12px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+
+  .toggle { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--mut);
+    border-radius: 7px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  .toggle[aria-pressed="true"] { border-color: var(--hi); color: var(--ink); font-weight: 500; }
+
+  .stage-wrap { position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--surf); overflow: hidden; }
+  svg.stage { display: block; width: 100%; height: 415px; }
+
+  .hud-left { position: absolute; top: 12px; left: 14px; display: flex; gap: 7px; flex-wrap: wrap; align-items: center; pointer-events: none; }
+  .pill { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+    padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); background: var(--bg); }
+  .pill.chop  { border-color: var(--chop);  color: var(--chop); }
+  .pill.peel  { border-color: var(--peel);  color: var(--peel); }
+  .pill.spin  { border-color: var(--spin);  color: var(--spin); }
+  .pill.regen { border-color: var(--regen); color: var(--regen); }
+  .pill.fall  { border-color: var(--fall);  color: var(--fall); }
+
+  .badge { position: absolute; top: 12px; right: 14px; font-size: 11.5px; font-weight: 600; pointer-events: none;
+    padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); background: var(--bg); }
+  .badge.chop  { border-color: var(--chop);  color: var(--chop); }
+  .badge.fall  { border-color: var(--fall);  color: var(--fall); }
+  .badge.peel  { border-color: var(--peel);  color: var(--peel); }
+  .badge.spin  { border-color: var(--spin);  color: var(--spin); }
+  .badge.regen { border-color: var(--regen); color: var(--regen); }
+
+  .prog-box { position: absolute; right: 14px; bottom: 12px; width: 196px; pointer-events: none;
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent); }
+  .prog-hdr { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); font-weight: 600; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+  .prog-track { height: 7px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .prog-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--chop); }
+
+  .gr { fill: none; stroke: var(--rule); stroke-width: 1.25; }
+  .sh { fill: var(--sh); }
+  .jn { fill: var(--bg); stroke: var(--hi); stroke-width: 2.3; }
+
+  .note { margin: 10px 0 0; font-size: 12.5px; color: var(--mut); min-height: 20px; }
+
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
+  .play { appearance: none; border: 1px solid var(--line); background: var(--surf); color: var(--ink);
+    border-radius: 7px; padding: 7px 14px; font: inherit; font-weight: 500; cursor: pointer; min-width: 102px; }
+  .scrub { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 10px; }
+  .scrub input { flex: 1; accent-color: var(--hi); }
+  .num { font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--mut); min-width: 148px; }
+
+  h2 { margin: 24px 0 6px; font-size: 13px; font-weight: 600; color: var(--mut); text-transform: uppercase; letter-spacing: .04em; }
+  .strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 660px) { .strip { grid-template-columns: repeat(2, 1fr); } }
+  .key { appearance: none; border: 1px solid var(--line); border-radius: 8px; background: var(--surf);
+    padding: 4px; cursor: pointer; text-align: left; }
+  .key svg { display: block; width: 100%; height: 112px; }
+  .key .cap { display: block; padding: 2px 4px 1px; font-size: 11px; color: var(--mut); font-variant-numeric: tabular-nums; }
+  .key.on { border-color: var(--hi); box-shadow: 0 0 0 1px var(--hi); }
+  .key.chop .cap b  { color: var(--chop); }
+  .key.fall .cap b  { color: var(--fall); }
+  .key.peel .cap b  { color: var(--peel); }
+  .key.spin .cap b  { color: var(--spin); }
+  .key.regen .cap b { color: var(--regen); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Machado 2 Mãos — Empunhadura na Ponta, 200°–230°, 3×10 Descascamento, Partir em 2 &amp; NPC</h1>
+  <p class="sub">Mãos na <b>ponta do cabo</b>, <b>gume 100% à frente</b>, arco válido de <b>200°–230°</b> com peso/delay realista: <b>10 machadadas</b> derrubam com <b>queda lenta</b> (ou <b>regenera em 10s</b> se parar), <b>3 sessões × 10 ataques</b> descascam as folhas, <b>10 ataques</b> partem a tora em 2 e o golpe pesado aplica <b>dano alto aos NPCs</b>.</p>
+
+  <div class="tabs" id="tabs" role="tablist">
+    <button type="button" data-tab="fell"  aria-selected="true">1 · Derrubar (10× · Queda Lenta · Regen 10s)</button>
+    <button type="button" data-tab="strip" aria-selected="false">2 · Descascar 3 Fases (3×10) + Partir em 2 (10×)</button>
+    <button type="button" data-tab="npc"   aria-selected="false">3 · Machado × NPC (Dano Pesado · 220°)</button>
+    <button type="button" data-tab="study" aria-selected="false">4 · Estudo Empunhadura (Ponta Cabo · 215° × 360°)</button>
+  </div>
+
+  <div class="bar">
+    <div class="group">
+      <div class="seg" id="fellSub" role="group" aria-label="Submodo derrubada">
+        <button type="button" data-fsub="chop_fall" aria-pressed="true">Derrubar (10× + Queda Lenta)</button>
+        <button type="button" data-fsub="regen10"   aria-pressed="false">Parar → Regeneração (10s)</button>
+      </div>
+      <div class="seg" id="stripSub" role="group" aria-label="Fase de descascamento" hidden>
+        <button type="button" data-ssub="s1"    aria-pressed="true">Sessão 1 · Base (10×)</button>
+        <button type="button" data-ssub="s2"    aria-pressed="false">Sessão 2 · Meio (10×)</button>
+        <button type="button" data-ssub="s3"    aria-pressed="false">Sessão 3 · Copa (10×)</button>
+        <button type="button" data-ssub="split" aria-pressed="false">Partir em 2 (10×)</button>
+      </div>
+      <div class="seg" id="tools" role="group" aria-label="Ferramenta">
+        <button type="button" data-tool="axe"   aria-pressed="true">Machado (2 Mãos)</button>
+        <button type="button" data-tool="sword" aria-pressed="false">Espada (1 Mão)</button>
+      </div>
+      <div class="seg" id="studyMode" role="group" aria-label="Tipo de golpe no estudo" hidden>
+        <button type="button" data-smode="linear" aria-pressed="true">Golpe Pesado (215°)</button>
+        <button type="button" data-smode="spin"   aria-pressed="false">Rotação Mouse (360°)</button>
+      </div>
+    </div>
+    <div class="group">
+      <div class="seg" id="views" role="group" aria-label="Camada do corpo">
+        <button type="button" data-view="juntos" aria-pressed="true">Juntos</button>
+        <button type="button" data-view="tronco" aria-pressed="false">Só tronco</button>
+        <button type="button" data-view="pernas" aria-pressed="false">Só pernas</button>
+      </div>
+      <button type="button" class="toggle" id="fxBtn" aria-pressed="true">Efeitos / Arco 220°</button>
+      <button type="button" class="toggle" id="depthBtn" aria-pressed="true">3D</button>
+      <button type="button" class="toggle" id="hipBtn" aria-pressed="true">Quadril</button>
+      <div class="seg" id="speeds" role="group" aria-label="Velocidade">
+        <button type="button" data-speed="0.25" aria-pressed="false">0,25×</button>
+        <button type="button" data-speed="0.5"  aria-pressed="false">0,5×</button>
+        <button type="button" data-speed="1"    aria-pressed="true">1×</button>
+        <button type="button" data-speed="1.5"  aria-pressed="false">1,5×</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage-wrap">
+    <svg class="stage" id="stage" viewBox="-235 -215 510 305" aria-label="Machado de duas mãos, derrubada, descascamento e combate">
+      <g id="ground"></g>
+      <g id="sceneBack"></g>
+      <g id="fig"></g>
+      <g id="fxLayer"></g>
+    </svg>
+    <div class="hud-left">
+      <span class="pill" id="hitsHud">Golpes: 0 / 10</span>
+      <span class="pill" id="moveHud">Arco: 215°</span>
+    </div>
+    <span class="badge chop" id="phaseBadge">Guarda · Ponta do Cabo</span>
+    <div class="prog-box" aria-hidden="true">
+      <div class="prog-hdr"><span id="progLabel">Integridade Tronco</span><span id="progVal">100%</span></div>
+      <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
+    </div>
+  </div>
+
+  <p class="note" id="note"></p>
+
+  <div class="row">
+    <button type="button" class="play" id="play">Pausar</button>
+    <label class="scrub">
+      <span class="num" id="fr">Frame 0 / 540</span>
+      <input type="range" id="scrub" min="0" max="539" step="1" value="0" aria-label="Frame da cena">
+    </label>
+  </div>
+
+  <section>
+    <h2>8 desenhos-chave da sequência</h2>
+    <p class="sub" style="margin-bottom:10px">Use ← / → para inspecionar quadro a quadro e Espaço para pausar. Note como as <b>duas mãos ficam na ponta do cabo</b> e o <b>gume (fio claro) lidera 100% à frente</b> em toda a trajetória de <b>200°–230°</b>.</p>
+    <div class="strip" id="strip"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+
+  // EXATAMENTE os mesmos parâmetros validados de corpo e câmera 3D!
+  const C = {
+    L1: 53, L2: 51, FOOT: 14,
+    TORSO: 64, HX: 21, HY: 20, UA: 40, FA: 32,
+    HIP_W: 14, SH_W: 21,
+    CAM_D: 430, CAM_PITCH: 26 * DEG, Y_FOCUS: 68,
+    H_STANCE: 86.5
+  };
+  const CP = Math.cos(C.CAM_PITCH), SP = Math.sin(C.CAM_PITCH);
+
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  const vAdd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const vSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const vMul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const vDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const vCross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const vLen = a => Math.hypot(a[0], a[1], a[2]);
+  const vNorm = a => { const l = vLen(a); return l > 1e-6 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0]; };
+  const vLerp = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+
+  function ik2(root, target, l1, l2, poleHint) {
+    const diff = vSub(target, root);
+    const d = vLen(diff) || 1;
+    const dc = clamp(d, Math.abs(l1 - l2) + 0.5, l1 + l2 - 0.05);
+    const u = vMul(diff, 1 / d);
+    const a = (l1 * l1 - l2 * l2 + dc * dc) / (2 * dc);
+    const hg = Math.sqrt(Math.max(l1 * l1 - a * a, 0));
+
+    let p = vSub(poleHint, vMul(u, vDot(poleHint, u)));
+    const pl = vLen(p);
+    if (pl < 1e-4) {
+      p = vCross(u, [0, 1, 0]);
+      p = vLen(p) < 1e-4 ? [1, 0, 0] : vNorm(p);
+    } else {
+      p = vMul(p, 1 / pl);
+    }
+    return { mid: vAdd(root, vAdd(vMul(u, a), vMul(p, hg))), end: vAdd(root, vMul(u, dc)) };
+  }
+
+  function toeFlat(ankle, yaw, side) {
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const toeOut = side * 4.2 * Math.abs(cy);
+    return [ankle[0] + C.FOOT * sy + toeOut * cy, Math.max(0, ankle[1]), ankle[2] + C.FOOT * cy - toeOut * sy];
+  }
+
+  function proj(pt) {
+    const [x, y, z] = pt;
+    const yc = (y - C.Y_FOCUS) * CP + z * SP;
+    const zc = z * CP - (y - C.Y_FOCUS) * SP;
+    const depth = C.CAM_D + zc;
+    const sc = C.CAM_D / Math.max(depth, 80);
+    return [x * sc, -yc * sc, sc, depth];
+  }
+
+  // =========================================================================
+  // MACHADO PESADO (2 MÃOS NA PONTA DO CABO · GUME 100% À FRENTE · ARCO 200°–230°)
+  // Timing com peso e delay real:
+  //   0.00..0.44 = preparo pesado (carregando até -135° atrás das costas!)
+  //   0.44..0.58 = descida explosiva percorrendo ~215°–225° com gume 100% à frente!
+  //   0.58..0.74 = delay/hitstop pesado cravado no alvo!
+  //   0.74..1.00 = retorno deliberado à guarda!
+  // =========================================================================
+  function workerPose({
+    worldX = -82,
+    worldZ = 0,
+    tool = 'axe',
+    swingKind = 'guard', // 'guard' | 'chop_trunk' | 'chop_log' | 'chop_npc' | 'spin360'
+    p = 0,
+    recoil = 0,
+    stepPhase = 0
+  }) {
+    const aimYaw = 90 * DEG;
+    const isSpin = swingKind === 'spin360';
+    const isGuard = swingKind === 'guard';
+
+    const wind   = !isGuard && !isSpin ? sm(0, 0.44, p) * (1 - sm(0.44, 0.58, p)) : 0;
+    const strike = !isGuard && !isSpin ? sm(0.44, 0.58, p) * (1 - sm(0.74, 1.0, p)) : 0;
+
+    let twist, leanDeg, rootShift;
+    if (isSpin) {
+      const ang = p * TAU;
+      twist = -48 * Math.cos(ang) * DEG;
+      leanDeg = 12 + 12 * Math.cos(ang);
+      rootShift = 10 * Math.cos(ang);
+    } else {
+      twist = (18 + 44 * wind - 56 * strike) * DEG;
+      leanDeg = 8 - 15 * wind + 26 * strike - 4 * recoil;
+      rootShift = -10 * wind + 18 * strike - 3 * recoil;
+    }
+
+    const H = C.H_STANCE - 5 * wind - 9 * strike + (isSpin ? -4 : 0);
+    const hipC = [worldX + rootShift, H, worldZ];
+
+    const bodyYaw = aimYaw + twist * 0.45;
+    const bodyR = [Math.cos(bodyYaw), 0, -Math.sin(bodyYaw)];
+    const hipR = vAdd(hipC, vMul(bodyR,  C.HIP_W));
+    const hipL = vAdd(hipC, vMul(bodyR, -C.HIP_W));
+
+    const stepLift = Math.abs(Math.sin(stepPhase * Math.PI)) * 10;
+    const footR = [worldX - 25, 0, worldZ - 16];
+    const footL = [worldX + 27, stepLift, worldZ + 15];
+    const legR = ik2(hipR, footR, C.L1, C.L2, vNorm([1, 0, -0.25]));
+    const legL = ik2(hipL, footL, C.L1, C.L2, vNorm([1, 0,  0.25]));
+    const legs = [
+      { hip: hipR, knee: legR.mid, ankle: legR.end, toe: toeFlat(legR.end, aimYaw + 18 * DEG,  1) },
+      { hip: hipL, knee: legL.mid, ankle: legL.end, toe: toeFlat(legL.end, aimYaw -  8 * DEG, -1) }
+    ];
+
+    const leanRad = leanDeg * DEG;
+    const neck = vAdd(hipC, [Math.sin(leanRad) * C.TORSO, Math.cos(leanRad) * C.TORSO, 0]);
+    const shC  = vAdd(hipC, [Math.sin(leanRad) * C.TORSO * 0.92, Math.cos(leanRad) * C.TORSO * 0.92, 0]);
+
+    const shYaw = aimYaw + twist;
+    const shRDir = [Math.cos(shYaw), 0, -Math.sin(shYaw)];
+    const shR = vAdd(shC, vMul(shRDir,  C.SH_W));
+    const shL = vAdd(shC, vMul(shRDir, -C.SH_W));
+
+    const headRad = (leanDeg * 0.65 + (swingKind === 'chop_log' ? 14 * strike : 0)) * DEG;
+    const head = vAdd(neck, [Math.sin(headRad) * 20, Math.cos(headRad) * 20, 0]);
+
+    if (tool === 'axe') {
+      // Ângulo theta (0° = cima, -135° = atrás das costas, +85..+115° = impacto à frente/baixo => 215°–225°!)
+      const thetaGuard = 34;
+      const thetaWind  = swingKind === 'chop_log' ? -112 : -135;
+      const thetaHit   = (swingKind === 'chop_log' ? 114 : (swingKind === 'chop_npc' ? 84 : 96)) - 6 * recoil;
+      let theta = thetaGuard, sweepDeg = 0;
+
+      if (isSpin) {
+        theta = -135 + p * 360;
+        sweepDeg = Math.round(p * 360);
+      } else if (!isGuard) {
+        if (p < 0.44) {
+          theta = lerp(thetaGuard, thetaWind, sm(0, 0.44, p));
+          sweepDeg = 0;
+        } else if (p < 0.58) {
+          const k = sm(0.44, 0.58, p);
+          theta = lerp(thetaWind, thetaHit, k);
+          sweepDeg = Math.round((thetaHit - thetaWind) * k);
+        } else if (p < 0.74) {
+          theta = thetaHit;
+          sweepDeg = Math.round(thetaHit - thetaWind);
+        } else {
+          theta = lerp(thetaHit, thetaGuard, sm(0.74, 1, p));
+          sweepDeg = Math.round(thetaHit - thetaWind);
+        }
+      }
+
+      const tr = theta * DEG;
+      const axeDir = isSpin
+        ? vNorm([Math.cos(p * TAU) * 0.88, -0.22 + 0.30 * Math.sin(p * TAU), Math.sin(p * TAU) * 0.88])
+        : vNorm([Math.sin(tr), Math.cos(tr), -0.06 * wind]);
+      // GUME 100% VOLTADO À FRENTE na direção do corte (perpendicular horária ao cabo)!
+      const bladeDir = isSpin
+        ? vNorm([-Math.sin(p * TAU), -0.25, Math.cos(p * TAU)])
+        : vNorm([Math.cos(tr), -Math.sin(tr), 0]);
+
+      const pivYOff = (swingKind === 'chop_log' ? -24 : (swingKind === 'chop_trunk' ? -20 : -12)) * strike;
+      const piv = vAdd(shC, [6, -14 + pivYOff, 6]);
+      const buttRad = lerp(24, 34, strike);
+      const axeButt = vAdd(piv, vMul(axeDir, buttRad));
+
+      // AMBAS AS MÃOS NA PONTA DO CABO (2px e 15px da extremidade inferior!)
+      const gripL = vAdd(axeButt, vMul(axeDir, 2.0));
+      const gripR = vAdd(axeButt, vMul(axeDir, 15.0));
+      const armL = ik2(shL, gripL, C.UA, C.FA, vNorm([-0.2, -0.85,  0.45]));
+      const armR = ik2(shR, gripR, C.UA, C.FA, vNorm([-0.2, -0.75, -0.55]));
+
+      const realDir = vLen(vSub(armR.end, armL.end)) > 4 ? vNorm(vSub(armR.end, armL.end)) : axeDir;
+      const realButt = vAdd(armL.end, vMul(realDir, -2.0));
+      const realTop  = vAdd(realButt, vMul(realDir, 78.0));
+      const bProj = vSub(bladeDir, vMul(realDir, vDot(bladeDir, realDir)));
+      const bNorm = vLen(bProj) > 1e-3 ? vNorm(bProj) : [1, 0, 0];
+      const headTip = vAdd(vAdd(realButt, vMul(realDir, 66)), vMul(bNorm, 25));
+
+      return {
+        hipC, neck, head, shC, legs, sweepDeg, theta,
+        arms: [{ sh: shR, el: armR.mid, hand: armR.end }, { sh: shL, el: armL.mid, hand: armL.end }],
+        weapon: { kind: 'axe', butt: realButt, top: realTop, dir: realDir, bdir: bNorm, tip: headTip }
+      };
+    }
+
+    // --- ESPADA (1 MÃO — usada no descascamento e estudo 360°) ---
+    let tgtR, swDir, sweepDeg = 0;
+    const swGuard = vAdd(shC, [-26, 26, -14]);
+    const swDirG  = vNorm([-0.55, -0.80, -0.15]);
+    if (isGuard) {
+      tgtR = swGuard; swDir = swDirG;
+    } else if (isSpin) {
+      const ang = p * TAU;
+      const od = vNorm([Math.cos(ang), -0.25 + 0.25 * Math.sin(ang - 0.5), Math.sin(ang)]);
+      tgtR = vAdd(shC, vMul(od, 56)); swDir = od; sweepDeg = Math.round(p * 360);
+    } else {
+      const swWind = vAdd(shC, [-24, 44, -16]);
+      const swHit  = vAdd(hipC, [44, -20, 12]);
+      const dWind  = vNorm([-0.38, 0.91, -0.15]);
+      const dHit   = vNorm([0.74, -0.66, 0.08]);
+      if (p < 0.44) {
+        const k = sm(0, 0.44, p); tgtR = vLerp(swGuard, swWind, k); swDir = vNorm(vLerp(swDirG, dWind, k));
+      } else if (p < 0.58) {
+        const k = sm(0.44, 0.58, p); tgtR = vLerp(swWind, swHit, k); swDir = vNorm(vLerp(dWind, dHit, k)); sweepDeg = Math.round(215 * k);
+      } else if (p < 0.74) {
+        tgtR = swHit; swDir = dHit; sweepDeg = 215;
+      } else {
+        const k = sm(0.74, 1, p); tgtR = vLerp(swHit, swGuard, k); swDir = vNorm(vLerp(dHit, swDirG, k)); sweepDeg = 215;
+      }
+    }
+    const armR = ik2(shR, tgtR, C.UA, C.FA, vNorm([-0.3, -0.6, -0.7]));
+    const armL = ik2(shL, vAdd(shL, [-18, -34 + 12 * strike, 22]), C.UA, C.FA, vNorm([-0.2, -0.85, 0.45]));
+    const tip = vAdd(armR.end, vMul(swDir, 52));
+    return {
+      hipC, neck, head, shC, legs, sweepDeg, theta: 0,
+      arms: [{ sh: shR, el: armR.mid, hand: armR.end }, { sh: shL, el: armL.mid, hand: armL.end }],
+      weapon: { kind: 'sword', hand: armR.end, dir: swDir, tip }
+    };
+  }
+
+  // NPC padronizado (faixa vermelha + barra de vida) para a Aba 3 (Machado × NPC!)
+  function npcPose(worldX, hitStagger, hp, hpTrail) {
+    const aimYaw = -90 * DEG;
+    const push = 36 * hitStagger;
+    const H = 92 - 10 * hitStagger;
+    const hipC = [worldX + push, H, 0];
+    const hipR = vAdd(hipC, [0, 0,  C.HIP_W]);
+    const hipL = vAdd(hipC, [0, 0, -C.HIP_W]);
+    const legR = ik2(hipR, [worldX + push - 14, 12 * Math.sin(Math.PI * hitStagger),  15], C.L1, C.L2, vNorm([-1, 0,  0.25]));
+    const legL = ik2(hipL, [worldX + push + 20, 0, -15], C.L1, C.L2, vNorm([-1, 0, -0.25]));
+    const legs = [
+      { hip: hipR, knee: legR.mid, ankle: legR.end, toe: toeFlat(legR.end, aimYaw + 10 * DEG,  1) },
+      { hip: hipL, knee: legL.mid, ankle: legL.end, toe: toeFlat(legL.end, aimYaw - 10 * DEG, -1) }
+    ];
+    const leanRad = (-6 - 34 * hitStagger) * DEG;
+    const neck = vAdd(hipC, [-Math.sin(leanRad) * C.TORSO, Math.cos(leanRad) * C.TORSO, 0]);
+    const shC  = vAdd(hipC, [-Math.sin(leanRad) * C.TORSO * 0.92, Math.cos(leanRad) * C.TORSO * 0.92, 0]);
+    const shR = vAdd(shC, [0, 0,  C.SH_W]);
+    const shL = vAdd(shC, [0, 0, -C.SH_W]);
+    const head = vAdd(neck, [-Math.sin(leanRad * 0.75) * 20, Math.cos(leanRad * 0.75) * 20, 0]);
+    const armR = ik2(shR, vAdd(shR, [-14 + 34 * hitStagger, -42 + 32 * hitStagger,  18]), C.UA, C.FA, vNorm([0.3, -0.8,  0.4]));
+    const armL = ik2(shL, vAdd(shL, [-26 + 44 * hitStagger, -28 + 22 * hitStagger, -20]), C.UA, C.FA, vNorm([0.3, -0.8, -0.4]));
+    return {
+      hipC, neck, head, legs, isNpc: true, hitFlash: hitStagger > 0.42, hp, hpTrail,
+      arms: [{ sh: shR, el: armR.mid, hand: armR.end }, { sh: shL, el: armL.mid, hand: armL.end }]
+    };
+  }
+
+  const f1 = n => n.toFixed(1);
+  function depthStroke(depth, depth3D, flash = false) {
+    if (flash) return '#ff5c5c';
+    if (!depth3D) return 'var(--ink)';
+    const pctFar = Math.round(clamp((depth - 385) / 115, 0, 1) * 100);
+    return `color-mix(in srgb, var(--ink-far) ${pctFar}%, var(--ink))`;
+  }
+
+  // =========================================================================
+  // ÁRVORE 4 ESTÁGIOS:
+  // 1) Pinheiro em pé com entalhe triangular limpo (sem linha horizontal cortando antes de cair!) + regen 10s
+  // 2) Queda LENTA (~2,4s) -> Toco + Árvore caída com 3 sessões de folhas independentes (t1, t2, t3)
+  // 3) Tora limpa -> entalhe central (0..10 golpes) -> PARTIDA EM 2 TORAS MENORES!
+  // =========================================================================
+  function renderTreeSVG({ tx, notchK, shakeDeg, fallDeg, tierRem, splitNotchK, splitGap, regenGlow }) {
+    let o = '';
+    const fallen = fallDeg > 2;
+
+    // Sombra + Toco
+    const shStump = proj([tx, 0, 0]);
+    o += `<ellipse cx="${f1(shStump[0])}" cy="${f1(shStump[1])}" rx="${f1((fallen ? 26 : 52) * shStump[2])}" ry="${f1((fallen ? 10 : 16) * shStump[2])}" fill="#2b3d2d" opacity="0.72"/>`;
+
+    const stBL = proj([tx - 13, 0, 0]),  stBR = proj([tx + 13, 0, 0]);
+    const stTL = proj([tx - 13, 30, 0]), stTR = proj([tx + 13, 30, 0]);
+
+    if (fallDeg >= 86) {
+      // Toco separado na esquerda
+      o += `<polygon points="${f1(stBL[0])},${f1(stBL[1])} ${f1(stBR[0])},${f1(stBR[1])} ${f1(stTR[0])},${f1(stTR[1])} ${f1(stTL[0])},${f1(stTL[1])}" fill="#513626" stroke="#28180e" stroke-width="2.2" stroke-linejoin="round"/>`;
+      const smid = [(stTL[0] + stTR[0]) * 0.5, (stTL[1] + stTR[1]) * 0.5];
+      o += `<ellipse cx="${f1(smid[0])}" cy="${f1(smid[1])}" rx="${f1(Math.abs(stTR[0] - stTL[0]) * 0.5)}" ry="${f1(4.2 * stTL[2])}" fill="#dbb88c" stroke="#28180e" stroke-width="2"/>`;
+
+      const lx0 = tx + 24, lx1 = tx + 172, lMid = (lx0 + lx1) * 0.5;
+      const shLog = proj([lMid, 0, 0]);
+      o += `<ellipse cx="${f1(shLog[0])}" cy="${f1(shLog[1])}" rx="${f1(80 * shLog[2])}" ry="${f1(12 * shLog[2])}" fill="#2b3d2d" opacity="0.65"/>`;
+
+      if (splitGap > 0.5) {
+        // TRONCO PARTIDO EM 2 TORAS MENORES!
+        const halves = [
+          [lx0 - splitGap * 0.4, lMid - 4 - splitGap * 0.5],
+          [lMid + 4 + splitGap * 0.5, lx1 + splitGap * 0.6]
+        ];
+        for (const [hx0, hx1] of halves) {
+          const pTL = proj([hx0, 32, 0]), pBR = proj([hx1, 4, 0]), pTR = proj([hx1, 32, 0]);
+          const lw = pBR[0] - pTL[0], lh = pBR[1] - pTL[1];
+          o += `<rect x="${f1(pTL[0])}" y="${f1(pTL[1])}" width="${f1(lw)}" height="${f1(lh)}" rx="6" fill="#6d462b" stroke="#2c1a0e" stroke-width="2.4"/>`;
+          o += `<line x1="${f1(pTL[0] + 8)}" y1="${f1(pTL[1] + lh * 0.36)}" x2="${f1(pTR[0] - 8)}" y2="${f1(pTL[1] + lh * 0.36)}" stroke="#3d2413" stroke-width="1.8"/>`;
+          o += `<line x1="${f1(pTL[0] + 10)}" y1="${f1(pTL[1] + lh * 0.68)}" x2="${f1(pTR[0] - 8)}" y2="${f1(pTL[1] + lh * 0.68)}" stroke="#3d2413" stroke-width="1.8"/>`;
+          o += `<ellipse cx="${f1(pTR[0])}" cy="${f1(pTL[1] + lh * 0.5)}" rx="5.5" ry="${f1(lh * 0.48)}" fill="#dbb88c" stroke="#2c1a0e" stroke-width="2.2"/>`;
+        }
+      } else {
+        // Tronco inteiro horizontal (com entalhe central crescendo quando em fase de partir em 2!)
+        const pTL = proj([lx0, 32, 0]), pBR = proj([lx1, 4, 0]), pTR = proj([lx1, 32, 0]);
+        const lw = pBR[0] - pTL[0], lh = pBR[1] - pTL[1];
+        o += `<rect x="${f1(pTL[0])}" y="${f1(pTL[1])}" width="${f1(lw)}" height="${f1(lh)}" rx="7" fill="#6d462b" stroke="#2c1a0e" stroke-width="2.6"/>`;
+        o += `<line x1="${f1(pTL[0] + 12)}" y1="${f1(pTL[1] + lh * 0.34)}" x2="${f1(pTR[0] - 14)}" y2="${f1(pTL[1] + lh * 0.34)}" stroke="#3d2413" stroke-width="2"/>`;
+        o += `<line x1="${f1(pTL[0] + 18)}" y1="${f1(pTL[1] + lh * 0.68)}" x2="${f1(pTR[0] - 10)}" y2="${f1(pTL[1] + lh * 0.68)}" stroke="#3d2413" stroke-width="2"/>`;
+        o += `<ellipse cx="${f1(pTR[0])}" cy="${f1(pTL[1] + lh * 0.5)}" rx="6.5" ry="${f1(lh * 0.5)}" fill="#dbb88c" stroke="#2c1a0e" stroke-width="2.4"/>`;
+
+        if (splitNotchK > 0.02) {
+          const n0 = proj([lMid - 10, 32, 0]), n1 = proj([lMid + 10, 32, 0]), n2 = proj([lMid, 32 - 22 * splitNotchK, 0]);
+          o += `<polygon points="${f1(n0[0])},${f1(n0[1])} ${f1(n1[0])},${f1(n1[1])} ${f1(n2[0])},${f1(n2[1])}" fill="#dbb88c" stroke="#28180e" stroke-width="1.8" stroke-linejoin="round"/>`;
+        }
+      }
+
+      // 3 sessões de folhas independentes (cada uma precisa de 10 golpes completos!)
+      const fallTiers = [
+        { xBase: tx + 42,  xTip: tx + 114, halfH: 52, col: '#4a5534', rem: tierRem[0] },
+        { xBase: tx + 86,  xTip: tx + 164, halfH: 44, col: '#55613c', rem: tierRem[1] },
+        { xBase: tx + 132, xTip: tx + 218, halfH: 34, col: '#616e45', rem: tierRem[2] }
+      ];
+      for (const ft of fallTiers) {
+        if (ft.rem <= 0.02) continue;
+        const scH = ft.halfH * (0.3 + 0.7 * ft.rem);
+        const xTipNow = lerp(ft.xBase + 16, ft.xTip, ft.rem);
+        const p1 = proj([ft.xBase, 18 + scH, 0]);
+        const p2 = proj([ft.xBase, Math.max(0, 18 - scH * 0.72), 0]);
+        const p3 = proj([xTipNow, 18, 0]);
+        o += `<polygon points="${f1(p1[0])},${f1(p1[1])} ${f1(p2[0])},${f1(p2[1])} ${f1(p3[0])},${f1(p3[1])}" fill="${ft.col}" opacity="${(0.3 + 0.7 * ft.rem).toFixed(2)}"/>`;
+      }
+      return o;
+    }
+
+    // Pinheiro em pé (tronco único contínuo sem costura feia!) ou tombando sobre o toco!
+    if (fallen) {
+      o += `<polygon points="${f1(stBL[0])},${f1(stBL[1])} ${f1(stBR[0])},${f1(stBR[1])} ${f1(stTR[0])},${f1(stTR[1])} ${f1(stTL[0])},${f1(stTL[1])}" fill="#513626" stroke="#28180e" stroke-width="2.2" stroke-linejoin="round"/>`;
+      const smid = [(stTL[0] + stTR[0]) * 0.5, (stTL[1] + stTR[1]) * 0.5];
+      o += `<ellipse cx="${f1(smid[0])}" cy="${f1(smid[1])}" rx="${f1(Math.abs(stTR[0] - stTL[0]) * 0.5)}" ry="${f1(4.2 * stTL[2])}" fill="#dbb88c" stroke="#28180e" stroke-width="2"/>`;
+    }
+
+    const ang = (fallDeg + shakeDeg) * DEG;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const T = (lx, ly) => proj([tx + lx * ca + ly * sa, 30 - lx * sa + ly * ca, 0]);
+
+    const yBase = fallen ? 0 : -30;
+    const u0 = T(-13, yBase), u1 = T(13, yBase), u2 = T(11, 44), u3 = T(-11, 44);
+    o += `<polygon points="${f1(u0[0])},${f1(u0[1])} ${f1(u1[0])},${f1(u1[1])} ${f1(u2[0])},${f1(u2[1])} ${f1(u3[0])},${f1(u3[1])}" fill="#583a28" stroke="#28180e" stroke-width="2.1" stroke-linejoin="round"/>`;
+
+    if (!fallen && notchK > 0.02) {
+      const nDepth = 20 * notchK;
+      const n0 = T(-13, 18), n1 = T(-13 + nDepth, 8), n2 = T(-13, -2);
+      const nStroke = regenGlow ? '#38bdf8' : '#28180e';
+      o += `<polygon points="${f1(n0[0])},${f1(n0[1])} ${f1(n1[0])},${f1(n1[1])} ${f1(n2[0])},${f1(n2[1])}" fill="#dbb88c" stroke="${nStroke}" stroke-width="${regenGlow ? 2.2 : 1.7}" stroke-linejoin="round"/>`;
+    }
+
+    const tiers = [
+      { y0: 26,  y1: 98,  hw: 56, col: '#304632' },
+      { y0: 74,  y1: 148, hw: 46, col: '#3c553b' },
+      { y0: 122, y1: 198, hw: 34, col: '#466143' }
+    ];
+    for (const tr of tiers) {
+      const pL = T(-tr.hw, tr.y0), pR = T(tr.hw, tr.y0), pTop = T(0, tr.y1);
+      o += `<polygon points="${f1(pL[0])},${f1(pL[1])} ${f1(pR[0])},${f1(pR[1])} ${f1(pTop[0])},${f1(pTop[1])}" fill="${tr.col}"/>`;
+    }
+    return o;
+  }
+
+  function renderActorsSVG(actors, view, depth3D, showHip) {
+    let o = '';
+    const items = [];
+    for (const p of actors) {
+      if (depth3D && view !== 'tronco') {
+        const shP = proj([p.hipC[0], 0, p.hipC[2]]);
+        o += `<ellipse class="sh" cx="${f1(shP[0])}" cy="${f1(shP[1])}" rx="${f1(36 * shP[2])}" ry="${f1(9.2 * shP[2])}" opacity="0.82"/>`;
+      }
+      const hipP = proj(p.hipC), neckP = proj(p.neck);
+      const tag = { isNpc: !!p.isNpc, flash: !!p.hitFlash, hp: p.hp ?? 1, hpTrail: p.hpTrail ?? 1 };
+
+      if (view !== 'pernas') {
+        const headP = proj(p.head);
+        items.push({ depth: headP[3], kind: 'head', data: [headP, tag] });
+        items.push({
+          depth: (hipP[3] + neckP[3]) * 0.5,
+          kind: 'torso',
+          data: [hipP, neckP, proj(p.arms[0].sh), proj(p.arms[1].sh), proj(p.legs[0].hip), proj(p.legs[1].hip), tag]
+        });
+        for (const A of p.arms) {
+          const ps = proj(A.sh), pe = proj(A.el), ph = proj(A.hand);
+          items.push({ depth: (ps[3] + pe[3]) * 0.5, kind: 'seg', data: [ps, pe, tag] });
+          items.push({ depth: (pe[3] + ph[3]) * 0.5, kind: 'seg', data: [pe, ph, tag] });
+        }
+        if (p.weapon) {
+          const w = p.weapon;
+          if (w.kind === 'axe') {
+            const h1 = vAdd(w.butt, vMul(w.dir, 58));
+            const h2 = vAdd(w.butt, vMul(w.dir, 73));
+            const e1 = vAdd(h1, vAdd(vMul(w.bdir, 24), vMul(w.dir, -4)));
+            const e2 = vAdd(h2, vAdd(vMul(w.bdir, 26), vMul(w.dir,  5)));
+            const hm = vAdd(vLerp(h1, h2, 0.5), vMul(w.bdir, 10));
+            items.push({ depth: proj(hm)[3] - 2.0, kind: 'axe', data: [proj(w.butt), proj(w.top), [proj(h1), proj(h2), proj(e2), proj(e1)]] });
+          } else {
+            let cg = vCross(w.dir, [0, 1, 0]);
+            cg = vLen(cg) < 0.1 ? [1, 0, 0] : vNorm(cg);
+            const pm = vAdd(w.hand, vMul(w.dir, -12)), gc = vAdd(w.hand, vMul(w.dir, 6));
+            const gl = vAdd(gc, vMul(cg, -9)), gr = vAdd(gc, vMul(cg, 9));
+            const bl = vAdd(gc, vMul(cg, -3.8)), br = vAdd(gc, vMul(cg, 3.8));
+            const mid = vAdd(gc, vMul(w.dir, 20));
+            items.push({ depth: proj(mid)[3] - 2.0, kind: 'sword', data: [proj(pm), proj(gc), proj(gl), proj(gr), proj(bl), proj(br), proj(w.tip)] });
+          }
+        }
+      }
+      if (view !== 'tronco') {
+        if (view === 'pernas') items.push({ depth: hipP[3], kind: 'pelvis', data: [proj(p.legs[0].hip), proj(p.legs[1].hip), tag] });
+        for (const L of p.legs) {
+          const ph = proj(L.hip), pk = proj(L.knee), pa = proj(L.ankle), pt = proj(L.toe);
+          items.push({ depth: (ph[3] + pk[3]) * 0.5, kind: 'seg', data: [ph, pk, tag] });
+          items.push({ depth: (pk[3] + pa[3]) * 0.5, kind: 'shin', data: [pk, pa, pt, tag] });
+        }
+      }
+    }
+
+    items.sort((a, b) => b.depth - a.depth);
+    for (const it of items) {
+      if (it.kind === 'head') {
+        const [[hx, hy, sc], tag] = it.data;
+        const col = tag.flash ? '#ff5c5c' : 'var(--ink)';
+        o += `<ellipse cx="${f1(hx)}" cy="${f1(hy)}" rx="${f1(C.HX * sc)}" ry="${f1(C.HY * sc)}" fill="var(--bg)" stroke="${col}" stroke-width="${f1(Math.max(2.2, 3.2 * sc))}"/>`;
+        if (tag.isNpc) {
+          o += `<line x1="${f1(hx - C.HX * sc * 0.92)}" y1="${f1(hy - 3 * sc)}" x2="${f1(hx + C.HX * sc * 0.92)}" y2="${f1(hy - 3 * sc)}" stroke="#e64545" stroke-width="${f1(4.2 * sc)}" stroke-linecap="round"/>`;
+          const bw = 48, bx = hx - bw / 2, by = hy - C.HY * sc - 17;
+          o += `<rect x="${f1(bx)}" y="${f1(by)}" width="${bw}" height="6.5" rx="3" fill="#2c2c34" stroke="var(--line)" stroke-width="0.9"/>`;
+          o += `<rect x="${f1(bx + 1)}" y="${f1(by + 1)}" width="${f1((bw - 2) * tag.hpTrail)}" height="4.5" rx="2" fill="#ffd166" opacity="0.88"/>`;
+          o += `<rect x="${f1(bx + 1)}" y="${f1(by + 1)}" width="${f1((bw - 2) * tag.hp)}" height="4.5" rx="2" fill="#e64545"/>`;
+        }
+      } else if (it.kind === 'torso') {
+        const [hp2, np2, s0, s1, h0, h1, tag] = it.data;
+        const col = tag.flash ? '#ff5c5c' : 'var(--ink)';
+        const scT = (hp2[2] + np2[2]) * 0.5;
+        o += `<line x1="${f1(h0[0])}" y1="${f1(h0[1])}" x2="${f1(h1[0])}" y2="${f1(h1[1])}" stroke="${col}" stroke-width="${f1(2.8 * hp2[2])}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(hp2[0])}" y1="${f1(hp2[1])}" x2="${f1(np2[0])}" y2="${f1(np2[1])}" stroke="${col}" stroke-width="${f1(3.6 * scT)}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(s0[0])}" y1="${f1(s0[1])}" x2="${f1(s1[0])}" y2="${f1(s1[1])}" stroke="${col}" stroke-width="${f1(3.0 * np2[2])}" stroke-linecap="round"/>`;
+      } else if (it.kind === 'pelvis') {
+        const [h0, h1, tag] = it.data;
+        o += `<line x1="${f1(h0[0])}" y1="${f1(h0[1])}" x2="${f1(h1[0])}" y2="${f1(h1[1])}" stroke="${tag.flash ? '#ff5c5c' : 'var(--ink)'}" stroke-width="2.8" stroke-linecap="round"/>`;
+      } else if (it.kind === 'seg') {
+        const [a, b, tag] = it.data;
+        o += `<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${depthStroke(it.depth, depth3D, tag.flash)}" stroke-width="${f1(Math.max(2.1, 3.3 * (a[2] + b[2]) * 0.5))}" stroke-linecap="round"/>`;
+      } else if (it.kind === 'shin') {
+        const [pk, pa, pt, tag] = it.data;
+        o += `<path d="M${f1(pk[0])} ${f1(pk[1])}L${f1(pa[0])} ${f1(pa[1])}L${f1(pt[0])} ${f1(pt[1])}" fill="none" stroke="${depthStroke(it.depth, depth3D, tag.flash)}" stroke-width="${f1(Math.max(2.1, 3.3 * (pk[2] + pa[2]) * 0.5))}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      } else if (it.kind === 'axe') {
+        const [pb, pt_, hp] = it.data;
+        const sc = (pb[2] + pt_[2]) * 0.5;
+        o += `<line x1="${f1(pb[0])}" y1="${f1(pb[1])}" x2="${f1(pt_[0])}" y2="${f1(pt_[1])}" stroke="#3d2312" stroke-width="${f1(6.2 * sc)}" stroke-linecap="round"/>`;
+        o += `<line x1="${f1(pb[0])}" y1="${f1(pb[1])}" x2="${f1(pt_[0])}" y2="${f1(pt_[1])}" stroke="#9b633c" stroke-width="${f1(4.1 * sc)}" stroke-linecap="round"/>`;
+        const pts = hp.map(q => `${f1(q[0])},${f1(q[1])}`).join(' ');
+        o += `<polygon points="${pts}" fill="#c3cad5" stroke="#5b6472" stroke-width="${f1(1.5 * sc)}" stroke-linejoin="round"/>`;
+        // Fio do gume sempre brilhando à frente!
+        o += `<line x1="${f1(hp[2][0])}" y1="${f1(hp[2][1])}" x2="${f1(hp[3][0])}" y2="${f1(hp[3][1])}" stroke="#ffffff" stroke-width="${f1(2.2 * sc)}" stroke-linecap="round" opacity="0.95"/>`;
+      } else if (it.kind === 'sword') {
+        const [pm, gc, gl, gr, bl, br, tp] = it.data;
+        o += `<line x1="${f1(pm[0])}" y1="${f1(pm[1])}" x2="${f1(gc[0])}" y2="${f1(gc[1])}" stroke="#945b2f" stroke-width="${f1(3.6 * gc[2])}" stroke-linecap="round"/>`;
+        o += `<polygon points="${f1(bl[0])},${f1(bl[1])} ${f1(tp[0])},${f1(tp[1])} ${f1(br[0])},${f1(br[1])}" fill="#dfe5ee" stroke="#7d8796" stroke-width="1.2" stroke-linejoin="round"/>`;
+        o += `<line x1="${f1(gl[0])}" y1="${f1(gl[1])}" x2="${f1(gr[0])}" y2="${f1(gr[1])}" stroke="#aeb6c4" stroke-width="${f1(3.4 * gc[2])}" stroke-linecap="round"/>`;
+      }
+    }
+    if (showHip || view !== 'juntos') {
+      for (const p of actors) {
+        const hp = proj(p.hipC);
+        o += `<circle class="jn" cx="${f1(hp[0])}" cy="${f1(hp[1])}" r="${f1(4.2 * hp[2])}"/>`;
+      }
+    }
+    return o;
+  }
+
+  function renderFxSVG({ bursts, slashTrail, arcGuide, impact, cursor3D, clicked, showFx }) {
+    let o = '';
+    if (showFx && arcGuide) {
+      // Guia visual do arco válido de 200°–230° ao redor do ombro!
+      const { center, a0, aNow, valid } = arcGuide;
+      const rad = 74;
+      let bgPts = [], fgPts = [];
+      for (let d = a0; d <= a0 + 225; d += 6) {
+        const r = d * DEG;
+        const pt = proj([center[0] + Math.sin(r) * rad, center[1] + Math.cos(r) * rad, center[2]]);
+        bgPts.push(`${f1(pt[0])},${f1(pt[1])}`);
+        if (d <= aNow) fgPts.push(`${f1(pt[0])},${f1(pt[1])}`);
+      }
+      o += `<polyline points="${bgPts.join(' ')}" fill="none" stroke="var(--rule)" stroke-width="1.6" stroke-dasharray="4 4" opacity="0.5"/>`;
+      if (fgPts.length >= 2) {
+        o += `<polyline points="${fgPts.join(' ')}" fill="none" stroke="${valid ? 'var(--peel)' : 'var(--chop)'}" stroke-width="2.8" stroke-linecap="round" opacity="0.82"/>`;
+      }
+    }
+    if (showFx && slashTrail && slashTrail.length >= 2) {
+      const pts = slashTrail.map(pt => { const pr = proj(pt); return `${f1(pr[0])},${f1(pr[1])}`; }).join(' ');
+      o += `<polyline points="${pts}" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.65"/>`;
+    }
+    if (showFx && impact) {
+      const pr = proj(impact.pt), k = impact.k;
+      o += `<circle cx="${f1(pr[0])}" cy="${f1(pr[1])}" r="${f1(10 + 30 * k)}" fill="none" stroke="#ff5252" stroke-width="3" opacity="${(1 - k).toFixed(2)}"/>`;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + 0.4;
+        o += `<line x1="${f1(pr[0] + Math.cos(a) * (6 + 14 * k))}" y1="${f1(pr[1] + Math.sin(a) * (6 + 14 * k))}" x2="${f1(pr[0] + Math.cos(a) * (16 + 34 * k))}" y2="${f1(pr[1] + Math.sin(a) * (16 + 34 * k))}" stroke="#ffd166" stroke-width="2.4" stroke-linecap="round" opacity="${(1 - k).toFixed(2)}"/>`;
+      }
+    }
+    if (showFx && bursts) {
+      for (const b of bursts) {
+        const k = clamp(b.k, 0, 1);
+        if (k <= 0 || k >= 1) continue;
+        const N = b.kind === 'crash' ? 16 : 9;
+        for (let i = 0; i < N; i++) {
+          const seed = b.seed * 31 + i * 17;
+          const a = ((seed % 100) / 100) * Math.PI * 1.1 - 0.15;
+          const spd = (b.kind === 'crash' ? 105 : 78) * (0.55 + ((seed * 7) % 100) / 100);
+          const vx = (b.kind === 'chop' ? -1 : (i % 2 === 0 ? 1 : -1)) * Math.cos(a) * spd;
+          const vy = Math.abs(Math.sin(a)) * spd * 1.25 + 32;
+          const x = b.pt[0] + vx * k;
+          const y = Math.max(2, b.pt[1] + vy * k - 150 * k * k);
+          const pr = proj([x, y, b.pt[2]]);
+          const op = (1 - k * k).toFixed(2);
+          if (b.kind === 'leaves' || (b.kind === 'crash' && i % 2 === 0)) {
+            o += `<polygon points="0,-4 4.5,3.5 -4.5,3.5" transform="translate(${f1(pr[0])} ${f1(pr[1])}) rotate(${f1((seed + k * 240) % 360)}) scale(${f1(pr[2])})" fill="${i % 3 === 0 ? '#556e43' : '#3a5439'}" opacity="${op}"/>`;
+          } else {
+            const col = b.kind === 'crash' ? '#a68d70' : (i % 2 === 0 ? '#dbb88c' : '#7b4f30');
+            o += `<rect x="${f1(pr[0] - 2.5)}" y="${f1(pr[1] - 1.5)}" width="5" height="3" rx="0.8" transform="rotate(${f1((seed + k * 300) % 360)} ${f1(pr[0])} ${f1(pr[1])})" fill="${col}" opacity="${op}"/>`;
+          }
+        }
+      }
+    }
+    if (cursor3D) {
+      const cp = proj(cursor3D), x = cp[0], y = cp[1];
+      if (clicked) o += `<circle cx="${f1(x)}" cy="${f1(y)}" r="11" fill="none" stroke="var(--chop)" stroke-width="1.8" opacity="0.65"/>`;
+      o += `<circle cx="${f1(x)}" cy="${f1(y)}" r="4.3" fill="${clicked ? 'var(--chop)' : 'var(--spin)'}" opacity="0.9"/>`;
+      o += `<path d="M${f1(x)} ${f1(y)} L${f1(x + 10)} ${f1(y + 10)} L${f1(x + 4.5)} ${f1(y + 11)} L${f1(x + 2)} ${f1(y + 16)} Z" fill="var(--ink)" stroke="var(--bg)" stroke-width="1"/>`;
+    }
+    return o;
+  }
+
+  function applyHitstop(tn, hitAt, span) {
+    if (tn < hitAt) return tn;
+    if (tn < hitAt + span) return hitAt + (tn - hitAt) * 0.12;
+    return hitAt + span * 0.12 + (tn - hitAt - span) * ((1 - hitAt - span * 0.12) / (1 - hitAt - span));
+  }
+
+  const TAB_CFG = {
+    fell:  { frames: 540, dur: 9.0 },  // 10 golpes pesados (~6.6s) + queda LENTA (~2.4s)!
+    strip: { frames: 480, dur: 8.0 },  // 10 ataques completos por sessão (ou 10 p/ partir em 2)!
+    npc:   { frames: 150, dur: 2.5 },  // Golpe pesado 220° no NPC com hitstop + -58% HP!
+    study: { frames: 140, dur: 2.3 }   // Estudo pesado da ponta do cabo + gume 100% à frente!
+  };
+
+  function evalScene(tab, tn, fSub, sSub, tool, sMode) {
+    if (tab === 'fell') {
+      const tx = 50, wx = -82;
+      const bursts = [];
+
+      if (fSub === 'regen10') {
+        // Submodo Regeneração: dá 4 machadadas (0..0.38), para de bater -> cronômetro 10,0s → 0,0s e tronco regenera!
+        if (tn < 0.38) {
+          const uAll = (tn / 0.38) * 4;
+          const idx = Math.min(3, Math.floor(uAll)), p = uAll - idx;
+          const done = idx + (p >= 0.56 ? 1 : 0);
+          const notchK = done / 10;
+          const impact = sm(0.55, 0.59, p) * (1 - sm(0.64, 0.78, p));
+          const worker = workerPose({ worldX: wx, tool: 'axe', swingKind: 'chop_trunk', p, recoil: impact });
+          if (p >= 0.56 && p < 0.96) bursts.push({ kind: 'chop', pt: [tx - 12, 42, 0], k: (p - 0.56) / 0.40, seed: idx + 1 });
+          return {
+            tree: { tx, notchK, shakeDeg: p >= 0.56 && p < 0.85 ? Math.sin((p - 0.56) * 44) * 3 : 0, fallDeg: 0, tierRem: [1, 1, 1], splitNotchK: 0, splitGap: 0, regenGlow: false },
+            actors: [worker], bursts, slashTrail: null, arcGuide: p >= 0.44 && p <= 0.74 ? { center: worker.shC, a0: -135, aNow: worker.theta, valid: worker.sweepDeg >= 200 } : null,
+            impact: null, cursor3D: null, clicked: false,
+            hitsHud: `Machadadas: ${done} / 10 (Parou!)`,
+            moveHud: `Arco: ${worker.sweepDeg}°`, moveCls: 'chop',
+            progLabel: 'Entalhe no Tronco', progVal: Math.round(notchK * 100), progCol: 'var(--chop)',
+            badge: { text: `Cortando · ${done}/10`, cls: 'chop' }
+          };
+        }
+        const rk = clamp((tn - 0.38) / 0.62, 0, 1);
+        const secLeft = (1 - rk) * 10.0;
+        // Nos primeiros 7s mantém entalhe aguardando; nos últimos 3s (ou progressivamente até 10s) fecha o entalhe!
+        const healK = sm(0.35, 1.0, rk);
+        const notchK = 0.40 * (1 - healK);
+        const worker = workerPose({ worldX: wx, tool: 'axe', swingKind: 'guard', p: 0 });
+        return {
+          tree: { tx, notchK, shakeDeg: 0, fallDeg: 0, tierRem: [1, 1, 1], splitNotchK: 0, splitGap: 0, regenGlow: healK > 0.05 && notchK > 0.02 },
+          actors: [worker], bursts: [], slashTrail: null, arcGuide: null, impact: null, cursor3D: null, clicked: false,
+          hitsHud: `Sem bater: ${(rk * 10).toFixed(1)}s / 10,0s`,
+          moveHud: notchK < 0.03 ? 'Árvore 100% Regenerada!' : `Regenerando em ${secLeft.toFixed(1)}s`,
+          moveCls: 'regen',
+          progLabel: 'Integridade Tronco', progVal: Math.round((1 - notchK) * 100), progCol: 'var(--regen)',
+          badge: { text: notchK < 0.03 ? 'Tronco Restaurado (10s)' : 'Regeneração Ativa (10s)', cls: 'regen' }
+        };
+      }
+
+      // Submodo Derrubada (0..0.72 = 10 machadadas pesadas; 0.72..1.00 = QUEDA LENTA de ~2,5 segundos!)
+      if (tn < 0.72) {
+        const uAll = (tn / 0.72) * 10;
+        const idx = Math.min(9, Math.floor(uAll)), p = uAll - idx;
+        const done = idx + (p >= 0.56 ? 1 : 0);
+        const notchK = done / 10;
+        const impact = sm(0.55, 0.59, p) * (1 - sm(0.64, 0.78, p));
+        const shakeDeg = p >= 0.56 && p < 0.88 ? Math.sin((p - 0.56) * 44) * 3.8 * (1 - (p - 0.56) / 0.32) : 0;
+        const worker = workerPose({ worldX: wx, tool: 'axe', swingKind: 'chop_trunk', p, recoil: impact });
+        if (p >= 0.56 && p < 0.96) {
+          const bk = (p - 0.56) / 0.40;
+          bursts.push({ kind: 'chop', pt: [tx - 12, 42, 0], k: bk, seed: idx + 1 });
+          bursts.push({ kind: 'leaves', pt: [tx, 145, 0], k: bk, seed: idx + 50 });
+        }
+        let slashTrail = null;
+        if (p >= 0.44 && p <= 0.60) {
+          slashTrail = [];
+          for (let i = 0; i < 6; i++) slashTrail.push(workerPose({ worldX: wx, tool: 'axe', swingKind: 'chop_trunk', p: Math.max(0.40, p - i * 0.025) }).weapon.tip);
+        }
+        return {
+          tree: { tx, notchK, shakeDeg, fallDeg: 0, tierRem: [1, 1, 1], splitNotchK: 0, splitGap: 0, regenGlow: false },
+          actors: [worker], bursts, slashTrail,
+          arcGuide: p >= 0.42 && p <= 0.76 ? { center: worker.shC, a0: -135, aNow: worker.theta, valid: worker.sweepDeg >= 200 } : null,
+          impact: null, cursor3D: null, clicked: false,
+          hitsHud: `Machadadas: ${done} / 10`,
+          moveHud: worker.sweepDeg >= 200 ? `Golpe Válido ✓ (${worker.sweepDeg}°)` : `Carregando (${worker.sweepDeg}° / 200°+)`,
+          moveCls: worker.sweepDeg >= 200 ? 'peel' : 'chop',
+          progLabel: 'Integridade Tronco', progVal: Math.round((1 - notchK) * 100), progCol: 'var(--chop)',
+          badge: { text: `Machadada Pesada · ${done}/10`, cls: 'chop' }
+        };
+      }
+
+      // QUEDA LENTA E PESADA (~2,5 segundos!)
+      const fk = clamp((tn - 0.72) / 0.28, 0, 1);
+      let fallDeg;
+      if (fk < 0.24) {
+        // Estalo lento inicial (0° → 12° em ~0,6s!)
+        const ck = fk / 0.24;
+        fallDeg = 12 * ck * ck + Math.sin(ck * 18) * 0.8;
+        bursts.push({ kind: 'chop', pt: [tx - 6, 36, 0], k: ck, seed: 88 });
+      } else if (fk < 0.82) {
+        // Queda pesada acelerando suavemente (12° → 88° em ~1,5s!)
+        const gk = (fk - 0.24) / 0.58;
+        fallDeg = 12 + 76 * Math.pow(gk, 2.15);
+      } else {
+        // Impacto pesado no chão + leve quique (~0,4s!)
+        const bk = (fk - 0.82) / 0.18;
+        fallDeg = 88 - Math.abs(Math.sin(bk * Math.PI * 1.5)) * 3.5 * (1 - bk);
+        bursts.push({ kind: 'crash', pt: [tx + 128, 16, 0], k: clamp(bk * 1.2, 0, 1), seed: 99 });
+        bursts.push({ kind: 'leaves', pt: [tx + 155, 28, 0], k: clamp(bk * 1.1, 0, 1), seed: 103 });
+      }
+      const worker = workerPose({ worldX: wx, tool: 'axe', swingKind: 'guard', p: 0 });
+      return {
+        tree: { tx, notchK: 1, shakeDeg: 0, fallDeg, tierRem: [1, 1, 1], splitNotchK: 0, splitGap: 0, regenGlow: false },
+        actors: [worker], bursts, slashTrail: null, arcGuide: null, impact: null, cursor3D: null, clicked: false,
+        hitsHud: 'Machadadas: 10 / 10 ✓',
+        moveHud: fk < 0.24 ? 'Tronco Estalando...' : (fk < 0.82 ? 'Queda Lenta & Pesada...' : 'Árvore no Chão (3 Sessões)'),
+        moveCls: 'fall',
+        progLabel: 'Queda da Árvore', progVal: Math.round(fk * 100), progCol: 'var(--fall)',
+        badge: { text: fk >= 0.82 ? 'Caída c/ 3 Sessões de Folhas' : 'Queda Lenta (Timber!)', cls: 'fall' }
+      };
+    }
+
+    if (tab === 'strip') {
+      // 3 Fases de Descascamento (10 golpes completos CADA!) + Fase 4: Partir Tronco em 2 (10 golpes completos!)
+      const tx = -94;
+      const bursts = [];
+      const uAll = clamp(tn / 0.88, 0, 1) * 10;
+      const idx = Math.min(9, Math.floor(uAll));
+      const p = tn >= 0.88 ? 0 : (uAll - idx);
+      const isDonePhase = tn >= 0.88;
+      const isSpin = !isDonePhase && (idx === 3 || idx === 7);
+      const swingKind = isDonePhase ? 'guard' : (isSpin ? 'spin360' : 'chop_log');
+      const impactAt = isSpin ? 0.36 : 0.56;
+      const doneHits = isDonePhase ? 10 : (idx + (p >= impactAt ? 1 : 0));
+      const phaseProg = doneHits / 10;
+
+      // Posição do personagem conforme a sessão selecionada!
+      const posMap = { s1: -44, s2: 2, s3: 46, split: -14 };
+      const wx = posMap[sSub];
+      const tierRem = [
+        sSub === 's1' ? (1 - phaseProg) : 0,
+        sSub === 's1' ? 1 : (sSub === 's2' ? (1 - phaseProg) : 0),
+        sSub === 's1' || sSub === 's2' ? 1 : (sSub === 's3' ? (1 - phaseProg) : 0)
+      ];
+      const splitNotchK = sSub === 'split' ? (isDonePhase ? 1 : phaseProg) : 0;
+      const splitGap = sSub === 'split' && isDonePhase ? 18 * sm(0.88, 0.96, tn) : 0;
+
+      const recoil = !isDonePhase ? sm(impactAt - 0.02, impactAt + 0.02, p) * (1 - sm(impactAt + 0.06, impactAt + 0.20, p)) : 0;
+      const worker = workerPose({ worldX: wx, worldZ: -44, tool, swingKind, p, recoil });
+
+      if (!isDonePhase && p >= impactAt && p < impactAt + 0.38) {
+        const bk = (p - impactAt) / 0.38;
+        const cutX = wx + 52;
+        if (sSub !== 'split') bursts.push({ kind: 'leaves', pt: [cutX, 26, 0], k: bk, seed: idx + 20 });
+        bursts.push({ kind: 'chop', pt: [cutX, 20, 0], k: bk, seed: idx + 70 });
+      }
+
+      const labels = {
+        s1: 'Sessão 1/3 · Folhas Base',
+        s2: 'Sessão 2/3 · Folhas Meio',
+        s3: 'Sessão 3/3 · Folhas Copa',
+        split: 'Partir Tronco em 2 Toras'
+      };
+      return {
+        tree: { tx, notchK: 1, shakeDeg: 0, fallDeg: 88, tierRem, splitNotchK, splitGap, regenGlow: false },
+        actors: [worker], bursts, slashTrail: null,
+        arcGuide: !isDonePhase && !isSpin && p >= 0.42 && p <= 0.76 ? { center: worker.shC, a0: -112, aNow: worker.theta, valid: worker.sweepDeg >= 200 } : null,
+        impact: null, cursor3D: null, clicked: false,
+        hitsHud: `${labels[sSub]}: ${doneHits} / 10`,
+        moveHud: isDonePhase ? (sSub === 'split' ? '2 Toras Prontas! (Stamina 2,5%/s)' : 'Sessão Concluída ✓') : (isSpin ? 'Rotação Mouse 360°' : `Golpe Pesado (${worker.sweepDeg}°)`),
+        moveCls: isSpin ? 'spin' : 'peel',
+        progLabel: sSub === 'split' ? 'Divisão do Tronco' : `Progresso ${labels[sSub].split(' · ')[0]}`,
+        progVal: Math.round(phaseProg * 100),
+        progCol: isSpin ? 'var(--spin)' : 'var(--peel)',
+        badge: { text: isDonePhase ? (sSub === 'split' ? 'TRONCO DIVIDIDO EM 2!' : `${labels[sSub]} Limpa!`) : `${doneHits}/10 · ${isSpin ? 'Giro 360°' : 'Corte 225°'}`, cls: isSpin ? 'spin' : 'peel' }
+      };
+    }
+
+    if (tab === 'npc') {
+      // Machado 2 Mãos × NPC (dano pesado com hitstop + queda 100% → 42% HP!)
+      const te = applyHitstop(tn, 0.54, 0.055);
+      const p = clamp((te - 0.06) / 0.88, 0, 1);
+      const hitStagger = sm(0.54, 0.62, p) * (1 - sm(0.74, 1.0, p));
+      const recoil = sm(0.54, 0.58, p) * (1 - sm(0.64, 0.78, p));
+      const hp = p >= 0.55 ? 0.42 : 1.0;
+      const hpTrail = lerp(1.0, 0.42, sm(0.62, 0.90, p));
+      const player = workerPose({ worldX: -72, worldZ: 0, tool: 'axe', swingKind: 'chop_npc', p, recoil });
+      const npc = npcPose(52, hitStagger, hp, hpTrail);
+
+      let slashTrail = null;
+      if (p >= 0.44 && p <= 0.60) {
+        slashTrail = [];
+        for (let i = 0; i < 6; i++) slashTrail.push(workerPose({ worldX: -72, tool: 'axe', swingKind: 'chop_npc', p: Math.max(0.40, p - i * 0.025) }).weapon.tip);
+      }
+      const impact = p >= 0.54 && p <= 0.74 ? { pt: [42, 114, 0], k: (p - 0.54) / 0.20 } : null;
+      return {
+        tree: null,
+        actors: [player, npc], bursts: [], slashTrail,
+        arcGuide: p >= 0.42 && p <= 0.74 ? { center: player.shC, a0: -135, aNow: player.theta, valid: player.sweepDeg >= 200 } : null,
+        impact, cursor3D: null, clicked: false,
+        hitsHud: p >= 0.55 ? 'DANO PESADO: -58 HP!' : `Arco Machado: ${player.sweepDeg}°`,
+        moveHud: player.sweepDeg >= 200 ? 'Golpe Válido 200°–230° ✓' : 'Preparando Peso...',
+        moveCls: p >= 0.55 ? 'fall' : 'chop',
+        progLabel: 'Vida do NPC', progVal: Math.round(hp * 100), progCol: 'var(--fall)',
+        badge: { text: p >= 0.55 && p < 0.78 ? 'IMPACTO PESADO · -58 HP!' : 'Machado 2 Mãos × NPC', cls: p >= 0.55 && p < 0.78 ? 'fall' : 'chop' }
+      };
+    }
+
+    // study: Estudo isolado da empunhadura na ponta do cabo + gume 100% à frente + arco 215° vs 360°
+    const isSpin = sMode === 'spin';
+    const swingKind = isSpin ? 'spin360' : 'chop_trunk';
+    const worker = workerPose({ worldX: 0, worldZ: 0, tool, swingKind, p: tn });
+    const slashTrail = [];
+    if (isSpin || (tn >= 0.44 && tn <= 0.60)) {
+      for (let i = 0; i < 7; i++) slashTrail.push(workerPose({ worldX: 0, tool, swingKind, p: ((tn - i * 0.025) % 1 + 1) % 1 }).weapon.tip);
+    }
+    const cursor3D = isSpin
+      ? [Math.cos(tn * TAU) * 106, 108 + Math.sin(tn * TAU) * 44, Math.sin(tn * TAU) * 60]
+      : [Math.sin(worker.theta * DEG) * 112, 118 + Math.cos(worker.theta * DEG) * 112, 0];
+    return {
+      tree: null,
+      actors: [worker], bursts: [], slashTrail,
+      arcGuide: !isSpin ? { center: worker.shC, a0: -135, aNow: worker.theta, valid: worker.sweepDeg >= 200 } : null,
+      impact: null, cursor3D, clicked: isSpin || (tn >= 0.40 && tn <= 0.74),
+      hitsHud: 'Mãos na Ponta do Cabo · Gume 100% Frente',
+      moveHud: isSpin ? `Giro 360°: ${worker.sweepDeg}°` : `Arco: ${worker.sweepDeg}° (Meta 200°–230°)`,
+      moveCls: worker.sweepDeg >= 200 ? 'peel' : (isSpin ? 'spin' : 'chop'),
+      progLabel: 'Ângulo do Golpe', progVal: clamp(Math.round((worker.sweepDeg / 225) * 100), 0, 100), progCol: worker.sweepDeg >= 200 ? 'var(--peel)' : 'var(--chop)',
+      badge: { text: isSpin ? 'Giro 360° · Ponta do Cabo' : (worker.sweepDeg >= 200 ? 'GOLPE VÁLIDO (200°–230°)' : 'Preparo Pesado'), cls: worker.sweepDeg >= 200 ? 'peel' : 'chop' }
+    };
+  }
+
+  const NOTES = {
+    fell: 'Derrubada ajustada: 10 machadadas pesadas (200°–230°, mãos na ponta do cabo e gume 100% à frente) + queda bem mais lenta (~2,5s). Teste também o botão "Parar → Regeneração (10s)" para ver o tronco voltar ao normal após 10s sem golpes.',
+    strip: 'Descascamento em 3 fases explícitas (10 ataques completos em cada sessão de folhas: Base → Meio → Copa) + Fase 4 com 10 ataques completos para partir a tora limpa em 2 toras carregáveis (com gasto de stamina generoso: 2,5%/s).',
+    npc: 'Combate Machado × NPC: o golpe pesado de 215°–220° aplica dano massivo (-58 HP), 4 frames de hitstop, clarão de dano e desequilíbrio forte no NPC.',
+    study: 'Estudo biomecânico da empunhadura corrigida: ambas as mãos seguram a ponta inferior do cabo (máxima alavanca!), o fio do gume permanece 100% voltado à frente e o arco completo atinge 200°–230° com delay/peso realista.'
+  };
+
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), ground = $('ground'), sceneBack = $('sceneBack'), fig = $('fig'), fxLayer = $('fxLayer'),
+        strip = $('strip'), scrub = $('scrub'), fr = $('fr'), playBtn = $('play'), note = $('note'),
+        fellSubEl = $('fellSub'), stripSubEl = $('stripSub'), toolsEl = $('tools'), studyModeEl = $('studyMode'),
+        fxBtn = $('fxBtn'), depthBtn = $('depthBtn'), hipBtn = $('hipBtn'),
+        hitsHud = $('hitsHud'), moveHud = $('moveHud'), phaseBadge = $('phaseBadge'),
+        progLabel = $('progLabel'), progVal = $('progVal'), progFill = $('progFill');
+
+  let tab = 'fell', fSub = 'chop_fall', sSub = 's1', tool = 'axe', sMode = 'linear', view = 'juntos', speed = 1;
+  let showFx = true, depth3D = true, showHip = true;
+  let T = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lastFrame = -1, lastKey = -1;
+
+  function groundSVG() {
+    const a = proj([-220, 0, 0]), b = proj([240, 0, 0]);
+    return `<line class="gr" x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}"/>`;
+  }
+
+  function buildStrip() {
+    strip.innerHTML = '';
+    const cfg = TAB_CFG[tab];
+    const vb = tab === 'study' ? '-165 -175 330 265' : '-210 -205 460 295';
+    for (let k = 0; k < 8; k++) {
+      const tn = k / 7;
+      const frame = Math.min(cfg.frames - 1, Math.round(tn * (cfg.frames - 1)));
+      const ev = evalScene(tab, tn, fSub, sSub, tool, sMode);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'key ' + ev.badge.cls;
+      const treeHtml = ev.tree ? renderTreeSVG(ev.tree) : '';
+      b.innerHTML = `<svg viewBox="${vb}" aria-hidden="true">${groundSVG()}${treeHtml}${renderActorsSVG(ev.actors, view, depth3D, showHip)}${renderFxSVG({ ...ev, showFx })}</svg><span class="cap"><b>#${k + 1}</b> · f${frame} · ${ev.badge.text.split(' · ')[0]}</span>`;
+      b.addEventListener('click', () => { playing = false; syncPlay(); T = frame / cfg.frames; draw(); });
+      strip.appendChild(b);
+    }
+    lastKey = -1;
+  }
+
+  function syncTabUI() {
+    const cfg = TAB_CFG[tab];
+    stage.setAttribute('viewBox', tab === 'study' ? '-195 -180 390 275' : '-235 -215 510 305');
+    fellSubEl.hidden = tab !== 'fell';
+    stripSubEl.hidden = tab !== 'strip';
+    studyModeEl.hidden = tab !== 'study';
+    toolsEl.hidden = tab === 'fell' || tab === 'npc';
+    scrub.max = String(cfg.frames - 1);
+    note.textContent = NOTES[tab];
+    lastFrame = -1; lastKey = -1;
+    buildStrip(); draw();
+  }
+
+  function draw() {
+    const cfg = TAB_CFG[tab];
+    const tn = ((T % 1) + 1) % 1;
+    const ev = evalScene(tab, tn, fSub, sSub, tool, sMode);
+
+    ground.innerHTML = groundSVG();
+    sceneBack.innerHTML = ev.tree ? renderTreeSVG(ev.tree) : '';
+    fig.innerHTML = renderActorsSVG(ev.actors, view, depth3D, showHip);
+    fxLayer.innerHTML = renderFxSVG({ ...ev, showFx });
+
+    hitsHud.textContent = ev.hitsHud;
+    moveHud.textContent = ev.moveHud;
+    moveHud.className = 'pill ' + ev.moveCls;
+    phaseBadge.textContent = ev.badge.text;
+    phaseBadge.className = 'badge ' + ev.badge.cls;
+    progLabel.textContent = ev.progLabel;
+    progVal.textContent = `${ev.progVal}%`;
+    progFill.style.width = `${ev.progVal}%`;
+    progFill.style.background = ev.progCol;
+
+    const frame = Math.min(cfg.frames - 1, Math.floor(tn * cfg.frames + 1e-6));
+    if (frame !== lastFrame) {
+      lastFrame = frame;
+      scrub.value = frame;
+      fr.textContent = `Frame ${frame} / ${cfg.frames}`;
+      const k = Math.min(7, Math.round((frame / (cfg.frames - 1)) * 7));
+      if (k !== lastKey) {
+        if (strip.children[lastKey]) strip.children[lastKey].classList.remove('on');
+        if (strip.children[k]) strip.children[k].classList.add('on');
+        lastKey = k;
+      }
+    }
+  }
+
+  function syncPlay() { playBtn.textContent = playing ? 'Pausar' : 'Reproduzir'; }
+  function setPressed(group, attr, val) {
+    group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
+  }
+
+  $('tabs').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    tab = b.dataset.tab;
+    $('tabs').querySelectorAll('button').forEach(x => x.setAttribute('aria-selected', String(x.dataset.tab === tab)));
+    T = 0; syncTabUI();
+  });
+  fellSubEl.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    fSub = b.dataset.fsub; setPressed(fellSubEl, 'fsub', fSub); T = 0; buildStrip(); draw();
+  });
+  stripSubEl.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    sSub = b.dataset.ssub; setPressed(stripSubEl, 'ssub', sSub); T = 0; buildStrip(); draw();
+  });
+  toolsEl.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    tool = b.dataset.tool; setPressed(toolsEl, 'tool', tool); buildStrip(); draw();
+  });
+  studyModeEl.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    sMode = b.dataset.smode; setPressed(studyModeEl, 'smode', sMode); buildStrip(); draw();
+  });
+  $('views').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    view = b.dataset.view; setPressed($('views'), 'view', view); buildStrip(); draw();
+  });
+  $('speeds').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    speed = parseFloat(b.dataset.speed); setPressed($('speeds'), 'speed', b.dataset.speed);
+  });
+  fxBtn.addEventListener('click',    () => { showFx = !showFx; fxBtn.setAttribute('aria-pressed', String(showFx)); buildStrip(); draw(); });
+  depthBtn.addEventListener('click', () => { depth3D = !depth3D; depthBtn.setAttribute('aria-pressed', String(depth3D)); buildStrip(); draw(); });
+  hipBtn.addEventListener('click',   () => { showHip = !showHip; hipBtn.setAttribute('aria-pressed', String(showHip)); buildStrip(); draw(); });
+  playBtn.addEventListener('click',  () => { playing = !playing; syncPlay(); });
+  scrub.addEventListener('input',    () => { playing = false; syncPlay(); T = parseInt(scrub.value, 10) / TAB_CFG[tab].frames; draw(); });
+
+  window.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    const fMax = TAB_CFG[tab].frames;
+    if (e.code === 'Space') { e.preventDefault(); playing = !playing; syncPlay(); }
+    if (e.code === 'ArrowRight') { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame + 1) % fMax) / fMax; draw(); }
+    if (e.code === 'ArrowLeft')  { e.preventDefault(); playing = false; syncPlay(); T = ((lastFrame - 1 + fMax) % fMax) / fMax; draw(); }
+  });
+
+  let last = 0;
+  function tick(ts) {
+    const dt = Math.min((ts - last) / 1000, 0.05); last = ts;
+    if (playing) {
+      T = (T + dt / (TAB_CFG[tab].dur / speed)) % 1;
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  syncPlay();
+  syncTabUI();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

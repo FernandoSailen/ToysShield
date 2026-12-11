@@ -15,6 +15,7 @@
 
 export type ItemKind =
   | 'SWORD'
+  | 'AXE'
   | 'SHIELD'
   | 'BOW'
   | 'QUIVER'
@@ -52,12 +53,18 @@ export interface GameItem {
   arrowCount?: number;
   /** Capacidade máxima de flechas da Aljava */
   maxArrows?: number;
+  /** True quando o item exige empunhadura com as DUAS MÃOS (ex: Machado de Lenhador!) */
+  twoHanded?: boolean;
   /** Posição orgânica normalizada X dentro da bolsa (0.14 .. 0.86) */
   bagX: number;
   /** Posição orgânica normalizada Y dentro da bolsa (0.24 .. 0.80) */
   bagY: number;
   /** Inclinação natural em graus dentro da bolsa (ex: -42°, +28°) */
   bagRotationDeg: number;
+}
+
+export function isTwoHandedItem(item: GameItem | null | undefined): boolean {
+  return Boolean(item && (item.twoHanded || item.kind === 'AXE'));
 }
 
 /**
@@ -404,6 +411,16 @@ export function createStarterLoadout(): {
         bagX: 0.2,
         bagY: 0.34,
         bagRotationDeg: 18,
+      },
+      // Pack 8/13: Machado de Lenhador (2 Mãos) pronto na bolsa para derrubar árvores e partir troncos!
+      {
+        id: 'item-axe-starter',
+        kind: 'AXE',
+        name: 'Machado de Lenhador (2 Mãos)',
+        twoHanded: true,
+        bagX: 0.56,
+        bagY: 0.34,
+        bagRotationDeg: -26,
       },
     ],
   };

@@ -55,6 +55,7 @@ import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import { DroppedItemPool } from '../../core/world/DroppedItemPool.ts';
 import { AmbientWildlifeSystem } from '../../core/world/AmbientWildlifeSystem.ts';
 import { DayNightCycle } from '../../core/world/DayNightCycle.ts';
+import { TreeInteractionSystem } from '../../core/world/TreeInteractionSystem.ts';
 import { WeatherSystem } from '../../core/world/WeatherSystem.ts';
 import {
   GrassSimulation,
@@ -115,6 +116,7 @@ export class PlayingScreen implements ScreenState {
   private readonly commandBuffer: ActionCommandBuffer;
   private readonly droppedItemPool: DroppedItemPool;
   private readonly worldInteractions: WorldInteractionController;
+  private readonly treeInteraction: TreeInteractionSystem;
 
   /** Objetos reutilizados a cada frame (zero alocação / GC em update e render!) */
   private readonly zeroIntentScratch = new Vector2(0, 0);
@@ -218,6 +220,7 @@ export class PlayingScreen implements ScreenState {
       this.droppedItemPool,
       this.eventBus,
     );
+    this.treeInteraction = new TreeInteractionSystem(this.world, this.eventBus);
     for (const npc of this.opponents) {
       npc.setDropEquipmentHandler((kind, wx, wy, dx, dy) => {
         this.worldInteractions.spawnNpcDroppedEquipment(kind, wx, wy, dx, dy);
@@ -311,6 +314,7 @@ export class PlayingScreen implements ScreenState {
     this.drinkGlugCooldown = 0;
     this.commandBuffer.clearAll();
     this.worldInteractions.reset();
+    this.treeInteraction.reset();
     this.dualHands.releaseHands();
     this.bowController.reset();
     this.projectiles.clearAll();
@@ -800,24 +804,32 @@ export class PlayingScreen implements ScreenState {
         );
       }
 
+      const carryingLogNow =
+        this.treeInteraction.isDraggingHeavyLog() && mouse.leftDown && mouse.rightDown;
       const handStep = this.dualHands.update(
         dt,
         {
           cursorRelPlayerScreenX: cursorRelUnscaledX,
           cursorRelPlayerScreenY: cursorRelUnscaledY,
-          mouseDeltaScreenX: mouseDeltaUnscaledX,
-          mouseDeltaScreenY: mouseDeltaUnscaledY,
-          leftDown: mouse.leftDown,
-          rightDown: mouse.rightDown,
-          leftJustPressed: mouse.leftJustPressed,
-          rightJustPressed: mouse.rightJustPressed,
-          leftJustReleased: mouse.leftJustReleased,
-          rightJustReleased: mouse.rightJustReleased,
+          mouseDeltaScreenX: carryingLogNow ? 0 : mouseDeltaUnscaledX,
+          mouseDeltaScreenY: carryingLogNow ? 0 : mouseDeltaUnscaledY,
+          leftDown: carryingLogNow ? false : mouse.leftDown,
+          rightDown: carryingLogNow ? false : mouse.rightDown,
+          leftJustPressed: carryingLogNow ? false : mouse.leftJustPressed,
+          rightJustPressed: carryingLogNow ? false : mouse.rightJustPressed,
+          leftJustReleased: carryingLogNow ? false : mouse.leftJustReleased,
+          rightJustReleased: carryingLogNow ? false : mouse.rightJustReleased,
         },
         isRunningFast,
         this.player.crouchAmount,
         buffMods.handSpeedMultiplier,
       );
+      if (carryingLogNow) {
+        // Gasto bem generoso de stamina ao carregar/arrastar tronco (2.0/s inteiro, 0.8/s fatia)
+        const carryDrain =
+          this.treeInteraction.getDraggedLog()?.kind === 'WHOLE' ? 2.0 : 0.8;
+        this.stamina.consume(carryDrain * dt);
+      }
 
       // Etapa 6.6: sincroniza nível do líquido e ativa o efeito ao beber completamente!
       for (const fillUpdate of handStep.potionFillUpdates) {
@@ -960,8 +972,40 @@ export class PlayingScreen implements ScreenState {
       thrustIntensity: thrustBoost,
     };
 
-    // 3. Atualiza locomoção (com Agachar e Poção Azul de Velocidade!) do Player e do Oponente
-    this.player.update(dt, intent, this.world, guardInput, crouchDown, buffMods.moveSpeedMultiplier);
+    // Pack 8/13 (Refinado) — Agarrar, puxar e rotacionar troncos/fatias com as 2 mãos livres + LMB+RMB!
+    const cCamGrab = this.camera.yaw === 0 ? 1 : this.camera.getCosYaw();
+    const sCamGrab = this.camera.yaw === 0 ? 0 : this.camera.getSinYaw();
+    const cursorWorldX =
+      this.player.position.x +
+      (this.camera.yaw === 0
+        ? cursorRelUnscaledX
+        : cursorRelUnscaledX * cCamGrab - cursorRelUnscaledY * sCamGrab);
+    const cursorWorldY =
+      this.player.position.y +
+      (this.camera.yaw === 0
+        ? cursorRelUnscaledY
+        : cursorRelUnscaledX * sCamGrab + cursorRelUnscaledY * cCamGrab);
+
+    this.treeInteraction.updateLogGrabAndDrag(
+      dt,
+      this.player,
+      this.dualHands.leftHand,
+      this.dualHands.rightHand,
+      mouse.leftDown && mouse.rightDown,
+      cursorWorldX,
+      cursorWorldY,
+      this.camera.yaw,
+      isPlayingActive,
+    );
+
+    // 3. Atualiza locomoção (com Agachar, Poção Azul e peso de Tronco/Fatia Pesada!) do Player
+    const draggingHeavyLog = this.treeInteraction.isDraggingHeavyLog();
+    if (draggingHeavyLog && this.player.sprintMode) {
+      this.player.sprintMode = false;
+    }
+    const effectiveMoveMult =
+      buffMods.moveSpeedMultiplier * this.treeInteraction.getDraggedMoveMultiplier();
+    this.player.update(dt, intent, this.world, guardInput, crouchDown, effectiveMoveMult);
 
     // Pack 2/13 — Estouro sônico no arranque + tremor + rastro leve de vento + poeira de frenagem longa!
     const sonicIntensity = this.player.consumeSonicLaunchTrigger();
@@ -1121,6 +1165,16 @@ export class PlayingScreen implements ScreenState {
 
     // 6. Delega flora cortável, lago, pool de drops e esticada vazia ao WorldInteractionController!
     this.worldInteractions.update(dt, isPlayingActive);
+
+    // Pack 8/13 — Interação com árvores grandes, queda, corte de folhas, arraste de tronco e 2 fatias!
+    this.treeInteraction.update(
+      dt,
+      this.player,
+      this.dualHands.leftHand,
+      this.dualHands.rightHand,
+      this.camera.yaw,
+      isPlayingActive,
+    );
 
     this.sparkSystem.update(dt);
     this.screenShake.update(dt);
@@ -1321,6 +1375,21 @@ export class PlayingScreen implements ScreenState {
       this.camera,
       this.droppedItemPool.activeItems,
       nearest,
+    );
+
+    // Camada 1.6: troncos pesados e fatias de madeira (Pack 8/13 — 8 perspectivas 2.5D)
+    const bothHandsFree =
+      this.dualHands.leftHand.equippedItem === 'EMPTY' &&
+      this.dualHands.rightHand.equippedItem === 'EMPTY';
+    this.worldRenderer.renderWoodLogs(
+      ctx,
+      width,
+      height,
+      this.camera,
+      this.treeInteraction.logs,
+      this.player.position.x,
+      this.player.position.y,
+      bothHandsFree,
     );
 
     // Camada 2: Jogador e Oponente ordenados por profundidade Y (2.5D natural!)

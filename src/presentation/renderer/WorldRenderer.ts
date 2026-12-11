@@ -29,6 +29,7 @@ import { clamp } from '../../core/math/MathUtils.ts';
 import { Vector2 } from '../../core/math/Vector2.ts';
 import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import type { DroppedItem } from '../../core/world/DroppedItem.ts';
+import type { WoodLogEntity } from '../../core/world/TreeInteractionSystem.ts';
 import type { WindField, WindGust } from '../../core/world/WindField.ts';
 import type {
   WorldFlower,
@@ -769,8 +770,175 @@ export class WorldRenderer {
   }
 
   /**
-   * Desenha um pinheiro artesanal em camadas (sombra, tronco escuro e 3 copas cônicas
-   * fiéis à arte do mapa desenhado, com leve balanço ao vento).
+   * Pack 8/13 (Refinado) — Renderiza troncos inteiros (WHOLE) e fatias cortadas (SLICE)
+   * com projeção 2.5D contínua das 8 perspectivas (escorço real, casca cilíndrica e anéis
+   * de madeira aparecendo na face cortada conforme o ângulo relativo à câmera!).
+   */
+  public renderWoodLogs(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    camera: Camera2D,
+    logs: readonly WoodLogEntity[],
+    playerX: number,
+    playerY: number,
+    bothHandsFree = false,
+  ): void {
+    if (logs.length === 0) return;
+
+    const z = camera.zoom;
+    const p = this.projScratch;
+    const camYaw = camera.yaw;
+
+    ctx.save();
+    for (let i = 0; i < logs.length; i++) {
+      const log = logs[i];
+      camera.worldToScreenInto(log.x, log.y, width, height, p);
+      if (p.x < -120 || p.x > width + 120 || p.y < -120 || p.y > height + 120) continue;
+
+      const shakeX =
+        log.hitShakeTimer > 0 ? Math.sin(log.hitShakeTimer * 55) * 3.5 * z : 0;
+      const halfL = log.length * 0.5;
+      const r = log.radius;
+
+      // Projeção 2.5D verdadeira para todas as 8 perspectivas (escorço em profundidade!)
+      const relAng = log.angle - camYaw;
+      const dx = Math.cos(relAng);
+      const dy = Math.sin(relAng);
+      const depthSquash = 0.56;
+      const pvx = dx * halfL;
+      const pvy = dy * halfL * depthSquash;
+      const projLen = Math.hypot(pvx, pvy);
+      const screenAng = projLen > 0.5 ? Math.atan2(pvy, pvx) : 0;
+      // Quanto a face frontal do corte está virada para a câmera (0 = perfil lateral, 1 = de frente!)
+      const endFaceFactor = Math.abs(dy);
+      const capRx = r * (0.34 + 0.64 * endFaceFactor);
+      const capRy = r;
+      // Define qual extremidade fica mais próxima da câmera (positiva em Y na tela)
+      const frontSign = dy >= 0 ? 1 : -1;
+
+      ctx.save();
+      ctx.translate(p.x + shakeX, p.y);
+      ctx.scale(z, z);
+
+      // 1. Sombra 2.5D acompanhando a perspectiva exata do tronco
+      ctx.save();
+      ctx.rotate(screenAng);
+      ctx.fillStyle = 'rgba(20, 32, 18, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.6, projLen + capRx * 0.85 + 2, r * 0.82, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Corpo cilíndrico da casca (encolhe naturalmente quando visto de frente/trás!)
+      const liftY = log.draggedByPlayer ? -3.5 : 0;
+      ctx.translate(0, liftY);
+
+      // Extremidade traseira arredondada
+      ctx.fillStyle = '#5a381f';
+      ctx.strokeStyle = '#26170b';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(-frontSign * projLen, 0, capRx, capRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Casca lateral ligando a ponta traseira à dianteira
+      if (projLen > 1.5) {
+        ctx.fillStyle = '#6f4729';
+        ctx.beginPath();
+        ctx.rect(-projLen, -capRy, projLen * 2, capRy * 2);
+        ctx.fill();
+
+        // Contornos superior e inferior da casca
+        ctx.strokeStyle = '#26170b';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-projLen, -capRy);
+        ctx.lineTo(projLen, -capRy);
+        ctx.moveTo(-projLen, capRy);
+        ctx.lineTo(projLen, capRy);
+        ctx.stroke();
+
+        // Veios da casca proporcionais ao comprimento projetado
+        ctx.strokeStyle = '#472c18';
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(-projLen * 0.72, -capRy * 0.36);
+        ctx.lineTo(projLen * 0.72, -capRy * 0.28);
+        ctx.moveTo(-projLen * 0.65, capRy * 0.34);
+        ctx.lineTo(projLen * 0.68, capRy * 0.24);
+        ctx.stroke();
+
+        // Entalhe triangular central crescendo conforme o jogador corta o tronco em 2 fatias (0..10 golpes!)
+        if (log.kind === 'WHOLE' && log.hp < log.maxHp) {
+          const splitNotchK = clamp(1 - log.hp / Math.max(1, log.maxHp), 0, 1);
+          const notchDepth = capRy * 1.45 * splitNotchK;
+          const notchHalfW = Math.min(projLen * 0.35, 6.5);
+          ctx.fillStyle = '#dbb88c';
+          ctx.strokeStyle = '#28180e';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(-notchHalfW, -capRy);
+          ctx.lineTo(notchHalfW, -capRy);
+          ctx.lineTo(0, -capRy + notchDepth);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
+      // 3. Extremidade dianteira cortada (clara com anéis de crescimento bem visíveis nas 8 perspectivas!)
+      const fx = frontSign * projLen;
+      ctx.fillStyle = '#dfb986';
+      ctx.strokeStyle = '#331f10';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(fx, 0, capRx, capRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Anel interno da madeira
+      ctx.strokeStyle = 'rgba(116, 74, 38, 0.55)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.ellipse(fx, 0, capRx * 0.56, capRy * 0.56, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.restore();
+      ctx.restore();
+
+      // Dica discreta quando o jogador está perto (sem poluir enquanto já está segurando!)
+      const dist = Math.hypot(log.x - playerX, log.y - playerY);
+      if (!log.draggedByPlayer && dist < 74) {
+        const label = bothHandsFree
+          ? 'Segure LMB+RMB: Agarrar e girar'
+          : log.kind === 'WHOLE'
+            ? 'Mãos livres: Agarrar · Machado: 2 Fatias'
+            : 'Mãos livres + LMB+RMB: Agarrar';
+        ctx.font = '600 12px ToysShieldHand, Segoe UI, system-ui, sans-serif';
+        const tw = ctx.measureText(label).width;
+        const bw = tw + 14;
+        const bx = p.x - bw * 0.5;
+        const by = p.y - (r + 22) * z;
+        ctx.fillStyle = 'rgba(239, 229, 207, 0.92)';
+        ctx.strokeStyle = '#4d4740';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, 19, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#1d1a16';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, p.x, by + 9.5);
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Desenha um pinheiro artesanal em camadas (em pé tremendo ao golpe, caindo com
+   * animação gravitacional, tombado com folhas cortáveis ou apenas o toco cortado!).
    */
   private drawPineTreeAt(
     ctx: CanvasRenderingContext2D,
@@ -781,47 +949,132 @@ export class WorldRenderer {
     zoom = 1,
   ): void {
     const s = tree.scale * zoom;
-    const sway = motionEnabled
-      ? Math.sin(this.elapsedTime * 1.6 + tree.swayPhase) * 2.6 * s
-      : 0;
+    const shakeX =
+      tree.hitShakeTimer > 0
+        ? Math.sin(tree.hitShakeTimer * 62) * 3.8 * s
+        : 0;
 
     ctx.save();
     ctx.translate(x, y);
 
-    // Sombra suave no chão
-    ctx.fillStyle = 'rgba(22, 36, 20, 0.28)';
-    ctx.beginPath();
-    ctx.ellipse(4 * s, 3 * s, 26 * s, 11 * s, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // 1. Toco/cepo na raiz (sempre desenhado quando a árvore está caindo, caída ou já cortada!)
+    if (tree.state !== 'STANDING') {
+      ctx.fillStyle = 'rgba(22, 36, 20, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(2 * s, 2 * s, 13 * s, 5.5 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
 
-    // Tronco firme
+      ctx.fillStyle = '#533925';
+      ctx.strokeStyle = '#2c1c10';
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(-5.2 * s, -8 * s, 10.4 * s, 10 * s);
+      ctx.strokeRect(-5.2 * s, -8 * s, 10.4 * s, 10 * s);
+
+      ctx.fillStyle = '#d9b584';
+      ctx.beginPath();
+      ctx.ellipse(0, -8 * s, 5.2 * s, 2.3 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (tree.state === 'STUMP_ONLY') {
+        ctx.restore();
+        return;
+      }
+    }
+
+    // 2. Rotação da queda (0 em pé -> ±86° tombada no chão!)
+    const sway =
+      tree.state === 'STANDING' && motionEnabled
+        ? Math.sin(this.elapsedTime * 1.6 + tree.swayPhase) * 2.6 * s
+        : 0;
+
+    if (tree.state === 'STANDING') {
+      // Sombra suave no chão em pé
+      ctx.fillStyle = 'rgba(22, 36, 20, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(4 * s, 3 * s, 26 * s, 11 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.translate(shakeX, 0);
+    } else {
+      // Queda lenta gravitacional (curva k^2.35 fiel à animação validada!)
+      const fallAngle = tree.fallDir * Math.pow(tree.fallProgress, 2.35) * 1.52;
+      ctx.translate(shakeX, -5 * s);
+      ctx.rotate(fallAngle);
+    }
+
+    // Tronco firme (mais longo quando tombado, revelando a madeira sob as 3 sessões de folhas!)
     ctx.fillStyle = '#533925';
-    ctx.fillRect(-4.5 * s, -18 * s, 9 * s, 20 * s);
+    const trunkH = tree.state === 'STANDING' ? 20 * s : 72 * s;
+    const trunkTopY = tree.state === 'STANDING' ? -18 * s : -70 * s;
+    ctx.fillRect(-4.8 * s, trunkTopY, 9.6 * s, trunkH);
 
-    // 3 camadas cônicas de folhagem de pinheiro (do mais escuro embaixo ao mais claro no topo)
-    ctx.fillStyle = '#385534';
-    ctx.beginPath();
-    ctx.moveTo(-27 * s, -14 * s);
-    ctx.lineTo(sway * 0.4, -56 * s);
-    ctx.lineTo(27 * s, -14 * s);
-    ctx.closePath();
-    ctx.fill();
+    // Deformação triangular do entalhe no tronco em pé (0..10 golpes; regenera após 10s parado!)
+    if (tree.state === 'STANDING' && tree.hp < tree.maxHp) {
+      const notchK = clamp(1 - tree.hp / Math.max(1, tree.maxHp), 0, 1);
+      const side = tree.notchDir;
+      const edgeX = side * 4.8 * s;
+      const tipX = edgeX - side * (8.4 * s * notchK);
+      ctx.fillStyle = '#dbb88c';
+      ctx.strokeStyle = tree.isRegenerating ? '#38bdf8' : '#28180e';
+      ctx.lineWidth = tree.isRegenerating ? 1.8 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(edgeX, -13.5 * s);
+      ctx.lineTo(tipX, -9.0 * s);
+      ctx.lineTo(edgeX, -4.5 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
-    ctx.fillStyle = '#42633c';
-    ctx.beginPath();
-    ctx.moveTo(-22 * s, -34 * s);
-    ctx.lineTo(sway * 0.72, -76 * s);
-    ctx.lineTo(22 * s, -34 * s);
-    ctx.closePath();
-    ctx.fill();
+    // 3 camadas/sessões independentes de folhagem de pinheiro (cada sessão some após 10 golpes!)
+    const t0 = tree.state === 'FALLEN_WITH_LEAVES' ? clamp(tree.tierHp[0] / 10, 0, 1) : 1;
+    const t1 = tree.state === 'FALLEN_WITH_LEAVES' ? clamp(tree.tierHp[1] / 10, 0, 1) : 1;
+    const t2 = tree.state === 'FALLEN_WITH_LEAVES' ? clamp(tree.tierHp[2] / 10, 0, 1) : 1;
 
-    ctx.fillStyle = '#4d7346';
-    ctx.beginPath();
-    ctx.moveTo(-16 * s, -54 * s);
-    ctx.lineTo(sway, -94 * s);
-    ctx.lineTo(16 * s, -54 * s);
-    ctx.closePath();
-    ctx.fill();
+    if (t0 > 0.02) {
+      const w0 = 27 * s * (0.32 + 0.68 * t0);
+      const top0 = -14 * s - 42 * s * (0.35 + 0.65 * t0);
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.65 * t0;
+      ctx.fillStyle = '#385534';
+      ctx.beginPath();
+      ctx.moveTo(-w0, -14 * s);
+      ctx.lineTo(sway * 0.4, top0);
+      ctx.lineTo(w0, -14 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (t1 > 0.02) {
+      const w1 = 22 * s * (0.32 + 0.68 * t1);
+      const top1 = -34 * s - 42 * s * (0.35 + 0.65 * t1);
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.65 * t1;
+      ctx.fillStyle = '#42633c';
+      ctx.beginPath();
+      ctx.moveTo(-w1, -34 * s);
+      ctx.lineTo(sway * 0.72, top1);
+      ctx.lineTo(w1, -34 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (t2 > 0.02) {
+      const w2 = 16 * s * (0.32 + 0.68 * t2);
+      const top2 = -54 * s - 40 * s * (0.35 + 0.65 * t2);
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.65 * t2;
+      ctx.fillStyle = '#4d7346';
+      ctx.beginPath();
+      ctx.moveTo(-w2, -54 * s);
+      ctx.lineTo(sway, top2);
+      ctx.lineTo(w2, -54 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.restore();
   }

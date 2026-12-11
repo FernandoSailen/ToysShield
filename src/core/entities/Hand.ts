@@ -15,6 +15,7 @@
  * ============================================================================
  */
 
+import { AxeHandStrategy } from '../combat/hand-strategies/AxeHandStrategy.ts';
 import type { HandBehaviorStrategy } from '../combat/hand-strategies/HandBehaviorStrategy.ts';
 import {
   PotionHandStrategy,
@@ -35,6 +36,7 @@ import {
 
 const HAND_STRATEGY_MAP: Record<EquippedItemKind, HandBehaviorStrategy> = {
   SWORD: SwordHandStrategy,
+  AXE: AxeHandStrategy,
   SHIELD: ShieldHandStrategy,
   BOW: UtilityHandStrategy,
   QUIVER: UtilityHandStrategy,
@@ -55,6 +57,7 @@ export type HandSide = 'LEFT' | 'RIGHT';
 export type EquippedItemKind =
   | 'EMPTY'
   | 'SWORD'
+  | 'AXE'
   | 'SHIELD'
   | 'BOW'
   | 'QUIVER'
@@ -116,6 +119,12 @@ export class Hand {
   public equippedPotionFormula?: PotionFormula;
   /** Paleta real misturada (ex.: Roxo, Turquesa, Rubi-Solar) */
   public equippedPotionPalette?: PotionPalette;
+  /** Pack 8/13: arco angular acumulado do golpe de Machado (rad) — golpe completo em 200°..230° (3.49..4.01 rad) */
+  public axeSwingArcRad = 0;
+  /** Pack 8/13: true quando o Machado completou um balanço amplo de >= 200° pronto para cravar! */
+  public axeFullStrikeReady = false;
+  /** Pack 8/13: orientação lateral do gume do Machado (+1 ou -1) sempre voltado para a frente do corte! */
+  public axeBladeSign: 1 | -1 = 1;
   /** Nível de líquido atual na garrafa equipada (0 = vazia, 1 = cheia — Etapa 6.6) */
   public potionFill = 0;
   /** Inclinação do bico da garrafa em direção à boca ao levantar o mouse (0..1) */

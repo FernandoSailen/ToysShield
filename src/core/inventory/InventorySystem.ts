@@ -23,6 +23,7 @@ import {
   createFusedPotion,
   createStarterLoadout,
   getItemPotionFormula,
+  isTwoHandedItem,
   resolveMixedPotionMeta,
   type GameItem,
   type PotionColor,
@@ -106,6 +107,15 @@ export class InventorySystem {
 
   public getHandItem(side: HandSide): GameItem | null {
     return side === 'LEFT' ? this.leftHandItem : this.rightHandItem;
+  }
+
+  /** True quando um item de Duas Mãos (ex: Machado) ocupa os dois slots juntos */
+  public hasTwoHandedEquipped(): boolean {
+    return (
+      this.leftHandItem !== null &&
+      this.leftHandItem === this.rightHandItem &&
+      isTwoHandedItem(this.leftHandItem)
+    );
   }
 
   /**
@@ -261,6 +271,15 @@ export class InventorySystem {
     const source = this.findItemLocation(itemId);
     if (!source) return false;
 
+    // Se já está equipado em duas mãos, arrastar entre as mãos não faz nada
+    if (
+      this.hasTwoHandedEquipped() &&
+      this.leftHandItem?.id === itemId &&
+      (source.area === 'LEFT_HAND' || source.area === 'RIGHT_HAND')
+    ) {
+      return false;
+    }
+
     if (
       (targetSide === 'LEFT' && source.area === 'LEFT_HAND') ||
       (targetSide === 'RIGHT' && source.area === 'RIGHT_HAND')
@@ -268,7 +287,7 @@ export class InventorySystem {
       return false;
     }
 
-    // Troca direta Mão Esquerda <-> Mão Direita
+    // Troca direta Mão Esquerda <-> Mão Direita (para itens de 1 mão)
     if (
       (source.area === 'LEFT_HAND' && targetSide === 'RIGHT') ||
       (source.area === 'RIGHT_HAND' && targetSide === 'LEFT')
@@ -283,7 +302,43 @@ export class InventorySystem {
     const movingItem = this.removeAt(source);
     if (!movingItem) return false;
 
-    const displaced = targetSide === 'LEFT' ? this.leftHandItem : this.rightHandItem;
+    // Caso 1: Equipando um item de DUAS MÃOS (ex: Machado) -> ocupa os 2 slots juntos!
+    if (isTwoHandedItem(movingItem)) {
+      const displacedList: GameItem[] = [];
+      if (this.leftHandItem) displacedList.push(this.leftHandItem);
+      if (this.rightHandItem && this.rightHandItem !== this.leftHandItem) {
+        displacedList.push(this.rightHandItem);
+      }
+
+      this.leftHandItem = movingItem;
+      this.rightHandItem = movingItem;
+
+      for (let i = 0; i < displacedList.length; i++) {
+        const disp = displacedList[i];
+        if (i === 0 && source.area === 'QUICK_SLOT') {
+          this.quickSlots[source.index] = disp;
+        } else {
+          this.placeInsideBag(
+            disp,
+            movingItem.bagX + (i === 0 ? 0 : 0.08),
+            movingItem.bagY + (i === 0 ? 0 : 0.05),
+          );
+        }
+      }
+      this.notify();
+      return true;
+    }
+
+    // Caso 2: Equipando item de 1 mão enquanto há um item de DUAS MÃOS nas mãos -> devolve o 2H!
+    let displaced: GameItem | null = null;
+    if (this.hasTwoHandedEquipped()) {
+      displaced = this.leftHandItem;
+      this.leftHandItem = null;
+      this.rightHandItem = null;
+    } else {
+      displaced = targetSide === 'LEFT' ? this.leftHandItem : this.rightHandItem;
+    }
+
     if (targetSide === 'LEFT') {
       this.leftHandItem = movingItem;
     } else {
@@ -372,7 +427,10 @@ export class InventorySystem {
     const item = side === 'LEFT' ? this.leftHandItem : this.rightHandItem;
     if (!item) return null;
 
-    if (side === 'LEFT') {
+    if (this.hasTwoHandedEquipped() && item === this.leftHandItem) {
+      this.leftHandItem = null;
+      this.rightHandItem = null;
+    } else if (side === 'LEFT') {
       this.leftHandItem = null;
     } else {
       this.rightHandItem = null;
@@ -391,6 +449,17 @@ export class InventorySystem {
     item: GameItem,
     preferredSide: HandSide,
   ): 'LEFT_HAND' | 'RIGHT_HAND' | 'BAG' {
+    if (isTwoHandedItem(item)) {
+      if (!this.leftHandItem && !this.rightHandItem) {
+        this.leftHandItem = item;
+        this.rightHandItem = item;
+        this.notify();
+        return 'RIGHT_HAND';
+      }
+      this.placeInsideBag(item, 0.28 + Math.random() * 0.44, 0.34 + Math.random() * 0.36);
+      this.notify();
+      return 'BAG';
+    }
     if (preferredSide === 'LEFT' && !this.leftHandItem) {
       this.leftHandItem = item;
       this.notify();
@@ -448,6 +517,21 @@ export class InventorySystem {
    * senão guarda com posição orgânica dentro da bolsa.
    */
   public pickupItem(item: GameItem): 'LEFT_HAND' | 'RIGHT_HAND' | 'BAG' {
+    if (isTwoHandedItem(item)) {
+      if (!this.leftHandItem && !this.rightHandItem) {
+        this.leftHandItem = item;
+        this.rightHandItem = item;
+        this.notify();
+        return 'RIGHT_HAND';
+      }
+      this.placeInsideBag(
+        item,
+        0.28 + Math.random() * 0.44,
+        0.34 + Math.random() * 0.36,
+      );
+      this.notify();
+      return 'BAG';
+    }
     if (item.kind === 'QUIVER' && !this.quiverItem) {
       this.quiverItem = item;
       this.notify();
@@ -513,11 +597,17 @@ export class InventorySystem {
     switch (loc.area) {
       case 'LEFT_HAND': {
         const it = this.leftHandItem;
+        if (this.hasTwoHandedEquipped() && it === this.rightHandItem) {
+          this.rightHandItem = null;
+        }
         this.leftHandItem = null;
         return it;
       }
       case 'RIGHT_HAND': {
         const it = this.rightHandItem;
+        if (this.hasTwoHandedEquipped() && it === this.leftHandItem) {
+          this.leftHandItem = null;
+        }
         this.rightHandItem = null;
         return it;
       }

@@ -807,6 +807,45 @@ textarea {
   background: #e4f5e7;
 }
 
+/* Empunhadura Unificada de DUAS MÃOS (ex: Machado de Lenhador ocupando Esq + Dir juntos!) */
+.inv-stone-col.is-two-handed {
+  gap: 0;
+}
+
+.inv-stone-col.is-two-handed .inv-hand-block-right {
+  display: none;
+}
+
+.inv-stone-col.is-two-handed .inv-hand-block-left {
+  flex: 1;
+}
+
+.inv-stone-col.is-two-handed .inv-hand-slot {
+  border-color: #8c5a2b;
+  box-shadow: inset 0 0 0 2px rgba(200, 148, 62, 0.45);
+}
+
+.inv-stone-col.is-two-handed .inv-slot-item {
+  transform: scale(1.22);
+}
+
+.inv-two-hand-badge {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(91, 58, 30, 0.9);
+  color: #f8eed9;
+  font-family: var(--font-hand);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .inv-slot-empty {
   font-size: 13px;
   font-weight: 600;

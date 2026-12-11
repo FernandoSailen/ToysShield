@@ -132,7 +132,29 @@ export class DualHandController {
 
     const rawDeltaMag = Math.hypot(baseDeltaProtoX, baseDeltaProtoY);
     const mouseIsMoving = rawDeltaMag > 1.25;
+    const isTwoHandedAxe =
+      this.leftHand.equippedItem === 'AXE' && this.rightHand.equippedItem === 'AXE';
 
+    if (isTwoHandedAxe) {
+      // Pack 8/13 (Simplificado) — Ambas as mãos seguram no MESMO ponto do cabo;
+      // qualquer clique (LMB/RMB) move o Machado com a ponta seguindo o mouse igual à Espada!
+      const anyDown = input.leftDown || input.rightDown;
+      const justPressed =
+        (input.leftJustPressed && !input.rightDown) ||
+        (input.rightJustPressed && !input.leftDown);
+      this.rightHand.isActive = anyDown;
+      this.leftHand.isActive = anyDown;
+
+      if (justPressed) {
+        this.rightHand.setTargetClamped(cursorRelShoulderX, cursorRelShoulderY);
+      } else if (anyDown) {
+        this.rightHand.moveTargetBy(
+          baseDeltaProtoX * effRightSens,
+          baseDeltaProtoY * effRightSens,
+        );
+      }
+      this.leftHand.setTargetClamped(this.rightHand.targetX, this.rightHand.targetY);
+    } else {
     // 1. Mão Esquerda (Botão Esquerdo + leftHandSensitivity)
     this.leftHand.isActive = input.leftDown;
     if (this.leftHand.equippedItem === 'EMPTY') {
@@ -266,13 +288,23 @@ export class DualHandController {
         baseDeltaProtoY * effRightSens,
       );
     }
+    } // fim do else (!isTwoHandedAxe)
 
     // 3. Integra física das mãos (passando powerFactor, fadiga e bônus de velocidade da Poção Laranja!)
     const powerFactor = this.stamina.getPowerFactor();
     const fatigueFactor = this.stamina.exhausted ? this.stamina.gripOverload : 0;
     const leftCost = this.leftHand.stepPhysics(dt, powerFactor, fatigueFactor, handSpeedMultiplier);
     const rightCost = this.rightHand.stepPhysics(dt, powerFactor, fatigueFactor, handSpeedMultiplier);
-    let totalHandCost = leftCost + rightCost;
+    let totalHandCost = isTwoHandedAxe ? rightCost * 1.15 : leftCost + rightCost;
+
+    // Ambas as mãos seguram exatamente no MESMO ponto do cabo do Machado (sem deslocamento!)
+    if (isTwoHandedAxe) {
+      this.leftHand.currentX = this.rightHand.currentX;
+      this.leftHand.currentY = this.rightHand.currentY;
+      this.leftHand.itemAngle = this.rightHand.itemAngle;
+      this.leftHand.controlBlend = this.rightHand.controlBlend;
+      this.leftHand.smoothedSpeed = this.rightHand.smoothedSpeed;
+    }
 
     const consumedPotions: Array<{
       side: HandSide;

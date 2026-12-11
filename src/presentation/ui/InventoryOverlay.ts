@@ -64,6 +64,22 @@ function renderItemSvg(item: GameItem): string {
     `;
   }
 
+  if (item.kind === 'AXE') {
+    return `
+      <svg viewBox="0 0 100 100" class="inv-item-svg" aria-hidden="true">
+        <g transform="rotate(-38 50 50)">
+          <rect x="45.5" y="12" width="9" height="76" rx="3" fill="#8b5530" stroke="#1b1713" stroke-width="2.8"/>
+          <path d="M44 21 L24 14 Q14 31 25 46 L44 39 Z"
+                fill="#c3cad5" stroke="#1b1713" stroke-width="2.8" stroke-linejoin="round"/>
+          <path d="M56 21 L76 14 Q86 31 75 46 L56 39 Z"
+                fill="#c3cad5" stroke="#1b1713" stroke-width="2.8" stroke-linejoin="round"/>
+          <path d="M25 17 Q18 31 26 43 M75 17 Q82 31 74 43" fill="none" stroke="#f2f6fb" stroke-width="2.2" stroke-linecap="round"/>
+          <rect x="43" y="21" width="14" height="18" rx="2" fill="#636b75" stroke="#1b1713" stroke-width="2.4"/>
+        </g>
+      </svg>
+    `;
+  }
+
   if (item.kind === 'BOW') {
     return `
       <svg viewBox="0 0 100 104" class="inv-item-svg" aria-hidden="true">
@@ -187,6 +203,8 @@ export class InventoryOverlay {
 
   private rootEl: HTMLDivElement | null = null;
   private boardEl: HTMLDivElement | null = null;
+  private stoneColEl: HTMLElement | null = null;
+  private leftPlateEl: HTMLSpanElement | null = null;
   private bagDropEl: HTMLDivElement | null = null;
   private leftSlotEl: HTMLDivElement | null = null;
   private rightSlotEl: HTMLDivElement | null = null;
@@ -244,15 +262,15 @@ export class InventoryOverlay {
     backdrop.innerHTML = `
       <div class="inv-board" id="inv-board">
         <!-- COLUNA ESQUERDA (PEDRA + PLACAS METÁLICAS MÃO ESQ / MÃO DIR) -->
-        <aside class="inv-stone-col">
-          <div class="inv-hand-block">
+        <aside class="inv-stone-col" id="inv-stone-col">
+          <div class="inv-hand-block inv-hand-block-left">
             <div class="metal-banner inv-metal-plate">
-              <span>MÃO<br/>ESQUERDA</span>
+              <span id="inv-left-plate">MÃO<br/>ESQUERDA</span>
             </div>
             <div class="inv-hand-slot" id="slot-left-hand" data-drop="LEFT_HAND"></div>
           </div>
 
-          <div class="inv-hand-block">
+          <div class="inv-hand-block inv-hand-block-right">
             <div class="metal-banner inv-metal-plate">
               <span>MÃO<br/>DIREITA</span>
             </div>
@@ -336,6 +354,8 @@ export class InventoryOverlay {
 
     this.rootEl = backdrop;
     this.boardEl = backdrop.querySelector<HTMLDivElement>('#inv-board');
+    this.stoneColEl = backdrop.querySelector<HTMLElement>('#inv-stone-col');
+    this.leftPlateEl = backdrop.querySelector<HTMLSpanElement>('#inv-left-plate');
     this.bagDropEl = backdrop.querySelector<HTMLDivElement>('#inv-bag-drop');
     this.leftSlotEl = backdrop.querySelector<HTMLDivElement>('#slot-left-hand');
     this.rightSlotEl = backdrop.querySelector<HTMLDivElement>('#slot-right-hand');
@@ -390,6 +410,8 @@ export class InventoryOverlay {
       this.rootEl = null;
     }
     this.boardEl = null;
+    this.stoneColEl = null;
+    this.leftPlateEl = null;
     this.bagDropEl = null;
     this.leftSlotEl = null;
     this.rightSlotEl = null;
@@ -406,8 +428,21 @@ export class InventoryOverlay {
   private renderItems(): void {
     if (!this.leftSlotEl || !this.rightSlotEl || !this.bagDropEl) return;
 
-    // 1. Mão Esquerda, Mão Direita e Aljava nas Costas
+    // 1. Mão Esquerda, Mão Direita (ou Empunhadura Unificada de 2 Mãos!) e Aljava nas Costas
+    const isTwoHanded = this.inventory.hasTwoHandedEquipped();
+    this.stoneColEl?.classList.toggle('is-two-handed', isTwoHanded);
+    if (this.leftPlateEl) {
+      this.leftPlateEl.innerHTML = isTwoHanded
+        ? 'DUAS<br/>MÃOS'
+        : 'MÃO<br/>ESQUERDA';
+    }
     this.renderSingleSlot(this.leftSlotEl, this.inventory.leftHandItem, 'Vazia');
+    if (isTwoHanded && this.leftSlotEl) {
+      const badge = document.createElement('div');
+      badge.className = 'inv-two-hand-badge';
+      badge.textContent = 'ESQ + DIR';
+      this.leftSlotEl.appendChild(badge);
+    }
     this.renderSingleSlot(this.rightSlotEl, this.inventory.rightHandItem, 'Vazia');
     if (this.quiverSlotEl) {
       this.renderSingleSlot(this.quiverSlotEl, this.inventory.quiverItem, 'Sem Aljava');
