@@ -121,6 +121,8 @@ export interface DualHandPoseOverride {
   rightHand: Hand;
   /** Etapa 6.4: 0 = em pé, 1 = agachado pleno (recalcula joelhos 3D e abaixa torso/ombros!) */
   crouchAmount?: number;
+  /** Pack 7/13: profundidade na água do lago (0..1) -> ergue braços p/ mantê-los secos! */
+  waterDepth?: number;
   /** Refinamento de Combate: reação corporal viva ao levar golpe (0..1) */
   hitRecoil?: number;
   /** Direção do empurrão sofrido no plano XZ/XY para chicotear o tronco no sentido do golpe */
@@ -864,6 +866,26 @@ function projectSkeletonToPose(
       handsOverride?.hitRecoilDirY ?? 0,
       handsOverride?.blockRecoil ?? 0,
     );
+  }
+  const waterAmt = clamp(handsOverride?.waterDepth ?? 0, 0, 1);
+  if (waterAmt > 0.1) {
+    const raise = smoothstep(0.1, 0.72, waterAmt);
+    for (let a = 0; a < sk.arms.length; a++) {
+      const arm = sk.arms[a];
+      const sh = arm.sh;
+      const sideSign = a === 0 ? -1 : 1;
+      // Cotovelos dobrados para fora/cima e mãos erguidas acima dos ombros (mantendo secos!)
+      arm.el = [
+        lerp(arm.el[0], sh[0] + sideSign * 22, raise),
+        lerp(arm.el[1], sh[1] - 4, raise),
+        lerp(arm.el[2], sh[2] + 8, raise),
+      ];
+      arm.hand = [
+        lerp(arm.hand[0], sh[0] + sideSign * 28, raise),
+        lerp(arm.hand[1], sh[1] + 24, raise),
+        lerp(arm.hand[2], sh[2] + 14, raise),
+      ];
+    }
   }
 
   const shP = proj([sk.hipC[0], 0, sk.hipC[2]]);

@@ -189,6 +189,9 @@ export class Player {
   public transitionTime: number = LOCOMOTION_CONSTANTS.T_SKID_START;
   public skidOriginYaw: number = Math.PI * 0.5;
 
+  /** Pack 7/13 — Profundidade atual na água do lago (0 = terra firme, 1 = submerso até o torso!) */
+  public waterDepth = 0;
+
   // ==================== ESTADO DA BASE DE GUARDA PARADO (ATAQUE-GUARDA-MOUSE) ====================
   /** Ativação suave da Base de Guarda (0 = Idle relaxado, 1 = Base de Guarda firme) */
   public guardActiveAmt = 0;
@@ -275,8 +278,22 @@ export class Player {
       this.knockbackVy = 0;
     }
 
+    // Pack 7/13 — Profundidade gradual dentro dos lagos (0 = terra firme, 1 = submerso até o torso!)
+    const targetWaterDepth = world.getLakeWaterDepth(this.position.x, this.position.y);
+    this.waterDepth += (targetWaterDepth - this.waterDepth) * (1 - Math.exp(-10 * dt));
+    if (targetWaterDepth === 0 && this.waterDepth < 0.01) {
+      this.waterDepth = 0;
+    }
+
+    // Dentro d'água profunda: arrasto aquático natural e desativa sprint explosivo!
+    if (this.waterDepth > 0.42 && this.sprintMode) {
+      this.sprintMode = false;
+    }
+    moveSpeedMultiplier *= lerp(1.0, 0.54, this.waterDepth);
+    const effectiveSpeedMult = moveSpeedMultiplier;
+
     // Etapa 6.4: Atualiza suavemente a postura de Agachar (reflexo ágil para bloquear golpes baixos!)
-    const targetCrouch = crouchInput ? 1 : 0;
+    const targetCrouch = crouchInput && this.waterDepth < 0.35 ? 1 : 0;
     const crouchRate = crouchInput ? 15 : 12;
     this.crouchAmount += (targetCrouch - this.crouchAmount) * (1 - Math.exp(-crouchRate * dt));
     if (!crouchInput && this.crouchAmount < 0.01) {
@@ -309,7 +326,7 @@ export class Player {
     // 1.5. Arrancada Exponencial (Parado -> Sprint 100% em 0.50s, entregando u = 0.0 sem tranco!)
     if (this.locomotionState === 'SPRINT_LAUNCH') {
       this.guardActiveAmt = lerp(this.guardActiveAmt, 0, 1 - Math.exp(-14 * dt));
-      this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
+      this.updateSprintLaunch(dt, hasInput, targetYaw, world, effectiveSpeedMult);
       return;
     }
 
@@ -334,8 +351,8 @@ export class Player {
         if (this.currentSpeed < 20) {
           this.yaw = targetYaw;
           if (this.sprintMode) {
-            this.beginSprintLaunch(targetYaw, moveSpeedMultiplier);
-            this.updateSprintLaunch(dt, hasInput, targetYaw, world, moveSpeedMultiplier);
+            this.beginSprintLaunch(targetYaw, effectiveSpeedMult);
+            this.updateSprintLaunch(dt, hasInput, targetYaw, world, effectiveSpeedMult);
             return;
           }
         }

@@ -310,6 +310,30 @@ export class WorldMap {
   }
 
   /**
+   * Pack 7/13 — Retorna a profundidade normalizada da água no ponto (x, y):
+   * - `0.0` fora do lago;
+   * - `0.0 -> 1.0` transição suave da margem (tornozelo/joelho) até o fundo (torso!).
+   */
+  public getLakeWaterDepth(x: number, y: number): number {
+    let maxDepth = 0;
+    for (let i = 0; i < this.lakes.length; i++) {
+      const l = this.lakes[i];
+      const dx = x - l.x;
+      const dy = y - l.y;
+      if (Math.abs(dx) > l.rx || Math.abs(dy) > l.ry) continue;
+      const nx = dx / l.rx;
+      const ny = dy / l.ry;
+      const norm2 = nx * nx + ny * ny;
+      if (norm2 < 1) {
+        const edgeDist = 1 - Math.sqrt(norm2);
+        const depth = clamp(edgeDist / 0.26, 0, 1);
+        if (depth > maxDepth) maxDepth = depth;
+      }
+    }
+    return maxDepth;
+  }
+
+  /**
    * Marca uma flor como cortada e a registra na fila de rebrote O(cutCount).
    */
   public markFlowerCut(flower: WorldFlower, regrowSec = 26): void {
@@ -394,23 +418,7 @@ export class WorldMap {
       }
     }
 
-    // 2. Empurra suavemente para fora do miolo profundo de todos os lagos
-    for (let i = 0; i < this.lakes.length; i++) {
-      const l = this.lakes[i];
-      const innerRx = l.rx - 12;
-      const innerRy = l.ry - 9;
-      const dx = position.x - l.x;
-      const dy = position.y - l.y;
-      if (Math.abs(dx) > innerRx || Math.abs(dy) > innerRy) continue;
-      const nx = dx / innerRx;
-      const ny = dy / innerRy;
-      const norm2 = nx * nx + ny * ny;
-      if (norm2 < 1 && norm2 > 1e-6) {
-        const inv = 1 / Math.sqrt(norm2);
-        position.x = l.x + nx * inv * innerRx;
-        position.y = l.y + ny * inv * innerRy;
-      }
-    }
+    // 2. Pack 7/13: lagos agora são atravessáveis até o torso (sem barreira invisível!)
 
     // 3. Colisão sólida com troncos de pinheiros próximos (via grade espacial O(1)!)
     this.forEachPineInRect(

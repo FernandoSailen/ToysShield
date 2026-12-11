@@ -135,6 +135,7 @@ export class PlayingScreen implements ScreenState {
   private drinkGlugCooldown = 0;
   private speedWindCooldown = 0;
   private skidDustCooldown = 0;
+  private waterWakeCooldown = 0;
   /** Scratch de tela para ordenação 2.5D do oponente (zero alocação em render!) */
   private readonly oppScreenScratch = new Vector2(0, 0);
 
@@ -396,7 +397,7 @@ export class PlayingScreen implements ScreenState {
         onTriggerLightning: () => {
           const vw = ((this.currentContext?.canvas.clientWidth ?? window.innerWidth) * 0.5) / this.camera.zoom;
           const vh = ((this.currentContext?.canvas.clientHeight ?? window.innerHeight) * 0.5) / this.camera.zoom;
-          this.weather.triggerLightningNear(this.camera.position.x, this.camera.position.y, vw, vh);
+          this.weather.triggerLightningNear(this.camera.position.x, this.camera.position.y, vw, vh, true);
         },
       },
     );
@@ -1220,6 +1221,21 @@ export class PlayingScreen implements ScreenState {
     this.worldRenderer.update(dt);
     this.hud.update(dt);
 
+    // Pack 7/13 — Emite pequenas linhas brancas de ondas seguindo o sentido do caminho na água!
+    this.waterWakeCooldown = Math.max(0, this.waterWakeCooldown - dt);
+    if (this.player.waterDepth > 0.12 && this.waterWakeCooldown <= 0) {
+      const spd = this.player.velocity.length();
+      if (spd > 18) {
+        this.worldRenderer.emitWaterWake(
+          this.player.position.x,
+          this.player.position.y - this.player.waterDepth * 30,
+          this.player.velocity.x / spd,
+          this.player.velocity.y / spd,
+        );
+        this.waterWakeCooldown = 0.14;
+      }
+    }
+
     // 7. Sincroniza HUD (~20Hz)
     this.hudSyncAccumulator += dt;
     if (this.hudSyncAccumulator >= 0.05) {
@@ -1272,8 +1288,9 @@ export class PlayingScreen implements ScreenState {
     // Camada 1: chão verde suave + grama e flores ATRÁS dos duelistas
     this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitScreenY);
 
-    // Camada 1.1: respingos sutis da chuva no solo e nos lagos (Pack 6/13)
+    // Camada 1.1: respingos sutis da chuva + ondas brancas do caminho na água (Packs 6/13 e 7/13)
     this.weatherRenderer.renderGroundSplashes(ctx, width, height, this.camera, this.weather);
+    this.worldRenderer.renderWaterWakes(ctx, width, height, this.camera);
 
     // Camada 1.2: 2 círculos concêntricos no chão (APENAS quando o Arco Curvo está equipado!)
     const hasBowEquipped =

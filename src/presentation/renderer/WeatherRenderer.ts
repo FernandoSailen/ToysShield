@@ -142,10 +142,12 @@ export class WeatherRenderer {
       ctx.restore();
     }
 
-    // 3. Flash luminoso breve no céu
+    // 3. Clarão luminoso bem perceptível no céu (com leve duplo pulso de tempestade real!)
     if (weather.lightningFlash > 0.02) {
-      const flashAlpha = Math.pow(weather.lightningFlash, 1.5) * 0.38;
-      ctx.fillStyle = `rgba(225, 240, 255, ${flashAlpha.toFixed(3)})`;
+      const f = weather.lightningFlash;
+      const doublePulse = f > 0.72 ? 1.0 : f > 0.52 ? 0.45 : f * 1.1;
+      const flashAlpha = Math.min(0.62, Math.pow(f, 1.15) * 0.58 * doublePulse + f * 0.14);
+      ctx.fillStyle = `rgba(232, 244, 255, ${flashAlpha.toFixed(3)})`;
       ctx.fillRect(0, 0, width, height);
     }
   }

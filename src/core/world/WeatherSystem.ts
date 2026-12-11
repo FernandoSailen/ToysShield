@@ -126,65 +126,69 @@ export class WeatherSystem {
   }
 
   /**
-   * Dispara um raio imediato caindo em um ponto visível próximo à câmera
-   * (usado tanto naturalmente em tempestades quanto pelo botão "Raio!" no Modo Dev).
+   * Dispara um relâmpago durante a tempestade:
+   * - `forceVisualBolt = false` (natural): apenas 10% de chance de o raio cair visível na tela;
+   *   nos outros 90%, gera apenas o clarão atmosférico bem perceptível + trovão!
+   * - `forceVisualBolt = true` (botão Raio! do Modo Dev): sempre mostra o raio na tela.
    */
   public triggerLightningNear(
     camX: number,
     camY: number,
     viewHalfW: number,
     viewHalfH: number,
+    forceVisualBolt = false,
   ): void {
     const wx = camX + (Math.random() * 2 - 1) * (viewHalfW * 0.68);
     const wy = camY + (Math.random() * 2 - 1) * (viewHalfH * 0.58);
+    const showBolt = forceVisualBolt || Math.random() < 0.1;
 
-    const strike = this.activeStrike;
-    strike.active = true;
-    strike.worldX = wx;
-    strike.worldY = wy;
-    strike.age = 0;
-    strike.duration = 0.26;
-    strike.segments.length = 0;
+    if (showBolt) {
+      const strike = this.activeStrike;
+      strike.active = true;
+      strike.worldX = wx;
+      strike.worldY = wy;
+      strike.age = 0;
+      strike.duration = 0.28;
+      strike.segments.length = 0;
 
-    // Constrói zigue-zague descendo do topo (0, -480) até o ponto de impacto (0, 0) em coordenadas locais!
-    const steps = 8;
-    let curX = (Math.random() - 0.5) * 90;
-    let curY = -480;
-    for (let s = 1; s <= steps; s++) {
-      const t = s / steps;
-      const nextX = s === steps ? 0 : lerp(curX, 0, t * 0.65) + (Math.random() - 0.5) * 62;
-      const nextY = lerp(-480, 0, t);
-      strike.segments.push({
-        x1: curX,
-        y1: curY,
-        x2: nextX,
-        y2: nextY,
-        isBranch: false,
-      });
-
-      // Ramificações laterais orgânicas em 2–3 nós intermediários
-      if (s >= 2 && s <= steps - 2 && Math.random() < 0.6) {
-        const dir = Math.random() < 0.5 ? -1 : 1;
-        const bx = nextX + dir * (28 + Math.random() * 44);
-        const by = nextY + 34 + Math.random() * 38;
+      const steps = 8;
+      let curX = (Math.random() - 0.5) * 90;
+      let curY = -480;
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const nextX = s === steps ? 0 : lerp(curX, 0, t * 0.65) + (Math.random() - 0.5) * 62;
+        const nextY = lerp(-480, 0, t);
         strike.segments.push({
-          x1: nextX,
-          y1: nextY,
-          x2: bx,
-          y2: by,
-          isBranch: true,
+          x1: curX,
+          y1: curY,
+          x2: nextX,
+          y2: nextY,
+          isBranch: false,
         });
-      }
 
-      curX = nextX;
-      curY = nextY;
+        if (s >= 2 && s <= steps - 2 && Math.random() < 0.6) {
+          const dir = Math.random() < 0.5 ? -1 : 1;
+          const bx = nextX + dir * (28 + Math.random() * 44);
+          const by = nextY + 34 + Math.random() * 38;
+          strike.segments.push({
+            x1: nextX,
+            y1: nextY,
+            x2: bx,
+            y2: by,
+            isBranch: true,
+          });
+        }
+
+        curX = nextX;
+        curY = nextY;
+      }
     }
 
     this.lightningFlash = 1.0;
     this.pendingStrikeEvent = {
       worldX: wx,
       worldY: wy,
-      intensity: 0.85 + Math.random() * 0.15,
+      intensity: showBolt ? 0.95 : 0.65 + Math.random() * 0.25,
     };
   }
 

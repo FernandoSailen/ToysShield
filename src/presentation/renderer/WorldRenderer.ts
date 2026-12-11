@@ -45,18 +45,109 @@ import {
   drawWorldSwordSprite,
 } from './ItemSpriteDrawer.ts';
 
+interface WaterWakeRipple {
+  active: boolean;
+  worldX: number;
+  worldY: number;
+  dirX: number;
+  dirY: number;
+  age: number;
+  life: number;
+}
+
+const WATER_WAKE_POOL_SIZE = 24;
+
 export class WorldRenderer {
   private readonly settings: GameSettings;
   private elapsedTime = 0;
   /** Vetor reutilizado para projeção 2.5D de vegetação/itens/projéteis (zero alocação!) */
   private readonly projScratch = new Vector2(0, 0);
+  /** Pack 7/13 — Pool de pequenas linhas brancas de ondas seguindo o caminho do personagem na água! */
+  private readonly waterWakes: WaterWakeRipple[] = [];
+  private waterWakeCursor = 0;
 
   constructor(settings: GameSettings) {
     this.settings = settings;
+    for (let i = 0; i < WATER_WAKE_POOL_SIZE; i++) {
+      this.waterWakes.push({
+        active: false,
+        worldX: 0,
+        worldY: 0,
+        dirX: 1,
+        dirY: 0,
+        age: 0,
+        life: 0.9,
+      });
+    }
   }
 
   public update(dt: number): void {
     this.elapsedTime += dt;
+    for (let i = 0; i < WATER_WAKE_POOL_SIZE; i++) {
+      const w = this.waterWakes[i];
+      if (!w.active) continue;
+      w.age += dt;
+      if (w.age >= w.life) {
+        w.active = false;
+      }
+    }
+  }
+
+  /** Emite uma pequena linha branca de onda na superfície do lago seguindo o sentido do caminho! */
+  public emitWaterWake(worldX: number, worldY: number, dirX: number, dirY: number): void {
+    const slot = this.waterWakes[this.waterWakeCursor];
+    this.waterWakeCursor = (this.waterWakeCursor + 1) % WATER_WAKE_POOL_SIZE;
+    slot.active = true;
+    slot.worldX = worldX;
+    slot.worldY = worldY;
+    slot.dirX = dirX;
+    slot.dirY = dirY;
+    slot.age = 0;
+    slot.life = 0.85 + Math.random() * 0.35;
+  }
+
+  /** Desenha todas as pequenas linhas brancas de ondas no lago seguindo o caminho do personagem */
+  public renderWaterWakes(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    camera: Camera2D,
+  ): void {
+    const z = camera.zoom;
+    const p = this.projScratch;
+    const camYaw = camera.yaw;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < WATER_WAKE_POOL_SIZE; i++) {
+      const w = this.waterWakes[i];
+      if (!w.active) continue;
+
+      camera.worldToScreenInto(w.worldX, w.worldY, width, height, p);
+      if (p.x < -50 || p.x > width + 50 || p.y < -50 || p.y > height + 50) continue;
+
+      const t = w.age / w.life;
+      const alpha = (1 - t) * 0.72;
+      const spread = (8 + t * 18) * z;
+      const trailLen = (7 + t * 11) * z;
+      const moveAng = Math.atan2(w.dirY, w.dirX) - camYaw;
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(moveAng);
+      ctx.strokeStyle = `rgba(240, 252, 255, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = Math.max(1.0, (2.1 - t * 1.1) * z);
+
+      // Duas pequenas linhas brancas em V abrindo atrás do sentido do caminho!
+      ctx.beginPath();
+      ctx.moveTo(2 * z, -spread * 0.42);
+      ctx.quadraticCurveTo(-trailLen * 0.5, -spread * 0.78, -trailLen, -spread);
+      ctx.moveTo(2 * z, spread * 0.42);
+      ctx.quadraticCurveTo(-trailLen * 0.5, spread * 0.78, -trailLen, spread);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   /**

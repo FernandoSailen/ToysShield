@@ -139,73 +139,87 @@ export class StickmanRenderer {
       );
       const scale = LOCOMOTION_CONSTANTS.RENDER_SCALE * camera.zoom;
 
-    ctx.save();
-    ctx.translate(screenPos.x, screenPos.y);
-    ctx.scale(scale, scale);
+      const waterDepth = player.waterDepth;
+      const inWater = waterDepth > 0.04;
+      const waterLineY = -waterDepth * 98;
 
-    // 1. Sombra dinâmica no chão + auras bem legíveis de poções ativas (Passo 6.9.3)
-    if (style.activeBuffColors && style.activeBuffColors.length > 0) {
-      for (let bi = 0; bi < style.activeBuffColors.length; bi++) {
-        const buffColor = style.activeBuffColors[bi];
-        const pal = POTION_HEX[buffColor];
-        ctx.save();
-        ctx.strokeStyle = pal.fill;
-        ctx.globalAlpha = 0.68;
-        ctx.lineWidth = 5.4;
+      ctx.save();
+      ctx.translate(screenPos.x, screenPos.y);
+      ctx.scale(scale, scale);
+
+      // 1. Sombra dinâmica no chão + auras de poções (oculta sombra seca quando submerso no lago)
+      if (!inWater || waterDepth < 0.35) {
+        if (style.activeBuffColors && style.activeBuffColors.length > 0) {
+          for (let bi = 0; bi < style.activeBuffColors.length; bi++) {
+            const buffColor = style.activeBuffColors[bi];
+            const pal = POTION_HEX[buffColor];
+            ctx.save();
+            ctx.strokeStyle = pal.fill;
+            ctx.globalAlpha = 0.68;
+            ctx.lineWidth = 5.4;
+            ctx.beginPath();
+            ctx.ellipse(
+              pose.shadow.cx,
+              pose.shadow.cy,
+              Math.max(14, pose.shadow.rx + 12 + bi * 8),
+              Math.max(6, pose.shadow.ry + 4.5 + bi * 2.8),
+              0,
+              0,
+              Math.PI * 2,
+            );
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        ctx.fillStyle = `rgba(22, 34, 20, ${(pose.shadow.opacity * (1 - waterDepth * 2.2)).toFixed(3)})`;
         ctx.beginPath();
         ctx.ellipse(
           pose.shadow.cx,
           pose.shadow.cy,
-          Math.max(14, pose.shadow.rx + 12 + bi * 8),
-          Math.max(6, pose.shadow.ry + 4.5 + bi * 2.8),
+          Math.max(1, pose.shadow.rx),
+          Math.max(1, pose.shadow.ry),
           0,
           0,
           Math.PI * 2,
         );
-        ctx.stroke();
-        ctx.restore();
+        ctx.fill();
       }
-    }
 
-    ctx.fillStyle = `rgba(22, 34, 20, ${pose.shadow.opacity.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.ellipse(
-      pose.shadow.cx,
-      pose.shadow.cy,
-      Math.max(1, pose.shadow.rx),
-      Math.max(1, pose.shadow.ry),
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
+      // 2. Riscos de raspagem no solo e poeira (somente fora d'água!)
+      if (!inWater) {
+        ctx.lineCap = 'round';
+        for (const streak of pose.streaks) {
+          ctx.strokeStyle = `rgba(58, 48, 36, ${streak.opacity.toFixed(3)})`;
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.moveTo(streak.x1, streak.y1);
+          ctx.lineTo(streak.x2, streak.y2);
+          ctx.stroke();
+        }
 
-    // 2. Riscos de raspagem no solo
-    ctx.lineCap = 'round';
-    for (const streak of pose.streaks) {
-      ctx.strokeStyle = `rgba(58, 48, 36, ${streak.opacity.toFixed(3)})`;
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.moveTo(streak.x1, streak.y1);
-      ctx.lineTo(streak.x2, streak.y2);
-      ctx.stroke();
-    }
+        for (const puff of pose.dust) {
+          ctx.fillStyle = `rgba(226, 236, 214, ${puff.opacity.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(puff.x, puff.y, Math.max(0.5, puff.radius), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
 
-    // 3. Poeira leve das pisadas
-    for (const puff of pose.dust) {
-      ctx.fillStyle = `rgba(226, 236, 214, ${puff.opacity.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(puff.x, puff.y, Math.max(0.5, puff.radius), 0, Math.PI * 2);
-      ctx.fill();
-    }
+      // 4. Rastro metálico da lâmina
+      this.drawHandTrail(ctx, hands.leftHand);
+      this.drawHandTrail(ctx, hands.rightHand);
 
-    // 4. Rastro metálico da lâmina
-    this.drawHandTrail(ctx, hands.leftHand);
-    this.drawHandTrail(ctx, hands.rightHand);
-
-    // 5. Corpo articulado + Aljava 3D real + itens equipados ordenados em Z real
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
+      // 5. Corpo articulado + Aljava 3D + itens equipados (recortados na linha d'água quando no lago!)
+      ctx.save();
+      if (inWater) {
+        // Pernas e quadril desaparecem suavemente abaixo da superfície da água!
+        ctx.beginPath();
+        ctx.rect(-320, -380, 640, 380 + waterLineY);
+        ctx.clip();
+      }
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
 
     const mainHeadColor = strokeColorForDepth(0, style.baseRgb, style.damageFlash);
     let headTopY = -180;
@@ -424,6 +438,25 @@ export class StickmanRenderer {
         ctx.restore();
       }
     }
+      ctx.restore();
+
+      // Linha de superfície da água ao redor do torso (Pack 7/13!)
+      if (inWater) {
+        const ringRx = 26 + waterDepth * 14;
+        const ringRy = 8 + waterDepth * 4;
+        ctx.strokeStyle = 'rgba(236, 250, 255, 0.78)';
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.ellipse(0, waterLineY, ringRx, ringRy, 0, 0.12 * Math.PI, 0.88 * Math.PI);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(185, 232, 250, 0.45)';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.ellipse(0, waterLineY + 2, ringRx + 9, ringRy + 3, 0, 0.18 * Math.PI, 0.82 * Math.PI);
+        ctx.stroke();
+      }
 
     // Barra minimalista de integridade com trilha amarela de dano recente
     const delayedRatio = style.delayedHealthRatio ?? style.healthRatio ?? 1;
@@ -1000,6 +1033,7 @@ export class StickmanRenderer {
     const poseHands: DualHandPoseOverride = {
       ...handsOverride,
       crouchAmount: player.crouchAmount,
+      waterDepth: player.waterDepth,
       hitRecoil: player.hitRecoil,
       hitRecoilDirX: recoilDirX,
       hitRecoilDirY: recoilDirY,
