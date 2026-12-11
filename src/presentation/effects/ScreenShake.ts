@@ -57,6 +57,9 @@ export class ScreenShake {
       bus.on('player:sonicBoom', ({ intensity }) => {
         this.addTrauma(0.24 + intensity * 0.24);
       }),
+      bus.on('weather:lightning', ({ intensity }) => {
+        this.addTrauma(0.3 + intensity * 0.24);
+      }),
     ];
 
     return () => {

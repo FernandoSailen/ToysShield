@@ -290,7 +290,16 @@ export class ProjectileSystem {
           p.carriedItem = undefined;
           p.active = false;
         } else {
-          p.active = false;
+          // Reaproveitamento de Flechas: após acertar o alvo, cai no chão recuperável por 45s!
+          p.stuck = true;
+          p.z = 0;
+          p.vx = 0;
+          p.vy = 0;
+          p.vz = 0;
+          p.x += incomingDirX * 10;
+          p.y += incomingDirY * 10;
+          p.age = 0;
+          p.maxAge = 45.0;
         }
         hitTarget = true;
         break;
@@ -312,11 +321,13 @@ export class ProjectileSystem {
       if (hitTree || p.z <= 0) {
         p.z = Math.max(0, p.z);
         if (p.kind === 'ARROW') {
+          // Fica fincada no solo/tronco por 45s e pode ser reaproveitada na Aljava!
           p.stuck = true;
           p.vx = 0;
           p.vy = 0;
           p.vz = 0;
-          p.age = Math.max(p.age, p.maxAge - 3.0);
+          p.age = 0;
+          p.maxAge = 45.0;
         } else if (p.kind === 'POTION') {
           callbacks.onPotionSplash?.(p.x, p.y, p.potionColor ?? 'green');
           p.active = false;
@@ -338,6 +349,35 @@ export class ProjectileSystem {
     }
 
     return events;
+  }
+
+  /**
+   * Reaproveitamento de Flechas: recolhe flechas fincadas no solo/após impacto
+   * dentro do raio `radius` (até `maxToCollect` para respeitar a capacidade da Aljava).
+   */
+  public collectNearbyArrows(
+    playerX: number,
+    playerY: number,
+    radius: number,
+    maxToCollect: number,
+  ): number {
+    if (maxToCollect <= 0) return 0;
+    const r2 = radius * radius;
+    let collected = 0;
+    for (let i = 0; i < PROJECTILE_POOL_SIZE; i++) {
+      const p = this.pool[i];
+      if (!p.active || !p.stuck || p.kind !== 'ARROW') continue;
+      // Breve intervalo de 0.35s após fincar para evitar coleta no instante do disparo
+      if (p.age < 0.35) continue;
+      const dx = p.x - playerX;
+      const dy = p.y - playerY;
+      if (dx * dx + dy * dy <= r2) {
+        p.active = false;
+        collected++;
+        if (collected >= maxToCollect) break;
+      }
+    }
+    return collected;
   }
 
   private acquireSlot(): ActiveProjectile {

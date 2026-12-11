@@ -49,6 +49,8 @@ export interface GameEventMap {
   'player:bowNock': { ammoCount: number };
   /** Disparo da corda do arco (twang + assobio proporcional à tensão — Pack 3/13) */
   'player:bowTwang': { tension: number; isHeavy: boolean };
+  /** Queda de relâmpago durante tempestade (Pack 6/13) */
+  'weather:lightning': { worldX: number; worldY: number; intensity: number };
 }
 
 export type GameEventName = keyof GameEventMap;

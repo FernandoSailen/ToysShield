@@ -204,6 +204,11 @@ export function mountSettingsControls(
         </label>
 
         <label class="toggle-row">
+          <span>Chuvas e relâmpagos (clima dinâmico)</span>
+          <input type="checkbox" id="toggle-weather" ${snap.visuals.weatherEffects ? 'checked' : ''} />
+        </label>
+
+        <label class="toggle-row">
           <span>UI do sistema (informações nos cantos e status das mãos)</span>
           <input type="checkbox" id="toggle-system-ui" ${snap.visuals.systemUi ? 'checked' : ''} />
         </label>
@@ -316,6 +321,12 @@ export function mountSettingsControls(
           'cameraComfortVignette',
           (e.target as HTMLInputElement).checked,
         );
+      });
+
+    container
+      .querySelector<HTMLInputElement>('#toggle-weather')!
+      .addEventListener('change', (e) => {
+        settings.setVisualEffect('weatherEffects', (e.target as HTMLInputElement).checked);
       });
 
     container

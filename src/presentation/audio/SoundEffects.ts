@@ -42,11 +42,57 @@ export class SoundEffects {
       bus.on('player:sonicBoom', ({ intensity }) => this.playSonicBoom(intensity)),
       bus.on('player:bowNock', ({ ammoCount }) => this.playBowNock(ammoCount)),
       bus.on('player:bowTwang', ({ tension, isHeavy }) => this.playBowTwang(tension, isHeavy)),
+      bus.on('weather:lightning', ({ intensity }) => this.playThunder(intensity)),
     ];
 
     return () => {
       for (const unsub of unsubs) unsub();
     };
+  }
+
+  /**
+   * Pack 6/13 — Estalo elétrico inicial + trovão grave retumbante sintetizado via Web Audio.
+   */
+  public playThunder(intensity: number): void {
+    const volume = this.settings.getSnapshot().sfxVolume;
+    if (volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const dur = 1.45;
+    const sampleCount = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+
+    let brown = 0;
+    for (let i = 0; i < sampleCount; i++) {
+      const white = Math.random() * 2 - 1;
+      brown = (brown + 0.04 * white) / 1.04;
+      const t = i / sampleCount;
+      const crack = t < 0.05 ? 1.0 - t / 0.05 : 0;
+      const rumble = Math.sin(Math.min(1, t * 2.5) * Math.PI * 0.5) * Math.pow(1 - t, 1.4);
+      data[i] = (white * crack * 0.65 + brown * 5.2 * rumble) * 0.85;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(680, now);
+    lowpass.frequency.exponentialRampToValueAtTime(110, now + dur);
+
+    const gain = ctx.createGain();
+    const peak = volume * (0.42 + 0.35 * intensity);
+    gain.gain.setValueAtTime(peak, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(lowpass);
+    lowpass.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + dur);
   }
 
   public playForEvent(event: CombatEvent): void {

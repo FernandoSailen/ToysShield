@@ -14,11 +14,14 @@
  */
 
 import type { DayNightCycle, DayPhase } from '../../core/world/DayNightCycle.ts';
+import type { WeatherState } from '../../core/world/WeatherSystem.ts';
 
 export interface DevOverlayCallbacks {
   onCycleChanged: () => void;
   onSpawnFauna: () => void;
   onScareFauna: () => void;
+  onSetWeather: (state: WeatherState) => void;
+  onTriggerLightning: () => void;
 }
 
 export class DevOverlay {
@@ -27,6 +30,7 @@ export class DevOverlay {
   private timeLabelEl: HTMLSpanElement | null = null;
   private timeSliderEl: HTMLInputElement | null = null;
   private speedBtns: HTMLButtonElement[] = [];
+  private weatherBtns: HTMLButtonElement[] = [];
 
   public mount(
     uiLayer: HTMLElement,
@@ -65,6 +69,15 @@ export class DevOverlay {
           <button type="button" class="dev-btn" data-speed="60">60×</button>
         </div>
       </div>
+      <div class="dev-row">
+        <div class="dev-row-label"><span>Clima e Raios (Pack 6/13)</span></div>
+        <div class="dev-btn-grid">
+          <button type="button" class="dev-btn active" data-weather="CLEAR">Limpo</button>
+          <button type="button" class="dev-btn" data-weather="RAIN">Chuva</button>
+          <button type="button" class="dev-btn" data-weather="STORM">Temp.</button>
+          <button type="button" class="dev-btn" id="dev-lightning">Raio!</button>
+        </div>
+      </div>
       <div class="dev-btn-grid cols-2">
         <button type="button" class="dev-btn" id="dev-spawn-fauna">Spawn Fauna</button>
         <button type="button" class="dev-btn" id="dev-scare-fauna">Espantar</button>
@@ -81,6 +94,7 @@ export class DevOverlay {
     this.timeLabelEl = panel.querySelector<HTMLSpanElement>('#dev-time-label');
     this.timeSliderEl = panel.querySelector<HTMLInputElement>('#dev-time-slider');
     this.speedBtns = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-speed]'));
+    this.weatherBtns = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-weather]'));
 
     this.timeSliderEl?.addEventListener('input', () => {
       if (!this.timeSliderEl) return;
@@ -102,6 +116,18 @@ export class DevOverlay {
         dayNight.timeScale = spd;
         this.speedBtns.forEach((b) => b.classList.toggle('active', b === btn));
       });
+    });
+
+    this.weatherBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const st = (btn.dataset.weather ?? 'CLEAR') as WeatherState;
+        callbacks.onSetWeather(st);
+        this.weatherBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    panel.querySelector<HTMLButtonElement>('#dev-lightning')?.addEventListener('click', () => {
+      callbacks.onTriggerLightning();
     });
 
     panel.querySelector<HTMLButtonElement>('#dev-spawn-fauna')?.addEventListener('click', () => {
@@ -140,5 +166,6 @@ export class DevOverlay {
     this.timeLabelEl = null;
     this.timeSliderEl = null;
     this.speedBtns = [];
+    this.weatherBtns = [];
   }
 }

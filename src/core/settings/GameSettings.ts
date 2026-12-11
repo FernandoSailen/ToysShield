@@ -28,6 +28,8 @@ export interface VisualEffectsSettings {
   clashSparks: boolean;
   /** Vinheta periférica suave durante a rotação da câmera (protocolo anti-tontura) */
   cameraComfortVignette: boolean;
+  /** Efeitos climáticos dinâmicos: chuvas, respingos e relâmpagos (Pack 6/13) */
+  weatherEffects: boolean;
   /** Exibe ou oculta os painéis de telemetria/atalhos (UI do sistema) no jogo */
   systemUi: boolean;
   /** Modo Desenvolvedor: exibe controles manipuláveis na tela (somente quando systemUi está ativo!) */
@@ -102,6 +104,7 @@ export function createDefaultSettings(): GameSettingsData {
       windVisuals: true,
       clashSparks: true,
       cameraComfortVignette: true,
+      weatherEffects: true,
       systemUi: true,
       developerMode: false,
     },
@@ -205,6 +208,10 @@ export class GameSettings {
           typeof rawVisuals?.cameraComfortVignette === 'boolean'
             ? rawVisuals.cameraComfortVignette
             : defaults.visuals.cameraComfortVignette,
+        weatherEffects:
+          typeof rawVisuals?.weatherEffects === 'boolean'
+            ? rawVisuals.weatherEffects
+            : defaults.visuals.weatherEffects,
         systemUi:
           typeof rawVisuals?.systemUi === 'boolean'
             ? rawVisuals.systemUi

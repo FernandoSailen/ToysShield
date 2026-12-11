@@ -55,6 +55,7 @@ import type { GameSettings } from '../../core/settings/GameSettings.ts';
 import { DroppedItemPool } from '../../core/world/DroppedItemPool.ts';
 import { AmbientWildlifeSystem } from '../../core/world/AmbientWildlifeSystem.ts';
 import { DayNightCycle } from '../../core/world/DayNightCycle.ts';
+import { WeatherSystem } from '../../core/world/WeatherSystem.ts';
 import {
   GrassSimulation,
   type GrassDisturber,
@@ -72,6 +73,7 @@ import { AmbientWildlifeRenderer } from '../../presentation/renderer/AmbientWild
 import { Camera2D } from '../../presentation/renderer/Camera2D.ts';
 import { CameraControlSystem } from '../../presentation/renderer/CameraControlSystem.ts';
 import { StickmanRenderer } from '../../presentation/renderer/StickmanRenderer.ts';
+import { WeatherRenderer } from '../../presentation/renderer/WeatherRenderer.ts';
 import { WorldRenderer } from '../../presentation/renderer/WorldRenderer.ts';
 import { DevOverlay } from '../../presentation/ui/DevOverlay.ts';
 import { InventoryOverlay } from '../../presentation/ui/InventoryOverlay.ts';
@@ -98,6 +100,7 @@ export class PlayingScreen implements ScreenState {
   private readonly grassSimulation: GrassSimulation;
   private readonly dayNight: DayNightCycle;
   private readonly wildlife: AmbientWildlifeSystem;
+  private readonly weather: WeatherSystem;
   private readonly player: Player;
   /** NPCs distribuídos pelas regiões do mapa (Região 1 sem escudo; Região 2 veterano com escudo!) */
   private readonly opponents: NpcEntity[];
@@ -140,6 +143,7 @@ export class PlayingScreen implements ScreenState {
   private readonly cameraControl: CameraControlSystem;
   private readonly worldRenderer: WorldRenderer;
   private readonly wildlifeRenderer: AmbientWildlifeRenderer;
+  private readonly weatherRenderer: WeatherRenderer;
   private readonly stickmanRenderer: StickmanRenderer;
   private readonly sparkSystem: SparkSystem;
   private readonly screenShake: ScreenShake;
@@ -183,6 +187,7 @@ export class PlayingScreen implements ScreenState {
     this.grassSimulation = new GrassSimulation();
     this.dayNight = new DayNightCycle();
     this.wildlife = new AmbientWildlifeSystem();
+    this.weather = new WeatherSystem();
     this.player = new Player(0, 0);
     // Região 1 (próximo ao spawn): Duelista SEM ESCUDO (mais acessível para jogadores iniciantes!)
     // Região 2 (chunk 4,2 = centro da Região 2): Duelista Veterano COM ESCUDO + ESPADA!
@@ -249,6 +254,7 @@ export class PlayingScreen implements ScreenState {
     this.cameraControl = new CameraControlSystem();
     this.worldRenderer = new WorldRenderer(settings);
     this.wildlifeRenderer = new AmbientWildlifeRenderer();
+    this.weatherRenderer = new WeatherRenderer();
     this.stickmanRenderer = new StickmanRenderer();
     this.sparkSystem = new SparkSystem(settings);
     this.screenShake = new ScreenShake(settings);
@@ -382,6 +388,15 @@ export class PlayingScreen implements ScreenState {
         },
         onScareFauna: () => {
           this.wildlife.debugScareAll(this.player.position.x, this.player.position.y);
+        },
+        onSetWeather: (state) => {
+          this.weather.setWeather(state);
+          this.syncHud();
+        },
+        onTriggerLightning: () => {
+          const vw = ((this.currentContext?.canvas.clientWidth ?? window.innerWidth) * 0.5) / this.camera.zoom;
+          const vh = ((this.currentContext?.canvas.clientHeight ?? window.innerHeight) * 0.5) / this.camera.zoom;
+          this.weather.triggerLightningNear(this.camera.position.x, this.camera.position.y, vw, vh);
         },
       },
     );
@@ -598,10 +613,48 @@ export class PlayingScreen implements ScreenState {
       this.worldInteractions.dropFromActiveHands(mouse.leftDown, mouse.rightDown);
     }
 
-    // Input Buffering em [F]: se apertou 160ms antes de encostar no drop, pega automaticamente!
+    // Input Buffering em [F]: pega drop próximo ou recolhe flechas fincadas ao redor!
     if (isPlayingActive && this.commandBuffer.hasPending('PICKUP_NEAREST')) {
-      if (this.worldInteractions.tryPickupNearest()) {
+      let pickedSomething = this.worldInteractions.tryPickupNearest();
+      if (!pickedSomething && this.inventory.hasEquippedQuiver()) {
+        const freeSpace =
+          this.inventory.getQuiverMaxArrows() - this.inventory.getQuiverArrowCount();
+        const recovered = this.projectiles.collectNearbyArrows(
+          this.player.position.x,
+          this.player.position.y,
+          76,
+          freeSpace,
+        );
+        if (recovered > 0) {
+          for (let a = 0; a < recovered; a++) {
+            this.inventory.returnArrowToQuiver();
+          }
+          this.eventBus.emit('player:pickup', {});
+          pickedSomething = true;
+        }
+      }
+      if (pickedSomething) {
         this.commandBuffer.consume('PICKUP_NEAREST');
+      }
+    }
+
+    // Reaproveitamento automático e fluido de flechas fincadas ao passar por cima delas!
+    if (isPlayingActive && this.inventory.hasEquippedQuiver()) {
+      const freeSpace =
+        this.inventory.getQuiverMaxArrows() - this.inventory.getQuiverArrowCount();
+      if (freeSpace > 0) {
+        const autoRecovered = this.projectiles.collectNearbyArrows(
+          this.player.position.x,
+          this.player.position.y,
+          38,
+          freeSpace,
+        );
+        if (autoRecovered > 0) {
+          for (let a = 0; a < autoRecovered; a++) {
+            this.inventory.returnArrowToQuiver();
+          }
+          this.eventBus.emit('player:pickup', {});
+        }
       }
     }
 
@@ -1089,8 +1142,31 @@ export class PlayingScreen implements ScreenState {
       this.camera.position.y + viewWorldH * 0.65,
     );
 
-    // Pack 5/13 — Ciclo Dia/Noite (8m Dia / 5m Noite) + Fauna Ambiente (borboletas, pássaros, vagalumes)
+    // Pack 6/13 — Clima Dinâmico (Chuvas, Tempestades e Raios)
+    const { visuals } = this.settings.getSnapshot();
+    this.weather.update(
+      dt,
+      this.camera.position.x,
+      this.camera.position.y,
+      viewWorldW * 0.5,
+      viewWorldH * 0.5,
+      visuals.weatherEffects,
+    );
+    this.dayNight.stormDarkness = Math.min(
+      1,
+      this.weather.rainIntensity * 0.35 + this.weather.stormIntensity * 0.65,
+    );
+    const lightningEv = this.weather.consumeLightningEvent();
+    if (lightningEv) {
+      this.eventBus.emit('weather:lightning', lightningEv);
+    }
+
+    // Pack 5/13 — Ciclo Dia/Noite (8m Dia / 5m Noite) + Fauna Ambiente (espanta fauna se chover!)
     this.dayNight.update(dt);
+    const effectiveNightForFauna = Math.max(
+      this.dayNight.nightFactor,
+      this.weather.rainIntensity > 0.25 ? 0.8 : 0,
+    );
     this.wildlife.update(
       dt,
       this.world,
@@ -1100,7 +1176,7 @@ export class PlayingScreen implements ScreenState {
       viewWorldH * 0.5,
       this.player.position.x,
       this.player.position.y,
-      this.dayNight.nightFactor,
+      effectiveNightForFauna,
     );
 
     this.windField.update(dt, this.world, this.camera.position.x, this.camera.position.y);
@@ -1129,7 +1205,6 @@ export class PlayingScreen implements ScreenState {
       dOpp.intensity = 1.0;
     }
 
-    const { visuals } = this.settings.getSnapshot();
     this.grassSimulation.update(
       dt,
       this.world,
@@ -1196,6 +1271,9 @@ export class PlayingScreen implements ScreenState {
 
     // Camada 1: chão verde suave + grama e flores ATRÁS dos duelistas
     this.worldRenderer.renderBackLayer(ctx, width, height, this.camera, this.world, splitScreenY);
+
+    // Camada 1.1: respingos sutis da chuva no solo e nos lagos (Pack 6/13)
+    this.weatherRenderer.renderGroundSplashes(ctx, width, height, this.camera, this.weather);
 
     // Camada 1.2: 2 círculos concêntricos no chão (APENAS quando o Arco Curvo está equipado!)
     const hasBowEquipped =
@@ -1329,6 +1407,9 @@ export class PlayingScreen implements ScreenState {
       this.wildlife,
     );
 
+    // Camada 4.8: Gotas de Chuva, Raios ramificados e Flash do céu (Pack 6/13)
+    this.weatherRenderer.renderRainAndLightning(ctx, width, height, this.camera, this.weather);
+
     // Camada 5 (Protocolos Anti-Tontura + Bússola Amadeirada delegados ao PlayingHud!)
     this.hud.renderCanvasOverlays(
       ctx,
@@ -1365,8 +1446,10 @@ export class PlayingScreen implements ScreenState {
     const chunkY = this.world.worldToChunkY(this.player.position.y);
     const camDeg = Math.round(positiveMod(this.camera.yaw / DEG, 360)) % 360;
     const camTag = camDeg !== 0 ? ` · Câm ${camDeg}°` : '';
+    const weatherTag =
+      this.weather.rainIntensity > 0.15 ? ` · ${this.weather.getWeatherLabel()}` : '';
     const statusText =
-      `Região ${regionIdx} (${chunkX},${chunkY}) · ${this.dayNight.getPhaseLabel()} · ${modeTag} · ${this.player.getCompassLabel()} · ${speedPct}%${camTag}${lakeHint}`;
+      `Região ${regionIdx} (${chunkX},${chunkY}) · ${this.dayNight.getPhaseLabel()}${weatherTag} · ${modeTag} · ${this.player.getCompassLabel()} · ${speedPct}%${camTag}${lakeHint}`;
 
     this.hud.syncStatus(
       statusText,
